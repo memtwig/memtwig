@@ -19,6 +19,17 @@ jobs:
           go-version: "1.26"
           cache: true
 
+      - name: Site advertises the current version
+        run: |
+          want="$(sed -n 's/.*"version": *"\([0-9][^"]*\)".*/\1/p' server.json | head -n 1)"
+          echo "server.json version: $want"
+          if grep -rq "v$want" site/src; then
+            echo "site/src already advertises v$want"
+          else
+            echo "::error::site/src never mentions v$want. Bump the site pages (site/src/pages/index.astro and the Install buttons) so the site is not left on an older release."
+            exit 1
+          fi
+
       - name: Vet
         run: go vet ./...
 
