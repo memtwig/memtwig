@@ -234,6 +234,21 @@ func TestSplitArchivesSupersededLinesFirst(t *testing.T) {
 	assertConserved(t, note, allFiles(t, root), isHeaderDate)
 }
 
+func TestUppercaseSuperatoMidSentenceStaysLive(t *testing.T) {
+	root := t.TempDir()
+	live := "- [2026-11-20 · agent] Limite API SUPERATO ieri, da alzare.\n"
+	note := "# Budget\nAggiornato: 2026-11-01\n\n" + live + bullets("pad", 40, 100)
+	write(t, root, "progetti/budget.md", note)
+	res, err := Note(root, "progetti/budget.md", Options{MaxBytes: len(note) - 100, Today: today})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ArchivedLines != 0 {
+		t.Fatalf("mid-sentence SUPERATO means exceeded, nothing to archive: %+v", res)
+	}
+	assertConserved(t, note, allFiles(t, root), isHeaderDate)
+}
+
 func TestArchiveDirFollowsVaultConvention(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "infra", "archivio"), 0o755); err != nil {

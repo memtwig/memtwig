@@ -178,3 +178,32 @@ func TestDeleteProposalApproveAndDiff(t *testing.T) {
 		t.Fatalf("expected file to be deleted after Approve, stat err=%v", err)
 	}
 }
+
+func TestRejectingStaleProposalAllowsRepropose(t *testing.T) {
+	root := t.TempDir()
+	note := filepath.Join(root, "a.md")
+	_ = os.WriteFile(note, []byte("# A\nold\n"), 0o644)
+	p, created, err := Add(root, Proposal{Kind: "update", Path: "a.md", Content: "# A\nnew\n", Reason: "r"})
+	if err != nil || !created {
+		t.Fatalf("add: %v %v", created, err)
+	}
+	_ = os.WriteFile(note, []byte("# A\nold\nmore\n"), 0o644)
+	if _, err := Reject(root, p.ID, "rejected in tui"); err != nil {
+		t.Fatal(err)
+	}
+	if _, created, err := Add(root, Proposal{Kind: "update", Path: "a.md", Content: "# A\nnew\n", Reason: "r"}); err != nil || !created {
+		t.Fatalf("stale-rejected change must be proposable again: created=%v err=%v", created, err)
+	}
+}
+
+func TestRejectingFreshProposalBlocksRepropose(t *testing.T) {
+	root := t.TempDir()
+	_ = os.WriteFile(filepath.Join(root, "a.md"), []byte("# A\nold\n"), 0o644)
+	p, _, _ := Add(root, Proposal{Kind: "update", Path: "a.md", Content: "# A\nnew\n", Reason: "r"})
+	if _, err := Reject(root, p.ID, "wrong"); err != nil {
+		t.Fatal(err)
+	}
+	if _, created, _ := Add(root, Proposal{Kind: "update", Path: "a.md", Content: "# A\nnew\n", Reason: "r"}); created {
+		t.Fatal("a change rejected on merit must not reopen")
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/memtwig/memtwig/internal/audit"
 	"github.com/memtwig/memtwig/internal/config"
 	"github.com/memtwig/memtwig/internal/index"
+	"github.com/memtwig/memtwig/internal/proposal"
 	"github.com/memtwig/memtwig/internal/server"
 	"github.com/memtwig/memtwig/internal/ui"
 )
@@ -445,5 +446,65 @@ func TestServerUIAndNoteEndpoints(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(directDir, "projects", "scratch.md")); !os.IsNotExist(err) {
 		t.Fatalf("expected scratch.md to be removed from disk")
+	}
+}
+
+func TestServerStaleApproveThenRejectAllowsRepropose(t *testing.T) {
+	tmp := t.TempDir()
+	acmeDir := filepath.Join(tmp, "acme")
+	if err := os.MkdirAll(filepath.Join(acmeDir, "projects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	note := filepath.Join(acmeDir, "projects", "api.md")
+	_ = os.WriteFile(note, []byte("# Acme API\nUses Postgres 17.\n"), 0o644)
+
+	cfg := config.Default()
+	cfg.Vaults["acme"] = config.VaultConfig{Path: acmeDir, Kind: "org", DefaultWrite: "propose"}
+	cfg.Server.Tokens = []config.TokenPolicy{{Name: "admin", Token: "tok-admin", Role: "admin", Vaults: []string{"*"}}}
+	st, err := index.Open(filepath.Join(tmp, "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := &server.Server{Cfg: cfg, ConfigPath: filepath.Join(tmp, "config.toml"), Store: st, Audit: audit.New(filepath.Join(tmp, "audit.jsonl")), StaticUI: ui.FS(), Version: "test"}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	var created bool
+	post := func(path, body string) int {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer tok-admin")
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out struct {
+			Created bool `json:"created"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		resp.Body.Close()
+		created = out.Created
+		return resp.StatusCode
+	}
+	const prop = `{"vault":"acme","path":"projects/api.md","kind":"update","content":"# Acme API\nUses Postgres 18.\n","reason":"upgrade"}`
+	if code := post("/api/v1/proposals", prop); code != http.StatusCreated {
+		t.Fatalf("propose: %d", code)
+	}
+	open, _ := proposal.List(acmeDir, false)
+	if len(open) != 1 {
+		t.Fatalf("want 1 open proposal, got %d", len(open))
+	}
+	id := open[0].ID
+	_ = os.WriteFile(note, []byte("# Acme API\nUses Postgres 17.\nOwner: ops.\n"), 0o644)
+
+	if code := post("/api/v1/proposals/acme/"+id+"/approve", `{}`); code != http.StatusConflict {
+		t.Fatalf("stale approve: want 409, got %d", code)
+	}
+	if code := post("/api/v1/proposals/acme/"+id+"/reject", `{"reason":"rejected in studio"}`); code != http.StatusOK {
+		t.Fatalf("reject: %d", code)
+	}
+	if code := post("/api/v1/proposals", prop); code != http.StatusCreated || !created {
+		t.Fatalf("re-propose after stale reject: want a new open proposal, got %d created=%v", code, created)
 	}
 }

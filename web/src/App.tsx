@@ -283,6 +283,11 @@ export function App() {
         if (res.ok) {
           flash(action === "approve" ? `Approved ${item.path}` : `Rejected ${item.id.slice(0, 8)}`);
           await loadAll();
+        } else if (res.status === 409) {
+          flash(`Not applied: ${item.path} changed after this proposal. Reject it and propose again on the current note.`);
+        } else {
+          const body = await res.json().catch(() => null);
+          flash(`${action === "approve" ? "Approve" : "Reject"} failed: ${body?.error ?? res.statusText}`);
         }
       } finally {
         setBusy(false);

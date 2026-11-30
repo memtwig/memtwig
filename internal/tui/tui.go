@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -701,7 +702,11 @@ func (m *Model) confirmPending() {
 	switch pa.kind {
 	case "approve":
 		if _, err := proposal.Approve(item.VaultRoot, item.Proposal.ID); err != nil {
-			m.statusMsg = "approve error: " + err.Error()
+			if errors.Is(err, proposal.ErrStale) {
+				m.statusMsg = "not applied: the note changed after this proposal. Reject it (x) and propose again on the current note."
+			} else {
+				m.statusMsg = "approve error: " + err.Error()
+			}
 			return
 		}
 		_, _ = m.store.EnsureFresh(context.Background(), m.cfg)

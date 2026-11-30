@@ -125,7 +125,26 @@ func saveAll(vaultRoot string, m map[string]Proposal) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, append(data, '\n'), 0o644)
+	// Temp file + rename: a crash mid-write must not truncate proposals.json.
+	tmp, err := os.CreateTemp(filepath.Dir(p), "proposals.*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	_, werr := tmp.Write(append(data, '\n'))
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Chmod(name, 0o644)
+	}
+	if werr == nil {
+		werr = os.Rename(name, p)
+	}
+	if werr != nil {
+		_ = os.Remove(name)
+	}
+	return werr
 }
 
 func closedIDs(vaultRoot string) map[string]bool {
@@ -592,10 +611,16 @@ func Reject(vaultRoot, id, reason string) (Proposal, error) {
 	if p.Status != StatusOpen {
 		return p, fmt.Errorf("proposal %s is already %s", id, p.Status)
 	}
+	stale := IsStale(vaultRoot, p)
 	p.Status = StatusRejected
 	p.ClosedAt = time.Now().Format("2006-01-02")
 	p.Outcome = reason
 	p.DecisionReason = reason
+	if stale && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(reason)), "stale") {
+		// Rejected without being judged against the current note: mark the
+		// outcome stale so the same change can be proposed again (closedIDs).
+		p.Outcome = "stale: " + reason
+	}
 	all[id] = p
 	if err := saveAll(vaultRoot, all); err != nil {
 		return p, err
