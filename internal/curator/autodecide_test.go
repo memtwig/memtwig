@@ -211,3 +211,12 @@ func TestCurateSkipsDecisionAlreadyInNote(t *testing.T) {
 		t.Fatalf("only the missing decision must be proposed: unsynced=%d open=%+v", rep.UnsyncedDecisions, open)
 	}
 }
+
+func TestNightlyRoutineDecidesBeforeSplitting(t *testing.T) {
+	prompt := curator.NightlyRoutinePrompt()
+	decide := strings.Index(prompt, "memory_proposal_decide")
+	split := strings.Index(prompt, "memtwig split --all-oversize --json")
+	if decide < 0 || split < 0 || decide > split {
+		t.Fatal("proposals must be decided before the final split, or approved appends leave notes over the cap")
+	}
+}
