@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -351,6 +352,11 @@ func (s *Server) handleProposals(w http.ResponseWriter, r *http.Request, p princ
 			Reason:  req.Reason,
 			Author:  p.Name,
 		})
+		var openErr *proposal.OpenOnPathError
+		if errors.As(err, &openErr) {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "open_ids": openErr.IDs})
+			return
+		}
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -389,6 +395,10 @@ func (s *Server) handleProposalAction(w http.ResponseWriter, r *http.Request, p 
 	switch action {
 	case "approve":
 		pr, err := proposal.Approve(root, id)
+		if errors.Is(err, proposal.ErrStale) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return

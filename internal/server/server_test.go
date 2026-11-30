@@ -287,6 +287,20 @@ func TestServerUIAndNoteEndpoints(t *testing.T) {
 		t.Fatalf("expected non-empty diff with added line, got %+v", propsResp.Proposals)
 	}
 
+	// 5b. A second proposal on a note with one open answers 409 with the open ID
+	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/proposals", strings.NewReader(`{"vault":"acme","path":"projects/api.md","kind":"append","content":"- Added Kafka","reason":"another"}`))
+	req.Header.Set("Authorization", "Bearer tok-admin")
+	resp, _ = http.DefaultClient.Do(req)
+	var dupResp struct {
+		Error   string   `json:"error"`
+		OpenIDs []string `json:"open_ids"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&dupResp)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict || len(dupResp.OpenIDs) != 1 {
+		t.Fatalf("expected 409 with open_ids, got %d %+v", resp.StatusCode, dupResp)
+	}
+
 	// 6. PUT /api/v1/note enforces default_write=direct (rejects propose vault with 409)
 	req, _ = http.NewRequest(http.MethodPut, ts.URL+"/api/v1/note", strings.NewReader(`{"vault":"acme","path":"projects/api.md","content":"# overwrite"}`))
 	req.Header.Set("Authorization", "Bearer tok-admin")

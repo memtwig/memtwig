@@ -29,6 +29,7 @@ import (
 	"github.com/memtwig/memtwig/internal/scope"
 	"github.com/memtwig/memtwig/internal/search"
 	"github.com/memtwig/memtwig/internal/server"
+	"github.com/memtwig/memtwig/internal/split"
 	msync "github.com/memtwig/memtwig/internal/sync"
 	"github.com/memtwig/memtwig/internal/tui"
 	"github.com/memtwig/memtwig/internal/ui"
@@ -36,11 +37,11 @@ import (
 )
 
 var (
-	version    = "1.6.0"
-	cfgPath    string
-	dbPath     string
-	vaultFlag  string
-	cwdFlag    string
+	version   = "1.6.0"
+	cfgPath   string
+	dbPath    string
+	vaultFlag string
+	cwdFlag   string
 )
 
 func main() {
@@ -86,6 +87,7 @@ func main() {
 		withGroup("govern", cmdInvalidate()),
 		withGroup("govern", cmdDelete()),
 		withGroup("govern", cmdCurate()),
+		withGroup("govern", cmdSplit()),
 		withGroup("govern", cmdCheck()),
 		withGroup("govern", cmdSync()),
 
@@ -505,7 +507,7 @@ func cmdSearch() *cobra.Command {
 		Use:     "search <query>",
 		Aliases: []string{"s"},
 		Short:   "Search active vaults with hybrid BM25 + vector RRF (auto-refreshes changed files)",
-		Args:  cobra.MinimumNArgs(1),
+		Args:    cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := config.Load(cfgPath)
 			if err != nil {
@@ -593,8 +595,9 @@ func cmdCheck() *cobra.Command {
 			scanFiles := cfg.EffectiveScanEnvFiles()
 			for _, av := range targets {
 				rep, err := lint.CheckVaultWithOptions(av.Name, config.ExpandHome(av.Config.Path), lint.CheckOptions{
-					MaxNoteBytes: av.Config.MaxNoteBytes,
-					ScanEnvFiles: scanFiles,
+					MaxNoteBytes:   av.Config.MaxNoteBytes,
+					ScanEnvFiles:   scanFiles,
+					OversizeExempt: av.Config.OversizeExempt,
 				})
 				if err != nil {
 					return err
@@ -629,7 +632,7 @@ func cmdProposal() *cobra.Command {
 	pc := &cobra.Command{
 		Use:     "proposal",
 		Aliases: []string{"p", "proposals"},
-		Short:   "Manage agent proposals (list, add, show, ok, no)",
+		Short:   "Manage agent proposals (list, add, show, ok, no, decide, expire)",
 	}
 
 	resolveOneVault := func(cfg *config.Config) (string, string, error) {
@@ -648,7 +651,7 @@ func cmdProposal() *cobra.Command {
 		return active[0].Name, config.ExpandHome(active[0].Config.Path), nil
 	}
 
-	var allFlag bool
+	var allFlag, listJSON bool
 	listCmd := &cobra.Command{
 		Use:   "list",
 		Short: "List proposals",
@@ -656,6 +659,34 @@ func cmdProposal() *cobra.Command {
 			cfg, err := config.Load(cfgPath)
 			if err != nil {
 				return err
+			}
+			if listJSON {
+				// Every active vault in scope, always an array (empty when nothing is open).
+				type item struct {
+					Vault string `json:"vault"`
+					proposal.Proposal
+					Stale bool   `json:"stale"`
+					Diff  string `json:"diff"`
+				}
+				out := []item{}
+				for _, av := range scope.Resolve(cfg, cwdFlag, vaultFlag) {
+					root := config.ExpandHome(av.Config.Path)
+					props, err := proposal.List(root, allFlag)
+					if err != nil {
+						return err
+					}
+					for _, p := range props {
+						it := item{Vault: av.Name, Proposal: p}
+						if p.Status == proposal.StatusOpen {
+							it.Stale = proposal.IsStale(root, p)
+							it.Diff = proposal.FormatDiff(root, p)
+						}
+						out = append(out, it)
+					}
+				}
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(out)
 			}
 			vName, vRoot, err := resolveOneVault(cfg)
 			if err != nil {
@@ -676,6 +707,68 @@ func cmdProposal() *cobra.Command {
 		},
 	}
 	listCmd.Flags().BoolVar(&allFlag, "all", false, "include closed proposals")
+	listCmd.Flags().BoolVar(&listJSON, "json", false, "JSON array of proposals in every active vault, with diff and stale flag")
+
+	var decideReason string
+	decideCmd := &cobra.Command{
+		Use:   "decide <id> <approve|reject>",
+		Short: "Approve or reject a proposal with a recorded reason (used by agents and the nightly curator)",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load(cfgPath)
+			if err != nil {
+				return err
+			}
+			vName, vRoot, err := resolveOneVault(cfg)
+			if err != nil {
+				return err
+			}
+			p, err := proposal.Decide(vRoot, args[0], args[1], decideReason)
+			if err != nil {
+				return err
+			}
+			if p.Kind == "delete" && p.Status == proposal.StatusApproved {
+				if st, err := index.Open(dbPath); err == nil {
+					_ = st.DeleteDocument(vName, p.Path)
+					_ = st.Close()
+				}
+			}
+			fmt.Printf("[%s] proposal %s %s on %s\n", vName, p.ID, p.Status, p.Path)
+			return nil
+		},
+	}
+	decideCmd.Flags().StringVar(&decideReason, "reason", "", "one-line reason (required for reject)")
+
+	var expireDays int
+	expireCmd := &cobra.Command{
+		Use:   "expire",
+		Short: "Close open proposals older than proposal_max_age_days (or --days) as expired",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load(cfgPath)
+			if err != nil {
+				return err
+			}
+			for _, av := range scope.Resolve(cfg, cwdFlag, vaultFlag) {
+				if !av.FullAccess {
+					continue
+				}
+				days := av.Config.ProposalExpiryDays()
+				if cmd.Flags().Changed("days") {
+					days = expireDays
+				}
+				expired, err := proposal.Expire(config.ExpandHome(av.Config.Path), days, time.Now())
+				if err != nil {
+					return err
+				}
+				fmt.Printf("[%s] expired %d proposal(s)\n", av.Name, len(expired))
+				for _, p := range expired {
+					fmt.Printf("  %s  %s  %s (created %s)\n", p.ID, p.Kind, p.Path, p.CreatedAt)
+				}
+			}
+			return nil
+		},
+	}
+	expireCmd.Flags().IntVar(&expireDays, "days", 0, "override proposal_max_age_days (0 disables)")
 
 	okCmd := &cobra.Command{
 		Use:   "ok <id>",
@@ -817,7 +910,7 @@ func cmdProposal() *cobra.Command {
 	addCmd.Flags().StringVar(&addReason, "reason", "", "why this change is proposed")
 	addCmd.Flags().StringVar(&addAuthor, "author", "cli", "author label recorded on the proposal")
 
-	pc.AddCommand(listCmd, addCmd, showCmd, okCmd, noCmd)
+	pc.AddCommand(listCmd, addCmd, showCmd, okCmd, noCmd, decideCmd, expireCmd)
 	return pc
 }
 
@@ -1053,6 +1146,127 @@ func cmdDelete() *cobra.Command {
 	return cmd
 }
 
+func cmdSplit() *cobra.Command {
+	var dryRun, asJSON, allOversize bool
+	var maxBytes int
+	cmd := &cobra.Command{
+		Use:   "split [note.md] [--all-oversize]",
+		Short: "Bring live notes under max_note_bytes: archive superseded lines, then split by H2 behind a hub (no text lost)",
+		Long: `split keeps every live note under max_note_bytes without losing text.
+Step 1 moves superseded lines (~~strikethrough~~, SUPERATO/SUPERSEDED, "superato da",
+"superseded by", [superato]) verbatim into <dir>/archive/<file>.md (or the archivio/
+folder the vault already uses), append-only.
+Step 2, if the note is still too big, splits it by H2 section (then H3, then paragraph
+blocks) into sub-notes <dir>/<name>/<section>.md and turns the note into a short hub
+at the same path that links them all. Relative links in moved text are rewritten;
+a memtwig-managed index.md is regenerated, a hand-kept one still resolves via the hub.
+Exempt: decisions/, archive/, archivio/, index.md, README.md and oversize_exempt globs.
+Owner-locked notes (owner:/proprietario:), and every note on propose vaults, get a
+"split" proposal instead, decided by the curator (memory_proposal_decide).`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if (len(args) == 1) == allOversize {
+				return fmt.Errorf("give one note path or --all-oversize")
+			}
+			cfg, err := config.Load(cfgPath)
+			if err != nil {
+				return err
+			}
+			var reports []map[string]any
+			for _, av := range scope.Resolve(cfg, cwdFlag, vaultFlag) {
+				if !av.FullAccess || av.Config.DefaultWrite == "readonly" {
+					continue
+				}
+				root := config.ExpandHome(av.Config.Path)
+				limit := av.Config.MaxNoteBytes
+				if maxBytes > 0 {
+					limit = maxBytes
+				}
+				opts := split.AllOptions{
+					Options:     split.Options{MaxBytes: limit, DryRun: dryRun},
+					Exempt:      av.Config.OversizeExempt,
+					DirectWrite: av.Config.DefaultWrite == "direct",
+					Author:      "memtwig split",
+				}
+				if allOversize {
+					rep, err := split.All(root, opts)
+					if err != nil {
+						return err
+					}
+					if asJSON {
+						reports = append(reports, map[string]any{"vault": av.Name, "report": rep})
+						continue
+					}
+					verb := "split"
+					if dryRun {
+						verb = "would split"
+					}
+					fmt.Printf("[%s] %s %d note(s), proposed %d, skipped %d, still oversize %d\n",
+						av.Name, verb, len(rep.Split), len(rep.Proposed), len(rep.Skipped), len(rep.StillOversize))
+					for _, r := range rep.Split {
+						fmt.Printf("  %s: %d -> %d bytes, archived %d line(s), %d sub-note(s)\n", r.Path, r.BytesBefore, r.BytesAfter, r.ArchivedLines, len(r.SubNotes))
+					}
+					for _, r := range rep.Proposed {
+						fmt.Printf("  %s: proposal %s (owner-locked or propose vault)\n", r.Path, r.ProposalID)
+					}
+					for _, r := range rep.Skipped {
+						fmt.Printf("  %s: skipped: %s\n", r.Path, r.Skipped)
+					}
+					for _, p := range rep.StillOversize {
+						fmt.Printf("  still oversize: %s\n", p)
+					}
+					continue
+				}
+				rel := filepath.ToSlash(strings.TrimPrefix(args[0], "/"))
+				if abs, err := filepath.Abs(args[0]); err == nil {
+					if r, err := filepath.Rel(root, abs); err == nil && !strings.HasPrefix(r, "..") {
+						rel = filepath.ToSlash(r)
+					}
+				}
+				if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+					continue
+				}
+				res, err := split.Note(root, rel, opts.Options)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					reports = append(reports, map[string]any{"vault": av.Name, "result": res})
+					continue
+				}
+				fmt.Printf("[%s] %s: %d -> %d bytes, archived %d line(s), %d sub-note(s)\n", av.Name, res.Path, res.BytesBefore, res.BytesAfter, res.ArchivedLines, len(res.SubNotes))
+				if res.Skipped != "" {
+					fmt.Printf("  skipped: %s\n", res.Skipped)
+				}
+				if res.ProposalID != "" {
+					fmt.Printf("  proposal %s queued (owner-locked note)\n", res.ProposalID)
+				}
+				for _, sn := range res.SubNotes {
+					fmt.Printf("  + %s (%d bytes)\n", sn.Path, sn.Bytes)
+				}
+				return nil
+			}
+			if asJSON {
+				if reports == nil {
+					reports = []map[string]any{}
+				}
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(reports)
+			}
+			if !allOversize {
+				return fmt.Errorf("note %s not found in a writable active vault", args[0])
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "plan only, write nothing")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "JSON output")
+	cmd.Flags().BoolVar(&allOversize, "all-oversize", false, "split every non-exempt live note over max_note_bytes")
+	cmd.Flags().IntVar(&maxBytes, "max-bytes", 0, "override max_note_bytes")
+	return cmd
+}
+
 func cmdCurate() *cobra.Command {
 	var staleDays int
 	var useLLM bool
@@ -1157,18 +1371,27 @@ func cmdCurate() *cobra.Command {
 
 			type curateJSONEntry struct {
 				curator.CurateReport
-				Semantic *curator.SemanticReport `json:"semantic,omitempty"`
+				Semantic  *curator.SemanticReport         `json:"semantic,omitempty"`
+				Proposals *curator.ProposalDecisionReport `json:"proposal_decisions,omitempty"`
 			}
 			var jsonOut []curateJSONEntry
 			for _, av := range writable {
 				root := config.ExpandHome(av.Config.Path)
-				rep, err := curator.Curate(av.Name, root, av.Config.MaxNoteBytes, staleDays)
+				rep, err := curator.CurateWithOptions(av.Name, root, curator.CurateOptions{
+					MaxNoteBytes:       av.Config.MaxNoteBytes,
+					StaleDays:          staleDays,
+					ProposalMaxAgeDays: av.Config.ProposalExpiryDays(),
+					OversizeExempt:     av.Config.OversizeExempt,
+				})
 				if err != nil {
 					return err
 				}
 				if !asJSON {
-					fmt.Printf("[%s] notes=%d oversize=%d stale=%d unsynced_decisions=%d proposals_created=%d\n",
-						rep.VaultName, rep.IndexNotes, rep.OversizeNotes, rep.StaleNotes, rep.UnsyncedDecisions, rep.ProposalsCreated)
+					fmt.Printf("[%s] notes=%d oversize=%d stale=%d unsynced_decisions=%d proposals_created=%d proposals_expired=%d proposals_open=%d\n",
+						rep.VaultName, rep.IndexNotes, rep.OversizeNotes, rep.StaleNotes, rep.UnsyncedDecisions, rep.ProposalsCreated, rep.ProposalsExpired, rep.ProposalsOpen)
+					if rep.OversizeNotes > 0 {
+						fmt.Printf("[%s] oversize notes: run memtwig split --all-oversize\n", rep.VaultName)
+					}
 				}
 				entry := curateJSONEntry{CurateReport: rep}
 				if useLLM {
@@ -1186,6 +1409,19 @@ func cmdCurate() *cobra.Command {
 						fmt.Printf("[%s/llm] pairs=%d findings=%d proposals_created=%d\n",
 							srep.VaultName, srep.PairsExamined, len(srep.Findings), srep.ProposalsCreated)
 					}
+					drep, err := curator.DecideProposalsWithLLM(context.Background(), root, cfg.LLM)
+					if err != nil {
+						return err
+					}
+					entry.Proposals = &drep
+					entry.ProposalsOpen = drep.Open
+					if !asJSON {
+						fmt.Printf("[%s/llm] proposals approved=%d rejected=%d (stale=%d) still_open=%d\n",
+							av.Name, drep.Approved, drep.Rejected, drep.Stale, drep.Open)
+						for _, e := range drep.Errors {
+							fmt.Printf("[%s/llm] left open: %s\n", av.Name, e)
+						}
+					}
 				}
 				jsonOut = append(jsonOut, entry)
 			}
@@ -1198,7 +1434,7 @@ func cmdCurate() *cobra.Command {
 		},
 	}
 	cmd.Flags().IntVar(&staleDays, "stale-days", 90, "flag active notes not updated in N days")
-	cmd.Flags().BoolVar(&useLLM, "llm", false, "also run semantic contradiction check using configured [llm] provider")
+	cmd.Flags().BoolVar(&useLLM, "llm", false, "also run semantic contradiction check and decide every open proposal using the configured [llm] provider")
 	cmd.Flags().IntVar(&maxPairs, "max-pairs", 6, "max note pairs to inspect in --candidates or --llm mode")
 	cmd.Flags().BoolVar(&candidatesOnly, "candidates", false, "output vector/keyword candidate pairs as inputs for an agent (no LLM call)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "JSON output")

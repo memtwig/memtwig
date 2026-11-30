@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -85,7 +86,8 @@ Follow these rules whenever reading, writing, or curating notes:
 4. Respect governance and owner locks: on propose/org vaults or any note with an owner:/proprietario: header, NEVER overwrite or delete directly; always use memory_propose (kind="delete" for removals).
 5. Record decisions properly: use memory_decide for confirmed user decisions so both decisions/YYYY-MM.md and the linked project note stay aligned.
 6. Format and hygiene: start new bullets with [YYYY-MM-DD · source], keep live notes under ~8 KB by moving stale history to <dir>/archive/<file>.md (append-only), use memory_delete only for unwanted or temporary notes on direct vaults, and NEVER store secrets, tokens, passwords, or raw chat transcripts.
-7. Nightly curation (zero extra LLM API key): run memtwig curate --candidates --json, evaluate dated updates chronologically (newer dated corrections supersede older lines), open proposals via memory_propose for real contradictions, and mark reviewed pairs with memtwig curate --mark-pair "noteA.md,noteB.md".`
+7. Nightly curation (zero extra LLM API key): run memtwig curate --candidates --json, evaluate dated updates chronologically (newer dated corrections supersede older lines), open proposals via memory_propose for real contradictions, and mark reviewed pairs with memtwig curate --mark-pair "noteA.md,noteB.md".
+8. Proposals never wait for a human: list them with memory_proposals and decide each with memory_proposal_decide (approve if still true against the current note, reject with a reason otherwise; a stale answer means reject and re-propose). Keep notes under the cap with memtwig split --all-oversize.`
 
 func (s *Server) handle(ctx context.Context, req rpcRequest) rpcResponse {
 	resp := rpcResponse{JSONRPC: "2.0", ID: req.ID}
@@ -309,13 +311,24 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		if _, err := safeJoin(root, relPath); err != nil {
 			return err.Error(), true
 		}
+		var supersedes []string
+		for _, id := range strings.Split(strArg("supersedes"), ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				supersedes = append(supersedes, id)
+			}
+		}
 		p, created, err := proposal.Add(root, proposal.Proposal{
-			Kind:    kind,
-			Path:    relPath,
-			Content: content,
-			Reason:  reason,
-			Author:  "mcp-agent",
+			Kind:       kind,
+			Path:       relPath,
+			Content:    content,
+			Reason:     reason,
+			Author:     "mcp-agent",
+			Supersedes: supersedes,
 		})
+		var openErr *proposal.OpenOnPathError
+		if errors.As(err, &openErr) {
+			return fmt.Sprintf("not queued: proposal(s) %s already open on %s:%s. Decide them with memory_proposal_decide, or pass supersedes=%q to replace them with this one.", strings.Join(openErr.IDs, ", "), vName, relPath, strings.Join(openErr.IDs, ",")), true
+		}
 		if err != nil {
 			return err.Error(), true
 		}
@@ -323,6 +336,70 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			return fmt.Sprintf("proposal %s already exists or was previously rejected", p.ID), false
 		}
 		return fmt.Sprintf("proposal %s queued for review on %s:%s", p.ID, vName, relPath), false
+
+	case "memory_proposals":
+		active := s.activeVaults(strArg("vault"))
+		var sb strings.Builder
+		total := 0
+		for _, av := range active {
+			root := config.ExpandHome(av.Config.Path)
+			props, err := proposal.List(root, false)
+			if err != nil {
+				return err.Error(), true
+			}
+			for _, p := range props {
+				total++
+				stale := ""
+				if proposal.IsStale(root, p) {
+					stale = " [STALE: note changed since creation, reject it]"
+				}
+				sb.WriteString(fmt.Sprintf("=== %s  vault=%s  kind=%s  path=%s  created=%s  author=%s%s\nreason: %s\n%s\n",
+					p.ID, av.Name, p.Kind, p.Path, p.CreatedAt, p.Author, stale, p.Reason, proposal.FormatDiff(root, p)))
+			}
+		}
+		if total == 0 {
+			return "no open proposals", false
+		}
+		return fmt.Sprintf("%d open proposal(s). Decide each with memory_proposal_decide.\n\n%s", total, sb.String()), false
+
+	case "memory_proposal_decide":
+		vName := strArg("vault")
+		id := strArg("id")
+		action := strArg("action")
+		reason := strArg("reason")
+		if id == "" || action == "" {
+			return "id and action (approve | reject) are required", true
+		}
+		active := s.activeVaults("")
+		var candidates []scope.ActiveVault
+		if vName != "" {
+			av, ok := findAllowedVault(active, vName)
+			if !ok {
+				return fmt.Sprintf("vault %q is not in current scope", vName), true
+			}
+			candidates = []scope.ActiveVault{av}
+		} else {
+			candidates = active
+		}
+		for _, av := range candidates {
+			root := config.ExpandHome(av.Config.Path)
+			if _, ok, _ := proposal.Get(root, id); !ok {
+				continue
+			}
+			if av.Config.DefaultWrite == "readonly" {
+				return fmt.Sprintf("vault %q is readonly", av.Name), true
+			}
+			p, err := proposal.Decide(root, id, action, reason)
+			if errors.Is(err, proposal.ErrStale) {
+				return fmt.Sprintf("stale: %s changed after proposal %s was created. Reject it with a reason starting with \"stale\", then re-propose against the current note if still needed.", p.Path, id), true
+			}
+			if err != nil {
+				return err.Error(), true
+			}
+			_, _ = s.Store.EnsureFresh(ctx, s.Cfg)
+			return fmt.Sprintf("proposal %s %s on %s:%s", p.ID, p.Status, av.Name, p.Path), false
+		}
+		return fmt.Sprintf("proposal %s not found in active vaults", id), true
 
 	case "memory_decide":
 		vName := strArg("vault")
@@ -437,17 +514,42 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "memory_propose",
-			"description": "Queue a note create, append, update, or delete proposal for human diff review (required on org/propose vaults and owner:/proprietario: locked notes). Provide a concise reason and dated Markdown content (content may be omitted for kind=\"delete\"); never store secrets or raw chat transcripts.",
+			"description": "Queue a note create, append, update, or delete proposal (required on org/propose vaults and owner:/proprietario: locked notes). Only one proposal may be open per note: if one exists, the answer names it, so decide it with memory_proposal_decide or replace it with supersedes. Provide a concise reason and dated Markdown content (content may be omitted for kind=\"delete\"); never store secrets or raw chat transcripts.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"vault":   map[string]any{"type": "string"},
-					"path":    map[string]any{"type": "string"},
-					"kind":    map[string]any{"type": "string", "enum": []string{"append", "update", "create", "delete"}},
-					"content": map[string]any{"type": "string", "description": "Proposed Markdown content (required for append/update/create; omit for delete)"},
-					"reason":  map[string]any{"type": "string"},
+					"vault":      map[string]any{"type": "string"},
+					"path":       map[string]any{"type": "string"},
+					"kind":       map[string]any{"type": "string", "enum": []string{"append", "update", "create", "delete"}},
+					"content":    map[string]any{"type": "string", "description": "Proposed Markdown content (required for append/update/create; omit for delete)"},
+					"reason":     map[string]any{"type": "string"},
+					"supersedes": map[string]any{"type": "string", "description": "Comma-separated IDs of open proposals on the same note that this one replaces (they are closed as superseded)"},
 				},
 				"required": []string{"vault", "path"},
+			},
+		},
+		{
+			"name":        "memory_proposals",
+			"description": "List open proposals in active vaults with ID, kind, path, age, reason, a readable diff against the current note, and a STALE flag when the note changed since the proposal was made. Use before memory_proposal_decide.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"vault": map[string]any{"type": "string", "description": "Optional vault name; default all active vaults"},
+				},
+			},
+		},
+		{
+			"name":        "memory_proposal_decide",
+			"description": "Approve or reject one open proposal (nightly curator or agent; no human step needed). Approve only if the change is still true against the CURRENT note; it fails with \"stale\" when the note changed since the proposal was made: then reject with a reason starting with \"stale\" and re-propose if still needed. Reject requires a reason.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"vault":  map[string]any{"type": "string", "description": "Optional; default: the active vault that holds the proposal"},
+					"id":     map[string]any{"type": "string"},
+					"action": map[string]any{"type": "string", "enum": []string{"approve", "reject"}},
+					"reason": map[string]any{"type": "string", "description": "One sentence; required for reject"},
+				},
+				"required": []string{"id", "action"},
 			},
 		},
 		{
