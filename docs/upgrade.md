@@ -2,9 +2,9 @@
 
 Actions to take after installing a new memtwig version. `memtwig upgrade` reads this file from
 the binary, checks each action against the live vaults and says whether it is still needed.
-`memtwig upgrade --json` is the machine-readable form; `memtwig upgrade --check` exits 1 while
-something is left. The nightly routine revision is printed at the top of the prompt returned by
-`memtwig curate --print-routine`.
+`memtwig upgrade --json` is the machine-readable form; `memtwig upgrade --check` exits 1 while an
+actionable item is left (updating the routine copy is advisory and does not count). The nightly
+routine revision is printed at the top of the prompt returned by `memtwig curate --print-routine`.
 
 ## 1.7.0
 

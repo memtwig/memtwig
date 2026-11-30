@@ -56,7 +56,24 @@ func MaybeNotice(w io.Writer, version string) {
 	fmt.Fprintf(w, "Main action: %s\n", main)
 	fmt.Fprint(w, "Everything else: memtwig upgrade\n")
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err == nil {
-		_ = os.WriteFile(path, []byte(version+"\n"), 0o644)
+	// Write through a temporary file and rename so a concurrent process never
+	// reads a truncated state file. A missing or unwritable cache directory
+	// only means the notice repeats; it never fails the command.
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".notified-*")
+	if err != nil {
+		return
+	}
+	_, werr := tmp.WriteString(version + "\n")
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(tmp.Name())
+		return
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		_ = os.Remove(tmp.Name())
 	}
 }

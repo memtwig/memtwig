@@ -177,3 +177,17 @@ func TestNoticeOnceAndEnvSilence(t *testing.T) {
 		t.Fatalf("MEMTWIG_NO_NOTICE notice = %q", out.String())
 	}
 }
+
+func TestNoticeSurvivesUnwritableCacheDir(t *testing.T) {
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "cache")
+	if err := os.WriteFile(blocker, []byte("not a directory"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MEMTWIG_CACHE_DIR", blocker)
+	var out bytes.Buffer
+	upgrade.MaybeNotice(&out, "9.9.9")
+	if !strings.Contains(out.String(), "9.9.9") {
+		t.Fatalf("unwritable cache dir suppressed the notice: %q", out.String())
+	}
+}
