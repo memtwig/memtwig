@@ -9,7 +9,10 @@ const tools = [
   { name: "memory_search", desc: "Scoped local keyword + optional vector search across active vaults." },
   { name: "memory_read", desc: "Read a Markdown note with path-traversal and scope enforcement." },
   { name: "memory_write", desc: "Direct write allowed only on unlocked direct vaults." },
-  { name: "memory_propose", desc: "Queue deterministic create, update, or append diff proposals." },
+  { name: "memory_delete", desc: "Delete a live note on unlocked direct vaults (archives and decision logs are protected)." },
+  { name: "memory_propose", desc: "Queue deterministic create, update, append, or delete diff proposals, one open per note." },
+  { name: "memory_proposals", desc: "List open proposals with a readable diff and a stale flag." },
+  { name: "memory_proposal_decide", desc: "Approve or reject a proposal with a reason, so the nightly curator clears the queue." },
   { name: "memory_decide", desc: "Log a dated decision and propose linking it on the target project note." },
   { name: "memory_status", desc: "Inspect resolved vaults, write modes, and open proposal counts." },
 ];

@@ -42,7 +42,7 @@ export const integrations: Integration[] = [
     diagramNodes: {
       clientSub: "config.yaml · SOUL.md",
       channelLabel: "stdio MCP",
-      channelSub: "6 MCP tools · SOUL.md",
+      channelSub: "9 MCP tools · SOUL.md",
       vaultSub: "cwd & remote routed",
     },
     steps: [
@@ -70,7 +70,7 @@ memtwig status
     highlights: [
       "Hermes and your terminal coding tools read the same curated Git Markdown vaults.",
       "Share one ~/.hermes/SOUL.md across Hermes and Claude Code SessionStart hooks.",
-      "Client vaults stay isolated by working directory and queue diff proposals for review.",
+      "Client vaults stay isolated by working directory and queue diff proposals that the nightly curator decides.",
     ],
     faqs: [
       {
@@ -209,7 +209,7 @@ memtwig ui`,
     diagramNodes: {
       clientSub: "Multi-provider threads",
       channelLabel: "hooks + MCP",
-      channelSub: "6 MCP tools · worktree safe",
+      channelSub: "9 MCP tools · worktree safe",
       vaultSub: "git remote routed",
     },
     steps: [
@@ -255,7 +255,7 @@ memtwig ui`,
     transportLabel: "Native Hooks + MCP",
     tagline: "Wire UserPromptSubmit, SessionStart, and MCP tools into Claude Code in one command.",
     description:
-      "Install memtwig in Anthropic Claude Code with one command to enable gated per-turn hooks, SOUL.md injection, and 6 stdio MCP tools.",
+      "Install memtwig in Anthropic Claude Code with one command to enable gated per-turn hooks, SOUL.md injection, and 9 stdio MCP tools.",
     diagramNodes: {
       clientSub: "~/.claude/settings.json",
       channelLabel: "hooks + MCP",
@@ -305,7 +305,7 @@ memtwig ui`,
     diagramNodes: {
       clientSub: "~/.cursor/mcp.json",
       channelLabel: "stdio MCP",
-      channelSub: "6 MCP tools · zero network",
+      channelSub: "9 MCP tools · zero network",
       vaultSub: "per-client isolation",
     },
     steps: [
@@ -374,7 +374,7 @@ memtwig ui`,
     highlights: [
       "Writes the [mcp_servers.memtwig] TOML block into ~/.codex/config.toml idempotently.",
       "Includes a dedicated 'memtwig hook codex' stdin/stdout adapter for prompt hooks.",
-      "Codex proposals stay queued as diffs until you approve them.",
+      "Codex proposals queue as diffs; the nightly curator approves or rejects each one, and leftovers expire after 7 days.",
     ],
     faqs: [
       {
@@ -393,13 +393,13 @@ memtwig ui`,
     maker: "Google DeepMind",
     transport: "hybrid",
     transportLabel: "PreInvocation + MCP",
-    tagline: "Inject gated vault context via PreInvocation hooks and expose 6 scoped MCP tools.",
+    tagline: "Inject gated vault context via PreInvocation hooks and expose 9 scoped MCP tools.",
     description:
       "Use memtwig with Google Antigravity using native PreInvocation hooks (injectSteps) and stdio MCP tools with per-client vault isolation.",
     diagramNodes: {
       clientSub: "PreInvocation + MCP",
       channelLabel: "hooks + MCP",
-      channelSub: "injectSteps + 6 tools",
+      channelSub: "injectSteps + 9 tools",
       vaultSub: "cwd & remote routed",
     },
     steps: [

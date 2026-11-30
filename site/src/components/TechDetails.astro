@@ -8,7 +8,9 @@ const tools = [
   ["memory_read", "full Markdown of a note, with its owner lock header"],
   ["memory_write", "direct write, only where the vault allows it and the note is not owner-locked"],
   ["memory_delete", "direct delete under the same rules; never archives or decision logs"],
-  ["memory_propose", "queues a create, append, update or delete for human diff review"],
+  ["memory_propose", "queues a create, append, update or delete diff, one open proposal per note"],
+  ["memory_proposals", "open proposals with a readable diff and a stale flag"],
+  ["memory_proposal_decide", "approve or reject with a reason; the nightly curator clears the queue"],
   ["memory_decide", "logs a confirmed decision in decisions/YYYY-MM.md and links the project note"],
   ["memory_status", "active vaults, write mode (direct, propose, readonly), open proposals"],
 ];
@@ -67,11 +69,12 @@ const layout = [
 
   <section>
     <h3 class={h3}>Curation</h3>
-    <pre class={pre}><code><span class="tok-cmd">memtwig</span> <span class="text-zinc-200">check</span>                          <span class="tok-com"># lint, secret scan, 8 KB soft cap</span>
+    <pre class={pre}><code><span class="tok-cmd">memtwig</span> <span class="text-zinc-200">check</span>                          <span class="tok-com"># lint, secret scan, 8 KB cap</span>
 <span class="tok-cmd">memtwig</span> <span class="text-zinc-200">decide</span> <span class="tok-str">"Moved API to Fly.io"</span> <span class="tok-flag">--project</span> <span class="text-zinc-200">acme</span>
 <span class="tok-cmd">memtwig</span> <span class="text-zinc-200">invalidate projects/infra.md</span> <span class="tok-flag">--match</span> <span class="tok-str">"old-heroku"</span>
 <span class="tok-cmd">memtwig</span> <span class="text-zinc-200">curate</span> <span class="tok-flag">--candidates --json</span>       <span class="tok-com"># contradiction pairs for your agent</span>
-<span class="tok-cmd">memtwig</span> <span class="text-zinc-200">proposal list</span></code></pre>
+<span class="tok-cmd">memtwig</span> <span class="text-zinc-200">split</span> <span class="tok-flag">--all-oversize</span>         <span class="tok-com"># archive superseded lines, H2 sub-notes, no text lost</span>
+<span class="tok-cmd">memtwig</span> <span class="text-zinc-200">proposal decide</span> <span class="text-zinc-200">&lt;id&gt; approve</span> <span class="tok-flag">--reason</span> <span class="tok-str">"still true"</span></code></pre>
   </section>
 
   <section>

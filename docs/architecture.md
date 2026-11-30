@@ -35,8 +35,9 @@ Each vault is a standard directory initialized with `memtwig init`:
 - `decisions/` — monthly decision logs (`decisions/YYYY-MM.md`)
 - `persona/` — user preferences, identity, and style rules
 - `infra/` — machines, services, and operational notes
-- `.curator/` — proposal queue (`proposals.json`) and closed-proposal ledger (`history.jsonl`)
-- `memtwig.toml` — vault-local defaults (`version`, `max_note_bytes`)
+- `.curator/`: proposal queue (`proposals.json`, each with `base_hash` of the note when proposed) and closed-proposal ledger (`history.jsonl`: approved, rejected, expired)
+- `memtwig.toml`: vault-local defaults (`version`, `max_note_bytes`)
+- `<dir>/<name>/<section>.md`: sub-notes created by `memtwig split` behind the hub note `<dir>/<name>.md`
 - `index.md` — generated table of contents
 
 `WalkNotes` skips `.git/`, `.curator/`, `private/`, `archive/`, `archivio/`, `bin/`, `node_modules/`, `index.md`, and `README.md`.
@@ -74,13 +75,15 @@ The local index lives at `~/.cache/memtwig/index.db` (overridable via `--db` or 
 
 `memtwig mcp` runs a line-delimited JSON-RPC 2.0 server over stdio (`protocolVersion: 2024-11-05`) exposing seven scoped tools:
 
-- `memory_search` — hybrid BM25 + vector search across active vaults
-- `memory_read` — read a note by `(vault, path)` with path-traversal protection (`safeJoin`)
-- `memory_write` — direct write when `default_write = "direct"` and the note is not owner-locked
-- `memory_delete` — direct delete of a live Markdown note when `default_write = "direct"`, not owner-locked, and not a protected file/archive/decision log (removes file and index entry)
-- `memory_propose` — queue a `create`, `update`, `append`, or `delete` proposal in `.curator/proposals.json`
-- `memory_decide` — record a dated decision in `decisions/YYYY-MM.md` and update or propose on a target note
-- `memory_status` — list active vaults, `default_write` modes, match reasons, and open proposal counts
+- `memory_search`: hybrid BM25 + vector search across active vaults
+- `memory_read`: read a note by `(vault, path)` with path-traversal protection (`safeJoin`)
+- `memory_write`: direct write when `default_write = "direct"` and the note is not owner-locked
+- `memory_delete`: direct delete of a live Markdown note when `default_write = "direct"`, not owner-locked, and not a protected file/archive/decision log (removes file and index entry)
+- `memory_propose`: queue a `create`, `update`, `append`, or `delete` proposal in `.curator/proposals.json` (one open proposal per note: otherwise it answers with the open IDs; `supersedes` replaces them)
+- `memory_proposals`: list open proposals with a readable diff against the current note and a stale flag
+- `memory_proposal_decide`: approve or reject one proposal with a reason (agents and the nightly curator; approve refuses stale proposals)
+- `memory_decide`: record a dated decision in `decisions/YYYY-MM.md` and update or propose on a target note
+- `memory_status`: list active vaults, `default_write` modes, match reasons, and open proposal counts
 
 ## 6. RBAC & Audit Log (`internal/config`, `internal/audit`)
 
