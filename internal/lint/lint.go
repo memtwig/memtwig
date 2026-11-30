@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/memtwig/memtwig/internal/config"
+	"github.com/memtwig/memtwig/internal/split"
 	"github.com/memtwig/memtwig/internal/vault"
 )
 
@@ -33,6 +34,9 @@ type Report struct {
 type CheckOptions struct {
 	MaxNoteBytes int
 	ScanEnvFiles []string
+	// OversizeExempt adds glob patterns excluded from oversize_note warnings
+	// (decision logs and archive folders are always exempt).
+	OversizeExempt []string
 }
 
 var (
@@ -119,8 +123,8 @@ func CheckVaultWithOptions(vaultName, root string, opts CheckOptions) (Report, e
 		if n.Updated != "" && n.Updated > today {
 			add("error", n.RelPath, "future_date", fmt.Sprintf("updated date %s is in the future", n.Updated))
 		}
-		if int(n.SizeBytes) > maxNoteBytes && !vault.IsDecisionLog(n.RelPath) {
-			add("warning", n.RelPath, "oversize_note", fmt.Sprintf("size %d bytes exceeds %d bytes cap (consider archiving)", n.SizeBytes, maxNoteBytes))
+		if int(n.SizeBytes) > maxNoteBytes && !split.IsExempt(n.RelPath, opts.OversizeExempt) {
+			add("warning", n.RelPath, "oversize_note", fmt.Sprintf("size %d bytes exceeds %d bytes cap (run memtwig split %s)", n.SizeBytes, maxNoteBytes, n.RelPath))
 		}
 		if n.Updated == "" && !vault.IsDecisionLog(n.RelPath) {
 			add("warning", n.RelPath, "missing_updated", "missing updated/Aggiornato date in header")

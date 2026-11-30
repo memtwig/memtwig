@@ -300,3 +300,12 @@ env_files = ["~/.test.env"]
 		}
 	}
 }
+
+func TestProposalExpiryDays(t *testing.T) {
+	cases := map[int]int{0: 7, -1: 0, 3: 3}
+	for in, want := range cases {
+		if got := (VaultConfig{ProposalMaxAgeDays: in}).ProposalExpiryDays(); got != want {
+			t.Fatalf("ProposalMaxAgeDays=%d: got %d want %d", in, got, want)
+		}
+	}
+}

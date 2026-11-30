@@ -104,6 +104,27 @@ type VaultConfig struct {
 	MatchPaths      []string `toml:"match_paths"`
 	MatchGitRemotes []string `toml:"match_git_remotes"`
 	MaxNoteBytes    int      `toml:"max_note_bytes"`
+	// ProposalMaxAgeDays closes open proposals older than this many days as
+	// expired during memtwig curate. 0 means the default (7); -1 disables expiry.
+	ProposalMaxAgeDays int `toml:"proposal_max_age_days,omitempty"`
+	// OversizeExempt lists extra glob patterns (vault-relative, slash-separated)
+	// that memtwig split, check and curate never treat as oversize.
+	OversizeExempt []string `toml:"oversize_exempt,omitempty"`
+}
+
+// DefaultProposalMaxAgeDays is used when proposal_max_age_days is not set.
+const DefaultProposalMaxAgeDays = 7
+
+// ProposalExpiryDays returns the effective expiry in days (0 = disabled).
+func (v VaultConfig) ProposalExpiryDays() int {
+	switch {
+	case v.ProposalMaxAgeDays < 0:
+		return 0
+	case v.ProposalMaxAgeDays == 0:
+		return DefaultProposalMaxAgeDays
+	default:
+		return v.ProposalMaxAgeDays
+	}
 }
 
 func Default() *Config {

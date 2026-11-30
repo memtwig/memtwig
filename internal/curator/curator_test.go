@@ -57,17 +57,18 @@ func TestDecideInvalidateAndCurate(t *testing.T) {
 		}
 	}
 
-	// 3. Curate must flag oversize + stale and generate proposals (without flagging decision logs)
+	// 3. Curate must flag oversize + stale (without flagging decision logs). Since
+	// v1.7.0 oversize notes are listed, not proposed: memtwig split fixes them.
 	rep, err := curator.Curate("test", tmp, 8192, 90)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.OversizeNotes != 1 || rep.StaleNotes < 1 || rep.ProposalsCreated < 2 {
+	if rep.OversizeNotes != 1 || rep.StaleNotes < 1 || rep.ProposalsCreated < 1 {
 		t.Fatalf("unexpected curate report: %+v", rep)
 	}
 	props, err := proposal.List(tmp, false)
-	if err != nil || len(props) < 2 {
-		t.Fatalf("expected >=2 proposals, got %d", len(props))
+	if err != nil || len(props) < 1 {
+		t.Fatalf("expected >=1 proposal, got %d", len(props))
 	}
 	for _, p := range props {
 		if p.Kind == "archive" && (strings.HasPrefix(p.Path, "decisions/") || strings.HasPrefix(p.Path, "decisioni/")) {

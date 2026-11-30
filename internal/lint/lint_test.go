@@ -107,3 +107,29 @@ func TestLintDetectsLiteralEnvSecretsConflictsAndArchiveLeaks(t *testing.T) {
 		t.Fatalf("unexpected issue codes: %+v", codes)
 	}
 }
+
+func TestLintHonorsOversizeExemptGlobs(t *testing.T) {
+	tmp := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tmp, "progetti", "talia"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	big := "---\nstatus: active\nupdated: 2026-11-23\n---\n# Big\n" + strings.Repeat("fact line\n", 1000)
+	for _, rel := range []string{"progetti/talia/plan.md", "progetti/other.md"} {
+		if err := os.WriteFile(filepath.Join(tmp, filepath.FromSlash(rel)), []byte(big), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep, err := lint.CheckVaultWithOptions("test", tmp, lint.CheckOptions{MaxNoteBytes: 8192, OversizeExempt: []string{"progetti/talia/**"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var oversize []string
+	for _, iss := range rep.Issues {
+		if iss.Code == "oversize_note" {
+			oversize = append(oversize, iss.Path)
+		}
+	}
+	if len(oversize) != 1 || oversize[0] != "progetti/other.md" {
+		t.Fatalf("expected only progetti/other.md oversize, got %v", oversize)
+	}
+}

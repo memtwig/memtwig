@@ -1,6 +1,7 @@
 package curator
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,16 +10,32 @@ import (
 	"time"
 
 	"github.com/memtwig/memtwig/internal/proposal"
+	"github.com/memtwig/memtwig/internal/split"
 	"github.com/memtwig/memtwig/internal/vault"
 )
 
 type CurateReport struct {
-	VaultName         string `json:"vault"`
-	IndexNotes        int    `json:"index_notes"`
-	ProposalsCreated  int    `json:"proposals_created"`
-	OversizeNotes     int    `json:"oversize_notes"`
-	StaleNotes        int    `json:"stale_notes"`
-	UnsyncedDecisions int    `json:"unsynced_decisions"`
+	VaultName         string   `json:"vault"`
+	IndexNotes        int      `json:"index_notes"`
+	ProposalsCreated  int      `json:"proposals_created"`
+	ProposalsExpired  int      `json:"proposals_expired"`
+	ProposalsOpen     int      `json:"proposals_open"`
+	OversizeNotes     int      `json:"oversize_notes"`
+	OversizePaths     []string `json:"oversize_paths,omitempty"`
+	StaleNotes        int      `json:"stale_notes"`
+	UnsyncedDecisions int      `json:"unsynced_decisions"`
+}
+
+// CurateOptions controls the deterministic curation pass.
+type CurateOptions struct {
+	MaxNoteBytes int
+	StaleDays    int
+	// ProposalMaxAgeDays closes open proposals older than this many days as
+	// "expired" (written to history). 0 or less disables expiry.
+	ProposalMaxAgeDays int
+	// OversizeExempt are extra glob patterns excluded from oversize counts.
+	OversizeExempt []string
+	Now            time.Time
 }
 
 var reDecisionTarget = regexp.MustCompile(`^-\s+(\d{4}-\d{2}-\d{2})\s+(.+?)\s+->\s+(\S+\.md)\s*$`)
@@ -101,10 +118,43 @@ func Decide(vaultRoot, project, summary, targetRel string, allowDirectWrite bool
 		Reason:  "decision recorded in decisions/" + month + ".md",
 		Author:  "memtwig-decide",
 	})
+	var open *proposal.OpenOnPathError
+	if errors.As(err, &open) {
+		return fmt.Sprintf("decision logged in decisions/%s.md; not queued for %s because open proposal(s) %s exist on it: decide them, then propose the note line again", month, targetRel, strings.Join(open.IDs, ", ")), nil
+	}
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("decision logged in decisions/%s.md; proposal %s queued for %s", month, p.ID, targetRel), nil
+}
+
+// decisionAlreadyIn reports whether the decision text (with or without a
+// leading "Project: " prefix) already appears in the note or in its split
+// sub-notes (<dir>/<name>/*.md), ignoring case and whitespace.
+func decisionAlreadyIn(vaultRoot, relPath, decText string) bool {
+	norm := func(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
+	wants := []string{norm(decText)}
+	if i := strings.Index(decText, ": "); i > 0 && !strings.ContainsAny(decText[:i], "[]()") {
+		wants = append(wants, norm(decText[i+2:]))
+	}
+	abs := filepath.Join(vaultRoot, filepath.FromSlash(relPath))
+	files := []string{abs}
+	if subs, err := filepath.Glob(filepath.Join(strings.TrimSuffix(abs, ".md"), "*.md")); err == nil {
+		files = append(files, subs...)
+	}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		body := norm(string(raw))
+		for _, w := range wants {
+			if w != "" && strings.Contains(body, w) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Invalidate moves lines matching needle from a live note into <dir>/archive/<file> (append-only)
@@ -169,38 +219,49 @@ func Invalidate(vaultRoot, relPath, needle, reason string) (int, string, error) 
 	return len(moved), archiveRel, nil
 }
 
-// Curate runs a deterministic hygiene pass over a vault:
-// regenerates index.md and creates proposals for oversize notes, stale active notes, and unsynced decisions.
+// Curate runs a deterministic hygiene pass over a vault with default options
+// and no proposal expiry. See CurateWithOptions.
 func Curate(vaultName, vaultRoot string, maxNoteBytes int, staleDays int) (CurateReport, error) {
+	return CurateWithOptions(vaultName, vaultRoot, CurateOptions{MaxNoteBytes: maxNoteBytes, StaleDays: staleDays})
+}
+
+// CurateWithOptions runs a deterministic hygiene pass over a vault: expires
+// open proposals older than ProposalMaxAgeDays, counts oversize notes (split
+// them with memtwig split --all-oversize), queues review proposals for stale
+// active notes and unsynced decisions, and regenerates index.md.
+func CurateWithOptions(vaultName, vaultRoot string, opts CurateOptions) (CurateReport, error) {
+	maxNoteBytes, staleDays := opts.MaxNoteBytes, opts.StaleDays
 	if maxNoteBytes <= 0 {
 		maxNoteBytes = 8192
 	}
 	if staleDays <= 0 {
 		staleDays = 90
 	}
+	now := opts.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
 	rep := CurateReport{VaultName: vaultName}
+
+	expired, err := proposal.Expire(vaultRoot, opts.ProposalMaxAgeDays, now)
+	if err != nil {
+		return rep, err
+	}
+	rep.ProposalsExpired = len(expired)
 
 	notes, err := vault.WalkNotes(vaultName, vaultRoot)
 	if err != nil {
 		return rep, err
 	}
 	noteByPath := map[string]vault.Note{}
-	cutoff := time.Now().AddDate(0, 0, -staleDays).Format("2006-01-02")
+	cutoff := now.AddDate(0, 0, -staleDays).Format("2006-01-02")
 
 	for _, n := range notes {
 		noteByPath[n.RelPath] = n
-		if int(n.SizeBytes) > maxNoteBytes && !vault.IsDecisionLog(n.RelPath) {
+		if int(n.SizeBytes) > maxNoteBytes && !split.IsExempt(n.RelPath, opts.OversizeExempt) {
+			// No proposal: memtwig split --all-oversize fixes these without losing text.
 			rep.OversizeNotes++
-			_, created, _ := proposal.Add(vaultRoot, proposal.Proposal{
-				Kind:    "archive",
-				Path:    n.RelPath,
-				Content: fmt.Sprintf("Archive historical entries from %s (%d bytes > %d bytes cap).", n.RelPath, n.SizeBytes, maxNoteBytes),
-				Reason:  "note exceeds size cap",
-				Author:  "memtwig-curator",
-			})
-			if created {
-				rep.ProposalsCreated++
-			}
+			rep.OversizePaths = append(rep.OversizePaths, n.RelPath)
 		}
 		if n.Status == "active" && n.Updated != "" && n.Updated < cutoff {
 			rep.StaleNotes++
@@ -238,7 +299,7 @@ func Curate(vaultName, vaultRoot string, maxNoteBytes int, staleDays int) (Curat
 				}
 				decDate, decText, target := m[1], m[2], m[3]
 				if targetNote, ok := noteByPath[target]; ok {
-					if targetNote.Updated != "" && targetNote.Updated < decDate {
+					if targetNote.Updated != "" && targetNote.Updated < decDate && !decisionAlreadyIn(vaultRoot, target, decText) {
 						rep.UnsyncedDecisions++
 						_, created, _ := proposal.Add(vaultRoot, proposal.Proposal{
 							Kind:    "append",
@@ -265,5 +326,8 @@ func Curate(vaultName, vaultRoot string, maxNoteBytes int, staleDays int) (Curat
 		rep.IndexNotes = len(notes)
 	}
 
+	if open, err := proposal.List(vaultRoot, false); err == nil {
+		rep.ProposalsOpen = len(open)
+	}
 	return rep, nil
 }
