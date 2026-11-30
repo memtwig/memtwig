@@ -33,11 +33,12 @@ import (
 	msync "github.com/memtwig/memtwig/internal/sync"
 	"github.com/memtwig/memtwig/internal/tui"
 	"github.com/memtwig/memtwig/internal/ui"
+	"github.com/memtwig/memtwig/internal/upgrade"
 	"github.com/memtwig/memtwig/internal/vault"
 )
 
 var (
-	version   = "1.7.0"
+	version   = "1.7.1"
 	cfgPath   string
 	dbPath    string
 	vaultFlag string
@@ -55,6 +56,19 @@ func main() {
 	root.PersistentFlags().StringVar(&dbPath, "db", "", "path to SQLite index (default ~/.cache/memtwig/index.db)")
 	root.PersistentFlags().StringVar(&vaultFlag, "vault", "", "explicit vault override")
 	root.PersistentFlags().StringVar(&cwdFlag, "cwd", "", "working directory override for scope resolution")
+
+	// One notice per installed version, on stderr only. JSON output and
+	// long-running servers stay clean.
+	root.PersistentPreRun = func(cmd *cobra.Command, args []string) {
+		switch cmd.Name() {
+		case "mcp", "serve", "watch", "hook", "tui", "ui", "help", "completion":
+			return
+		}
+		if f := cmd.Flags().Lookup("json"); f != nil && f.Value.String() == "true" {
+			return
+		}
+		upgrade.MaybeNotice(os.Stderr, version)
+	}
 
 	root.AddGroup(
 		&cobra.Group{ID: "start", Title: "Getting Started & Interfaces:"},
@@ -89,6 +103,7 @@ func main() {
 		withGroup("govern", cmdCurate()),
 		withGroup("govern", cmdSplit()),
 		withGroup("govern", cmdCheck()),
+		withGroup("govern", cmdUpgrade()),
 		withGroup("govern", cmdSync()),
 
 		withGroup("connect", cmdInstall()),
@@ -625,6 +640,64 @@ func cmdCheck() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "JSON output")
 	cmd.Flags().BoolVar(&allVaults, "all", false, "check all configured vaults regardless of current directory")
+	return cmd
+}
+
+func cmdUpgrade() *cobra.Command {
+	var asJSON, check, allVaults, printNotes bool
+	cmd := &cobra.Command{
+		Use:   "upgrade",
+		Short: "List what to do after this version and check it against the live vaults",
+		Long: `Print the actions that follow this memtwig version and mark each one as still
+needed or already done, reading the live vault state: open and expirable
+proposals, notes over max_note_bytes, and a stale local search index.
+The text comes from docs/upgrade.md compiled into the binary.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if printNotes {
+				fmt.Print(upgrade.Docs)
+				return nil
+			}
+			cfg, err := config.Load(cfgPath)
+			if err != nil {
+				return err
+			}
+			var targets []scope.ActiveVault
+			if allVaults {
+				names := make([]string, 0, len(cfg.Vaults))
+				for k := range cfg.Vaults {
+					names = append(names, k)
+				}
+				sort.Strings(names)
+				for _, n := range names {
+					targets = append(targets, scope.ActiveVault{Name: n, Config: cfg.Vaults[n], FullAccess: true})
+				}
+			} else {
+				targets = scope.Resolve(cfg, cwdFlag, vaultFlag)
+			}
+			rep, err := upgrade.Check(cfg, targets, upgrade.DefaultDBPath(dbPath), version, time.Now())
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				if err := enc.Encode(rep); err != nil {
+					return err
+				}
+			} else {
+				fmt.Print(upgrade.FormatText(rep))
+			}
+			if check && rep.Pending > 0 {
+				return fmt.Errorf("%d upgrade action(s) pending", rep.Pending)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "JSON output")
+	cmd.Flags().BoolVar(&check, "check", false, "exit 1 while an action is still pending")
+	cmd.Flags().BoolVar(&allVaults, "all", false, "check all configured vaults regardless of current directory")
+	cmd.Flags().BoolVar(&printNotes, "print-notes", false, "print the compiled upgrade notes")
+	_ = cmd.Flags().MarkHidden("print-notes")
 	return cmd
 }
 

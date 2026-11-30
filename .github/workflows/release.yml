@@ -38,6 +38,25 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Append upgrade notes to the release body
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          go build -o /tmp/memtwig ./cmd/memtwig
+          /tmp/memtwig upgrade --print-notes > /tmp/upgrade-notes.md
+          gh release view "$TAG" --json body -q .body > /tmp/release-body.md
+          {
+            cat /tmp/release-body.md
+            echo
+            echo "## What to do after upgrading"
+            echo
+            cat /tmp/upgrade-notes.md
+          } > /tmp/release-body-new.md
+          gh release edit "$TAG" --notes-file /tmp/release-body-new.md
+
   trigger-homebrew-tap:
     needs: [goreleaser]
     if: always() && !cancelled() && (needs.goreleaser.result == 'success' || github.event_name == 'workflow_dispatch')

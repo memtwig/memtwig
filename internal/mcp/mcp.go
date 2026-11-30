@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/memtwig/memtwig/internal/config"
 	"github.com/memtwig/memtwig/internal/curator"
@@ -17,6 +18,7 @@ import (
 	"github.com/memtwig/memtwig/internal/proposal"
 	"github.com/memtwig/memtwig/internal/scope"
 	"github.com/memtwig/memtwig/internal/search"
+	"github.com/memtwig/memtwig/internal/upgrade"
 	"github.com/memtwig/memtwig/internal/vault"
 )
 
@@ -89,6 +91,21 @@ Follow these rules whenever reading, writing, or curating notes:
 7. Nightly curation (zero extra LLM API key): run memtwig curate --candidates --json, evaluate dated updates chronologically (newer dated corrections supersede older lines), open proposals via memory_propose for real contradictions, and mark reviewed pairs with memtwig curate --mark-pair "noteA.md,noteB.md".
 8. Proposals never wait for a human: list them with memory_proposals and decide each with memory_proposal_decide (approve if still true against the current note, reject with a reason otherwise; a stale answer means reject and re-propose). Keep notes under the cap with memtwig split --all-oversize.`
 
+func (s *Server) instructions() string {
+	if s.Cfg == nil {
+		return ServerInstructions
+	}
+	db := ""
+	if s.Store != nil {
+		db = s.Store.Path
+	}
+	block := upgrade.PendingSummary(s.Cfg, scope.Resolve(s.Cfg, s.Cwd, s.ExplicitVault), db, s.Version, time.Now())
+	if block == "" {
+		return ServerInstructions
+	}
+	return ServerInstructions + "\n\n" + block
+}
+
 func (s *Server) handle(ctx context.Context, req rpcRequest) rpcResponse {
 	resp := rpcResponse{JSONRPC: "2.0", ID: req.ID}
 	switch req.Method {
@@ -102,7 +119,7 @@ func (s *Server) handle(ctx context.Context, req rpcRequest) rpcResponse {
 				"name":    "memtwig",
 				"version": s.Version,
 			},
-			"instructions": ServerInstructions,
+			"instructions": s.instructions(),
 		}
 	case "ping":
 		resp.Result = map[string]any{}
