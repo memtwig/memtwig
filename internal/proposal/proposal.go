@@ -3,6 +3,7 @@ package proposal
 import (
 	"bufio"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,15 +17,72 @@ import (
 
 type Proposal struct {
 	ID        string `json:"id"`
-	Kind      string `json:"kind"`      // update | create | append | delete | archive
-	Path      string `json:"path"`      // relative path inside vault
-	Content   string `json:"content"`   // proposed content or section
-	Reason    string `json:"reason"`    // why the agent proposed this
-	Author    string `json:"author"`    // agent / harness / user
-	Status    string `json:"status"`    // open | approved | rejected
+	Kind      string `json:"kind"`    // update | create | append | delete | split (legacy: archive | review)
+	Path      string `json:"path"`    // relative path inside vault
+	Content   string `json:"content"` // proposed content or section
+	Reason    string `json:"reason"`  // why the agent proposed this
+	Author    string `json:"author"`  // agent / harness / user
+	Status    string `json:"status"`  // open | approved | rejected | expired
 	CreatedAt string `json:"created_at"`
 	ClosedAt  string `json:"closed_at,omitempty"`
 	Outcome   string `json:"outcome,omitempty"`
+	// BaseHash is the hash of the target note when the proposal was created
+	// ("sha256:<hex>" or BaseAbsent). Approve refuses update/create/delete/split
+	// when the note changed since then. Empty on proposals made before v1.7.0.
+	BaseHash string `json:"base_hash,omitempty"`
+	// Supersedes lists open proposals on the same path that this one replaces.
+	Supersedes []string `json:"supersedes,omitempty"`
+	// DecisionReason records why an agent or the curator approved or rejected it.
+	DecisionReason string `json:"decision_reason,omitempty"`
+	// MaxBytes is the size cap a split proposal was planned for.
+	MaxBytes int `json:"max_bytes,omitempty"`
+}
+
+const (
+	StatusOpen     = "open"
+	StatusApproved = "approved"
+	StatusRejected = "rejected"
+	StatusExpired  = "expired"
+
+	// BaseAbsent marks a proposal created while the target file did not exist.
+	BaseAbsent = "absent"
+)
+
+// ErrStale is returned by Approve when the target note changed after the
+// proposal was created. The caller should reject the proposal and, if the
+// change is still wanted, propose it again against the current note.
+var ErrStale = errors.New("stale proposal: the note changed after this proposal was created; reject it and re-propose against the current note")
+
+// OpenOnPathError is returned by Add when other proposals are already open on
+// the same path. Decide them, or pass their IDs in Proposal.Supersedes.
+type OpenOnPathError struct {
+	Path string
+	IDs  []string
+}
+
+func (e *OpenOnPathError) Error() string {
+	return fmt.Sprintf("open proposal(s) already exist on %s: %s; decide them first or supersede them", e.Path, strings.Join(e.IDs, ", "))
+}
+
+// Applier applies a proposal kind that the proposal package cannot apply by
+// itself (for example "split"). It is called after the stale check.
+type Applier func(vaultRoot string, p Proposal) error
+
+var appliers = map[string]Applier{}
+
+// RegisterApplier installs the function that applies proposals of kind.
+func RegisterApplier(kind string, fn Applier) {
+	appliers[kind] = fn
+}
+
+// FileHash returns the BaseHash value for the file at abs.
+func FileHash(abs string) string {
+	b, err := os.ReadFile(abs)
+	if err != nil {
+		return BaseAbsent
+	}
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func storePath(vaultRoot string) string {
@@ -78,9 +136,15 @@ func closedIDs(vaultRoot string) map[string]bool {
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for sc.Scan() {
 		var p Proposal
 		if err := json.Unmarshal(sc.Bytes(), &p); err == nil && p.ID != "" {
+			// Expired and stale-rejected proposals may be proposed again.
+			if p.Status == StatusExpired || isStaleRejection(p) {
+				delete(out, p.ID)
+				continue
+			}
 			out[p.ID] = true
 		}
 	}
@@ -105,7 +169,15 @@ func appendHistory(vaultRoot string, p Proposal) error {
 	return err
 }
 
-// Add records a new proposal unless an identical one is already open or was previously rejected in history.
+func isStaleRejection(p Proposal) bool {
+	return p.Status == StatusRejected && (strings.HasPrefix(strings.ToLower(p.DecisionReason), "stale") || strings.HasPrefix(strings.ToLower(p.Outcome), "stale"))
+}
+
+// Add records a new proposal unless an identical one is already open or was
+// previously approved or rejected (see closedIDs). Only one proposal may be
+// open per path: if others are open, Add returns *OpenOnPathError unless the
+// new proposal lists all of them in Supersedes, in which case they are closed
+// as rejected ("superseded by <id>").
 func Add(vaultRoot string, p Proposal) (Proposal, bool, error) {
 	if p.Kind == "" {
 		p.Kind = "append"
@@ -115,7 +187,11 @@ func Add(vaultRoot string, p Proposal) (Proposal, bool, error) {
 	if p.CreatedAt == "" {
 		p.CreatedAt = time.Now().Format("2006-01-02")
 	}
-	p.Status = "open"
+	p.Status = StatusOpen
+	p.ClosedAt, p.Outcome, p.DecisionReason = "", "", ""
+	if p.BaseHash == "" {
+		p.BaseHash = FileHash(filepath.Join(vaultRoot, filepath.FromSlash(p.Path)))
+	}
 
 	if closedIDs(vaultRoot)[p.ID] {
 		return p, false, nil
@@ -124,14 +200,66 @@ func Add(vaultRoot string, p Proposal) (Proposal, bool, error) {
 	if err != nil {
 		return p, false, err
 	}
-	if prev, ok := all[p.ID]; ok {
+	if prev, ok := all[p.ID]; ok && prev.Status == StatusOpen {
 		return prev, false, nil
+	}
+
+	supersedes := map[string]bool{}
+	for _, id := range p.Supersedes {
+		supersedes[strings.TrimSpace(id)] = true
+	}
+	var uncovered, covered []string
+	for id, other := range all {
+		if other.Status != StatusOpen || other.Path != p.Path {
+			continue
+		}
+		if supersedes[id] {
+			covered = append(covered, id)
+		} else {
+			uncovered = append(uncovered, id)
+		}
+	}
+	if len(uncovered) > 0 {
+		sort.Strings(uncovered)
+		return p, false, &OpenOnPathError{Path: p.Path, IDs: uncovered}
+	}
+
+	today := time.Now().Format("2006-01-02")
+	sort.Strings(covered)
+	var closed []Proposal
+	for _, id := range covered {
+		old := all[id]
+		old.Status = StatusRejected
+		old.ClosedAt = today
+		old.Outcome = "superseded by " + p.ID
+		old.DecisionReason = old.Outcome
+		all[id] = old
+		closed = append(closed, old)
 	}
 	all[p.ID] = p
 	if err := saveAll(vaultRoot, all); err != nil {
 		return p, false, err
 	}
+	for _, old := range closed {
+		_ = appendHistory(vaultRoot, old)
+	}
 	return p, true, nil
+}
+
+// OpenOnPath returns the open proposals targeting relPath.
+func OpenOnPath(vaultRoot, relPath string) ([]Proposal, error) {
+	relPath = filepath.ToSlash(strings.TrimPrefix(relPath, "/"))
+	open, err := List(vaultRoot, false)
+	if err != nil {
+		return nil, err
+	}
+	var out []Proposal
+	for _, p := range open {
+		if p.Path == relPath {
+			out = append(out, p)
+		}
+	}
+	return out, nil
 }
 
 func List(vaultRoot string, includeClosed bool) ([]Proposal, error) {
@@ -155,8 +283,36 @@ func List(vaultRoot string, includeClosed bool) ([]Proposal, error) {
 	return out, nil
 }
 
+// IsStale reports whether applying p now would act on a different version of
+// the note than the one the proposal was written against. Appends are never
+// stale. Proposals without BaseHash (made before v1.7.0) are stale for
+// update, delete and split, and for create when the file now exists.
+func IsStale(vaultRoot string, p Proposal) bool {
+	current := FileHash(filepath.Join(vaultRoot, filepath.FromSlash(p.Path)))
+	switch p.Kind {
+	case "append", "review", "archive":
+		return false
+	case "create":
+		if p.BaseHash == "" {
+			return current != BaseAbsent
+		}
+		return current != p.BaseHash
+	default:
+		if p.BaseHash == "" {
+			return true
+		}
+		return current != p.BaseHash
+	}
+}
+
 // Approve applies the proposal to the target file inside vaultRoot and archives it.
+// It returns ErrStale (and leaves the proposal open) when the note changed since
+// the proposal was created.
 func Approve(vaultRoot, id string) (Proposal, error) {
+	return approve(vaultRoot, id, "")
+}
+
+func approve(vaultRoot, id, reason string) (Proposal, error) {
 	all, err := LoadAll(vaultRoot)
 	if err != nil {
 		return Proposal{}, err
@@ -165,11 +321,15 @@ func Approve(vaultRoot, id string) (Proposal, error) {
 	if !ok {
 		return Proposal{}, fmt.Errorf("proposal %s not found", id)
 	}
-	if p.Status != "open" {
+	if p.Status != StatusOpen {
 		return p, fmt.Errorf("proposal %s is already %s", id, p.Status)
+	}
+	if IsStale(vaultRoot, p) {
+		return p, fmt.Errorf("proposal %s on %s: %w", id, p.Path, ErrStale)
 	}
 
 	target := filepath.Join(vaultRoot, filepath.FromSlash(p.Path))
+	outcome := "applied"
 	switch p.Kind {
 	case "create", "update":
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -195,19 +355,89 @@ func Approve(vaultRoot, id string) (Proposal, error) {
 		if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return p, err
 		}
+	case "review", "archive":
+		// Informational proposals from memtwig < 1.7.0: nothing to write.
+		outcome = "acknowledged (no file change)"
 	default:
-		return p, fmt.Errorf("unsupported proposal kind %q for automatic apply", p.Kind)
+		fn, ok := appliers[p.Kind]
+		if !ok {
+			return p, fmt.Errorf("unsupported proposal kind %q for automatic apply", p.Kind)
+		}
+		if err := fn(vaultRoot, p); err != nil {
+			return p, err
+		}
 	}
 
-	p.Status = "approved"
+	p.Status = StatusApproved
 	p.ClosedAt = time.Now().Format("2006-01-02")
-	p.Outcome = "applied"
+	p.Outcome = outcome
+	p.DecisionReason = reason
 	all[id] = p
 	if err := saveAll(vaultRoot, all); err != nil {
 		return p, err
 	}
 	_ = appendHistory(vaultRoot, p)
 	return p, nil
+}
+
+// Decide approves or rejects an open proposal on behalf of an agent or the
+// nightly curator. action is "approve" or "reject"; reason is required for
+// reject and recorded in both cases. Approve returns ErrStale when the note
+// changed: reject it then, with a reason starting with "stale".
+func Decide(vaultRoot, id, action, reason string) (Proposal, error) {
+	reason = strings.TrimSpace(reason)
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "approve", "ok", "yes":
+		return approve(vaultRoot, id, reason)
+	case "reject", "no":
+		if reason == "" {
+			return Proposal{}, errors.New("reason is required to reject a proposal")
+		}
+		return Reject(vaultRoot, id, reason)
+	default:
+		return Proposal{}, fmt.Errorf("unknown action %q: use approve or reject", action)
+	}
+}
+
+// Expire closes open proposals created more than maxAgeDays days before now
+// (or with no valid creation date) with status "expired" and writes them to
+// history. maxAgeDays <= 0 disables expiry.
+func Expire(vaultRoot string, maxAgeDays int, now time.Time) ([]Proposal, error) {
+	if maxAgeDays <= 0 {
+		return nil, nil
+	}
+	all, err := LoadAll(vaultRoot)
+	if err != nil {
+		return nil, err
+	}
+	cutoff := now.AddDate(0, 0, -maxAgeDays).Format("2006-01-02")
+	today := now.Format("2006-01-02")
+	var expired []Proposal
+	for id, p := range all {
+		if p.Status != StatusOpen {
+			continue
+		}
+		if _, perr := time.Parse("2006-01-02", p.CreatedAt); perr == nil && p.CreatedAt >= cutoff {
+			continue
+		}
+		p.Status = StatusExpired
+		p.ClosedAt = today
+		p.Outcome = fmt.Sprintf("expired: open more than %d days without a decision", maxAgeDays)
+		p.DecisionReason = p.Outcome
+		all[id] = p
+		expired = append(expired, p)
+	}
+	if len(expired) == 0 {
+		return nil, nil
+	}
+	sort.Slice(expired, func(i, j int) bool { return expired[i].ID < expired[j].ID })
+	if err := saveAll(vaultRoot, all); err != nil {
+		return nil, err
+	}
+	for _, p := range expired {
+		_ = appendHistory(vaultRoot, p)
+	}
+	return expired, nil
 }
 
 // Get returns a single proposal by ID.
@@ -222,9 +452,18 @@ func Get(vaultRoot, id string) (Proposal, bool, error) {
 
 // FormatDiff produces a readable unified-style diff preview against the current live file on disk.
 func FormatDiff(vaultRoot string, p Proposal) string {
+	var sb strings.Builder
+	switch p.Kind {
+	case "split", "review", "archive":
+		// Plan-type proposals: the content describes the change, it is not the new file.
+		sb.WriteString(fmt.Sprintf("--- a/%s\n+++ b/%s\n@@ %s plan @@\n", p.Path, p.Path, p.Kind))
+		for _, l := range strings.Split(strings.TrimRight(p.Content, "\n"), "\n") {
+			sb.WriteString("  " + l + "\n")
+		}
+		return sb.String()
+	}
 	target := filepath.Join(vaultRoot, filepath.FromSlash(p.Path))
 	existingBytes, err := os.ReadFile(target)
-	var sb strings.Builder
 	if p.Kind == "delete" {
 		sb.WriteString(fmt.Sprintf("--- a/%s\n+++ /dev/null\n", p.Path))
 		if err != nil {
@@ -262,18 +501,85 @@ func FormatDiff(vaultRoot string, p Proposal) string {
 			sb.WriteString("+ " + l + "\n")
 		}
 	default:
-		sb.WriteString(fmt.Sprintf("@@ -1,%d +1,%d @@\n", len(existing), len(proposed)))
-		for _, l := range existing {
-			sb.WriteString("- " + l + "\n")
-		}
-		for _, l := range proposed {
-			sb.WriteString("+ " + l + "\n")
-		}
+		sb.WriteString(lineDiff(existing, proposed, 2))
 	}
 	return sb.String()
 }
 
-// Reject marks a proposal rejected and writes it to append-only history so it never reopens.
+// lineDiff renders a unified-style diff of a and b with ctx lines of context,
+// based on a longest-common-subsequence table (notes are small).
+func lineDiff(a, b []string, ctx int) string {
+	n, m := len(a), len(b)
+	lcs := make([][]int, n+1)
+	for i := range lcs {
+		lcs[i] = make([]int, m+1)
+	}
+	for i := n - 1; i >= 0; i-- {
+		for j := m - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			} else if lcs[i+1][j] >= lcs[i][j+1] {
+				lcs[i][j] = lcs[i+1][j]
+			} else {
+				lcs[i][j] = lcs[i][j+1]
+			}
+		}
+	}
+	type op struct {
+		kind byte // ' ', '-', '+'
+		text string
+		ai   int // line number in a (1-based) for context and deletions
+	}
+	var ops []op
+	i, j := 0, 0
+	for i < n || j < m {
+		switch {
+		case i < n && j < m && a[i] == b[j]:
+			ops = append(ops, op{' ', a[i], i + 1})
+			i++
+			j++
+		case j < m && (i == n || lcs[i][j+1] >= lcs[i+1][j]):
+			ops = append(ops, op{'+', b[j], i})
+			j++
+		default:
+			ops = append(ops, op{'-', a[i], i + 1})
+			i++
+		}
+	}
+	keep := make([]bool, len(ops))
+	changed := false
+	for k, o := range ops {
+		if o.kind == ' ' {
+			continue
+		}
+		changed = true
+		for d := k - ctx; d <= k+ctx; d++ {
+			if d >= 0 && d < len(ops) {
+				keep[d] = true
+			}
+		}
+	}
+	if !changed {
+		return "@@ no changes @@\n"
+	}
+	var sb strings.Builder
+	inHunk := false
+	for k, o := range ops {
+		if !keep[k] {
+			inHunk = false
+			continue
+		}
+		if !inHunk {
+			sb.WriteString(fmt.Sprintf("@@ line %d @@\n", o.ai))
+			inHunk = true
+		}
+		sb.WriteString(string(o.kind) + " " + o.text + "\n")
+	}
+	return sb.String()
+}
+
+// Reject marks a proposal rejected and writes it to append-only history so it never reopens
+// (unless the reason starts with "stale", which allows a fresh proposal on the current note).
 func Reject(vaultRoot, id, reason string) (Proposal, error) {
 	all, err := LoadAll(vaultRoot)
 	if err != nil {
@@ -283,9 +589,13 @@ func Reject(vaultRoot, id, reason string) (Proposal, error) {
 	if !ok {
 		return Proposal{}, fmt.Errorf("proposal %s not found", id)
 	}
-	p.Status = "rejected"
+	if p.Status != StatusOpen {
+		return p, fmt.Errorf("proposal %s is already %s", id, p.Status)
+	}
+	p.Status = StatusRejected
 	p.ClosedAt = time.Now().Format("2006-01-02")
 	p.Outcome = reason
+	p.DecisionReason = reason
 	all[id] = p
 	if err := saveAll(vaultRoot, all); err != nil {
 		return p, err
