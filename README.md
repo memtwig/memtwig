@@ -1,5 +1,7 @@
 # memtwig
 
+[![memtwig MCP server](https://glama.ai/mcp/servers/memtwig/memtwig/badges/score.svg)](https://glama.ai/mcp/servers/memtwig/memtwig)
+
 Git-native, multi-org Markdown memory layer for AI agents — shipped as a single static Go binary (`CGO_ENABLED=0`, zero external vector DB) with an embedded local Studio Web UI (`memtwig ui`) and interactive TUI (`memtwig tui`).
 
 ![Memtwig Studio Overview](docs/assets/studio-overview.png)
