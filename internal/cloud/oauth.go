@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,7 +62,8 @@ type OAuthConfig struct {
 	AuthCodeTTL          time.Duration
 	SecureCookie         bool
 	CIMDClient           *http.Client // optional override for tests; default uses SSRF-safe dialer
-	MaxDCRPerHour        int          // global cap on POST /oauth/register (0 = default, <0 = off)
+	MaxDCRPerNetPerHour  int          // new DCR rows per IPv4 /24 or IPv6 /48 (0 = default, <0 = off)
+	DCRAlertPerHour      int          // global new DCR rows per hour before a [cloud-alert] log (0 = default, <0 = off)
 	Now                  func() time.Time
 }
 
@@ -69,7 +71,8 @@ type OAuthServer struct {
 	store                ControlPlaneStore
 	sessions             *SessionManager
 	rateLimiter          *RateLimiter
-	dcrCap               *GlobalCap
+	dcrAlert             *GlobalCap
+	dcrPerNet            int
 	issuer               string
 	resourceURL          string
 	loginURL             string
@@ -147,15 +150,20 @@ func NewOAuthServer(cfg OAuthConfig) (*OAuthServer, error) {
 			allowedHosts[h] = true
 		}
 	}
-	dcrLimit := cfg.MaxDCRPerHour
-	if dcrLimit == 0 {
-		dcrLimit = DefaultMaxDCRPerHour
+	dcrAlert := cfg.DCRAlertPerHour
+	if dcrAlert == 0 {
+		dcrAlert = DefaultDCRAlertPerHour
+	}
+	dcrPerNet := cfg.MaxDCRPerNetPerHour
+	if dcrPerNet == 0 {
+		dcrPerNet = DefaultMaxDCRPerNetPerHour
 	}
 	return &OAuthServer{
 		store:                cfg.Store,
 		sessions:             cfg.Sessions,
 		rateLimiter:          cfg.RateLimiter,
-		dcrCap:               NewGlobalCap("oauth_dcr", dcrLimit, time.Hour, nowFn),
+		dcrAlert:             NewGlobalCap("oauth_dcr_new_clients", dcrAlert, time.Hour, nowFn),
+		dcrPerNet:            dcrPerNet,
 		issuer:               issuer,
 		resourceURL:          resourceURL,
 		loginURL:             strings.TrimSpace(cfg.LoginURL),
@@ -407,10 +415,6 @@ func (s *OAuthServer) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-	if !s.rateLimiter.Allow("oauth:dcr:"+s.rateLimiter.ClientIP(r), 10, 15*time.Minute) {
-		writeOAuthError(w, http.StatusTooManyRequests, "rate_limit_exceeded", "too many client registrations")
-		return
-	}
 	var req struct {
 		ClientName              string   `json:"client_name"`
 		RedirectURIs            []string `json:"redirect_uris"`
@@ -453,8 +457,33 @@ func (s *OAuthServer) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		authMethod = "none"
 	}
 
+	// Identical registrations (same metadata) reuse the existing public client and never
+	// count toward any quota: Claude/ChatGPT re-registering is free, floods add no rows.
+	regHash := dcrRegistrationHash(strings.TrimSpace(req.ClientName), req.RedirectURIs, grantTypes, respTypes, authMethod, scope)
+	if existing, err := s.store.FindOAuthClientByRegistrationHash(r.Context(), regHash); err == nil {
+		writeDCRResponse(w, existing)
+		return
+	} else if !errors.Is(err, ErrNotFound) {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to look up client")
+		return
+	}
+	// New rows: per-IP and per-network (IPv4 /24, IPv6 /48) quotas, so one actor cannot
+	// crowd out others; the global counter only raises an alert (blocking would recreate R7).
+	ip := s.rateLimiter.ClientIP(r)
+	if !s.rateLimiter.Allow("oauth:dcr:"+ip, 10, 15*time.Minute) {
+		writeOAuthError(w, http.StatusTooManyRequests, "rate_limit_exceeded", "too many client registrations")
+		return
+	}
+	netKey := NetworkKey(ip)
+	if !s.rateLimiter.Allow("oauth:dcr:net:"+netKey, s.dcrPerNet, time.Hour) {
+		writeOAuthError(w, http.StatusTooManyRequests, "rate_limit_exceeded", "too many client registrations from this network")
+		return
+	}
+	_ = s.dcrAlert.Allow() // logs [cloud-alert] once per hour past the threshold; never blocks
+
 	now := s.now().UTC()
 	client := OAuthClient{
+		RegistrationHash:        regHash,
 		ClientID:                randomID("cli"),
 		ClientName:              strings.TrimSpace(req.ClientName),
 		RedirectURIs:            req.RedirectURIs,
@@ -466,16 +495,14 @@ func (s *OAuthServer) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:               now,
 		UpdatedAt:               now,
 	}
-	// Global cap after validation, so only registrations that would create a row count.
-	if !s.dcrCap.Allow() {
-		writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "client registration capacity reached, retry later")
-		return
-	}
 	if err := s.store.UpsertOAuthClient(r.Context(), client); err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to save client")
 		return
 	}
+	writeDCRResponse(w, client)
+}
 
+func writeDCRResponse(w http.ResponseWriter, client OAuthClient) {
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"client_id":                  client.ClientID,
 		"client_name":                client.ClientName,
@@ -484,8 +511,16 @@ func (s *OAuthServer) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		"response_types":             client.ResponseTypes,
 		"token_endpoint_auth_method": client.TokenEndpointAuthMethod,
 		"scope":                      client.Scope,
-		"client_id_issued_at":        now.Unix(),
+		"client_id_issued_at":        client.CreatedAt.Unix(),
 	})
+}
+
+// dcrRegistrationHash fingerprints DCR metadata; list order is kept since it is part of
+// what the client sent. Public clients (no secret) can safely share one row.
+func dcrRegistrationHash(name string, redirects, grants, responses []string, authMethod, scope string) string {
+	b, _ := json.Marshal([]any{name, redirects, grants, responses, authMethod, scope})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // ValidateAllowedRedirectURI checks scheme/fragment rules plus the configured beta redirect host allowlist.

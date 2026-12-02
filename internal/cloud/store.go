@@ -125,18 +125,21 @@ type MagicLink struct {
 }
 
 type OAuthClient struct {
-	ClientID                string    `json:"client_id"`
-	ClientSecretHash        string    `json:"client_secret_hash,omitempty"`
-	ClientName              string    `json:"client_name"`
-	RedirectURIs            []string  `json:"redirect_uris"`
-	GrantTypes              []string  `json:"grant_types"`
-	ResponseTypes           []string  `json:"response_types"`
-	TokenEndpointAuthMethod string    `json:"token_endpoint_auth_method"`
-	Scope                   string    `json:"scope"`
-	IsCIMD                  bool      `json:"is_cimd"`
-	MetadataURL             string    `json:"metadata_url,omitempty"`
-	CreatedAt               time.Time `json:"created_at"`
-	UpdatedAt               time.Time `json:"updated_at"`
+	ClientID                string   `json:"client_id"`
+	ClientSecretHash        string   `json:"client_secret_hash,omitempty"`
+	ClientName              string   `json:"client_name"`
+	RedirectURIs            []string `json:"redirect_uris"`
+	GrantTypes              []string `json:"grant_types"`
+	ResponseTypes           []string `json:"response_types"`
+	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
+	Scope                   string   `json:"scope"`
+	IsCIMD                  bool     `json:"is_cimd"`
+	MetadataURL             string   `json:"metadata_url,omitempty"`
+	// RegistrationHash identifies identical DCR registrations so they reuse one row (Ugo R7).
+	RegistrationHash string     `json:"-"`
+	LastUsedAt       *time.Time `json:"-"` // set when the client first gets an auth code
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 type OAuthAuthCode struct {
@@ -256,6 +259,8 @@ type ControlPlaneStore interface {
 	// OAuth 2.1
 	UpsertOAuthClient(ctx context.Context, client OAuthClient) error
 	GetOAuthClient(ctx context.Context, clientID string) (OAuthClient, error)
+	// FindOAuthClientByRegistrationHash returns a DCR client registered with identical metadata.
+	FindOAuthClientByRegistrationHash(ctx context.Context, hash string) (OAuthClient, error)
 	CreateOAuthAuthCode(ctx context.Context, code OAuthAuthCode) error
 	ConsumeOAuthAuthCode(ctx context.Context, codeHash string, now time.Time) (OAuthAuthCode, error)
 	CreateOAuthRefreshToken(ctx context.Context, tok OAuthRefreshToken) error

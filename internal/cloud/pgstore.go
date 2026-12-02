@@ -424,9 +424,16 @@ func (s *PGStore) CleanupExpired(ctx context.Context, now time.Time) error {
 			return err
 		}
 	}
-	_, err := s.pool.Exec(ctx,
+	if _, err := s.pool.Exec(ctx,
 		`DELETE FROM users WHERE email_verified_at IS NULL AND created_at < $1`,
 		ts.Add(-24*time.Hour),
+	); err != nil {
+		return err
+	}
+	// DCR clients never used in an authorization within 24h (Ugo R7: bounds table growth).
+	_, err := s.pool.Exec(ctx,
+		`DELETE FROM oauth_clients WHERE NOT is_cimd AND last_used_at IS NULL AND created_at < $1`,
+		ts.Add(-UnusedOAuthClientTTL),
 	)
 	return err
 }
@@ -646,11 +653,15 @@ func (s *PGStore) UpsertOAuthClient(ctx context.Context, client OAuthClient) err
 	if client.MetadataURL != "" {
 		metaURL = &client.MetadataURL
 	}
+	var regHash *string
+	if client.RegistrationHash != "" {
+		regHash = &client.RegistrationHash
+	}
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO oauth_clients (
 			client_id, client_secret_hash, client_name, redirect_uris, grant_types, response_types,
-			token_endpoint_auth_method, scope, is_cimd, metadata_url, created_at, updated_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+			token_endpoint_auth_method, scope, is_cimd, metadata_url, created_at, updated_at, registration_hash
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		ON CONFLICT (client_id) DO UPDATE SET
 			client_secret_hash = EXCLUDED.client_secret_hash,
 			client_name = EXCLUDED.client_name,
@@ -661,25 +672,26 @@ func (s *PGStore) UpsertOAuthClient(ctx context.Context, client OAuthClient) err
 			scope = EXCLUDED.scope,
 			is_cimd = EXCLUDED.is_cimd,
 			metadata_url = EXCLUDED.metadata_url,
-			updated_at = EXCLUDED.updated_at`,
+			updated_at = EXCLUDED.updated_at,
+			registration_hash = EXCLUDED.registration_hash`,
 		client.ClientID, secretHash, client.ClientName, redirJSON, grantsJSON, respsJSON,
 		client.TokenEndpointAuthMethod, client.Scope, client.IsCIMD, metaURL,
-		client.CreatedAt.UTC(), client.UpdatedAt.UTC(),
+		client.CreatedAt.UTC(), client.UpdatedAt.UTC(), regHash,
 	)
 	return err
 }
 
-func (s *PGStore) GetOAuthClient(ctx context.Context, clientID string) (OAuthClient, error) {
+const oauthClientColumns = `client_id, client_secret_hash, client_name, redirect_uris, grant_types, response_types,
+		token_endpoint_auth_method, scope, is_cimd, metadata_url, created_at, updated_at, registration_hash, last_used_at`
+
+func scanOAuthClient(row pgx.Row) (OAuthClient, error) {
 	var c OAuthClient
-	var secretHash, metaURL *string
+	var secretHash, metaURL, regHash *string
 	var redirRaw, grantsRaw, respsRaw []byte
-	err := s.pool.QueryRow(ctx,
-		`SELECT client_id, client_secret_hash, client_name, redirect_uris, grant_types, response_types,
-		        token_endpoint_auth_method, scope, is_cimd, metadata_url, created_at, updated_at
-		 FROM oauth_clients WHERE client_id = $1`, clientID,
-	).Scan(
+	err := row.Scan(
 		&c.ClientID, &secretHash, &c.ClientName, &redirRaw, &grantsRaw, &respsRaw,
 		&c.TokenEndpointAuthMethod, &c.Scope, &c.IsCIMD, &metaURL, &c.CreatedAt, &c.UpdatedAt,
+		&regHash, &c.LastUsedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return OAuthClient{}, ErrNotFound
@@ -693,6 +705,9 @@ func (s *PGStore) GetOAuthClient(ctx context.Context, clientID string) (OAuthCli
 	if metaURL != nil {
 		c.MetadataURL = *metaURL
 	}
+	if regHash != nil {
+		c.RegistrationHash = *regHash
+	}
 	c.RedirectURIs = []string{}
 	c.GrantTypes = []string{}
 	c.ResponseTypes = []string{}
@@ -700,6 +715,21 @@ func (s *PGStore) GetOAuthClient(ctx context.Context, clientID string) (OAuthCli
 	_ = json.Unmarshal(grantsRaw, &c.GrantTypes)
 	_ = json.Unmarshal(respsRaw, &c.ResponseTypes)
 	return c, nil
+}
+
+func (s *PGStore) GetOAuthClient(ctx context.Context, clientID string) (OAuthClient, error) {
+	return scanOAuthClient(s.pool.QueryRow(ctx,
+		`SELECT `+oauthClientColumns+` FROM oauth_clients WHERE client_id = $1`, clientID))
+}
+
+func (s *PGStore) FindOAuthClientByRegistrationHash(ctx context.Context, hash string) (OAuthClient, error) {
+	if hash == "" {
+		return OAuthClient{}, ErrNotFound
+	}
+	return scanOAuthClient(s.pool.QueryRow(ctx,
+		`SELECT `+oauthClientColumns+` FROM oauth_clients
+		 WHERE registration_hash = $1 AND NOT is_cimd
+		 ORDER BY created_at ASC LIMIT 1`, hash))
 }
 
 func (s *PGStore) CreateOAuthAuthCode(ctx context.Context, code OAuthAuthCode) error {
@@ -711,6 +741,13 @@ func (s *PGStore) CreateOAuthAuthCode(ctx context.Context, code OAuthAuthCode) e
 		code.CodeHash, code.ClientID, code.UserID, code.TenantID, code.RedirectURI, code.Scope,
 		code.Resource, code.CodeChallenge, code.CodeChallengeMethod, code.ExpiresAt.UTC(), code.CreatedAt.UTC(),
 	)
+	if err != nil {
+		return err
+	}
+	// First authorization marks the client as used, exempting it from the unused-client cleanup.
+	_, err = s.pool.Exec(ctx,
+		`UPDATE oauth_clients SET last_used_at = $2 WHERE client_id = $1 AND last_used_at IS NULL`,
+		code.ClientID, code.CreatedAt.UTC())
 	return err
 }
 

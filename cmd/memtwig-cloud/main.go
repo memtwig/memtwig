@@ -110,8 +110,9 @@ func main() {
 		AllowedOrigins: rpOrigins,
 		SecureCookie:   secureCookie,
 		MaxTenants:     maxTenants,
-		// Global cap on magic-link emails per hour (protects Resend quota and domain reputation).
-		MaxLoginMailsPerHour: envInt("MEMTWIG_CLOUD_MAX_LOGIN_MAILS_PER_HOUR", cloud.DefaultMaxLoginMailsPerHour),
+		// Caps on signup mails (unknown emails only); logins are never globally capped. -1 = off.
+		MaxSignupsPerHour:       envInt("MEMTWIG_CLOUD_MAX_SIGNUPS_PER_HOUR", cloud.DefaultMaxSignupsPerHour),
+		MaxSignupsPerNetPerHour: envInt("MEMTWIG_CLOUD_MAX_SIGNUPS_PER_NET_PER_HOUR", cloud.DefaultMaxSignupsPerNetPerHour),
 	})
 	if err != nil {
 		log.Fatalf("init session manager: %v", err)
@@ -140,7 +141,8 @@ func main() {
 		Sessions:             sessions,
 		RateLimiter:          rl,
 		Issuer:               issuer,
-		MaxDCRPerHour:        envInt("MEMTWIG_CLOUD_MAX_DCR_PER_HOUR", cloud.DefaultMaxDCRPerHour),
+		MaxDCRPerNetPerHour:  envInt("MEMTWIG_CLOUD_MAX_DCR_PER_NET_PER_HOUR", cloud.DefaultMaxDCRPerNetPerHour),
+		DCRAlertPerHour:      envInt("MEMTWIG_CLOUD_DCR_ALERT_PER_HOUR", cloud.DefaultDCRAlertPerHour),
 		ResourceURL:          resourceURL,
 		LoginURL:             strings.TrimRight(appURL, "/") + "/login",
 		AllowedRedirectHosts: allowedRedirectHosts,

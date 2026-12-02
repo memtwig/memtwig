@@ -366,6 +366,12 @@ func (s *MemStore) CleanupExpired(_ context.Context, now time.Time) error {
 			delete(s.sessions, k)
 		}
 	}
+	clientCutoff := ts.Add(-UnusedOAuthClientTTL)
+	for id, c := range s.oauthClients {
+		if !c.IsCIMD && c.LastUsedAt == nil && c.CreatedAt.Before(clientCutoff) {
+			delete(s.oauthClients, id)
+		}
+	}
 	cutoff := ts.Add(-24 * time.Hour)
 	for id, u := range s.users {
 		if u.EmailVerifiedAt == nil && u.CreatedAt.Before(cutoff) {
@@ -550,6 +556,22 @@ func (s *MemStore) UpsertOAuthClient(_ context.Context, client OAuthClient) erro
 	return nil
 }
 
+func (s *MemStore) FindOAuthClientByRegistrationHash(_ context.Context, hash string) (OAuthClient, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best OAuthClient
+	found := false
+	for _, c := range s.oauthClients {
+		if hash != "" && !c.IsCIMD && c.RegistrationHash == hash && (!found || c.CreatedAt.Before(best.CreatedAt)) {
+			best, found = c, true
+		}
+	}
+	if !found {
+		return OAuthClient{}, ErrNotFound
+	}
+	return best, nil
+}
+
 func (s *MemStore) GetOAuthClient(_ context.Context, clientID string) (OAuthClient, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -564,6 +586,11 @@ func (s *MemStore) CreateOAuthAuthCode(_ context.Context, code OAuthAuthCode) er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.oauthCodes[code.CodeHash] = code
+	if c, ok := s.oauthClients[code.ClientID]; ok && c.LastUsedAt == nil {
+		t := code.CreatedAt.UTC()
+		c.LastUsedAt = &t
+		s.oauthClients[code.ClientID] = c
+	}
 	return nil
 }
 

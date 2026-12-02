@@ -210,11 +210,32 @@ func remoteHost(remoteAddr string) string {
 	return remoteAddr
 }
 
-// Global caps on outward-facing side effects, independent of any per-IP key (Ugo re-review-3 #1).
+// Caps on outward-facing side effects (Ugo re-review-3 #1, reshaped for R7 so a flood
+// can pause new signups or new client rows but never logins or real connectors).
 const (
-	DefaultMaxLoginMailsPerHour = 200
-	DefaultMaxDCRPerHour        = 100
+	DefaultMaxSignupsPerHour       = 30   // global, signup mails to unknown emails
+	DefaultMaxSignupsPerNetPerHour = 5    // per IPv4 /24 or IPv6 /48
+	DefaultMaxDCRPerNetPerHour     = 20   // new DCR rows per IPv4 /24 or IPv6 /48
+	DefaultDCRAlertPerHour         = 1000 // global new DCR rows: alert only, never blocks
+	UnusedOAuthClientTTL           = 24 * time.Hour
 )
+
+// NetworkKey widens a ClientIP key to the network a single actor usually controls:
+// IPv4 /24, IPv6 /48. Unparseable keys are returned unchanged.
+func NetworkKey(ipKey string) string {
+	if p, err := netip.ParsePrefix(ipKey); err == nil {
+		return netip.PrefixFrom(p.Addr(), 48).Masked().String()
+	}
+	a, err := netip.ParseAddr(ipKey)
+	if err != nil {
+		return ipKey
+	}
+	a = a.Unmap()
+	if a.Is4() {
+		return netip.PrefixFrom(a, 24).Masked().String()
+	}
+	return netip.PrefixFrom(a, 48).Masked().String()
+}
 
 // GlobalCap is a fixed-window counter shared by every caller: once limit hits are
 // recorded in the window, Allow refuses until the window resets. It lives outside the

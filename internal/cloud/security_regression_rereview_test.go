@@ -469,59 +469,137 @@ func TestRegression_UgoR6_LoginErrorKeepsRedirect(t *testing.T) {
 	}
 }
 
-// Ugo re-review-3 #1: global hourly caps on login mails and DCR, independent of per-IP keys.
-func TestRegression_UgoGlobalMailAndDCRCaps(t *testing.T) {
-	st := newTestStack(t, 100)
-	nowFn := func() time.Time { return st.now }
-	st.sessions.mailCap = NewGlobalCap("login_mails", 2, time.Hour, nowFn)
-	st.oauth.dcrCap = NewGlobalCap("oauth_dcr", 2, time.Hour, nowFn)
+func magicLinkReq(t *testing.T, st *testStack, ip, email string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/magic-link/request",
+		strings.NewReader(fmt.Sprintf(`{"email":%q}`, email)))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = ip + ":4000"
+	rec := httptest.NewRecorder()
+	st.server.ServeHTTP(rec, req)
+	return rec
+}
 
-	mail := func(i int) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/magic-link/request",
-			strings.NewReader(fmt.Sprintf(`{"email":"cap%d@example.com"}`, i)))
-		req.RemoteAddr = fmt.Sprintf("198.51.100.%d:1", 20+i) // distinct peers: per-IP limit not involved
-		rec := httptest.NewRecorder()
-		st.server.ServeHTTP(rec, req)
-		return rec
+// R7 (PoC ugo_r7_poc_test.go): a flood of invented emails can at most pause new signups;
+// a registered user still gets a login link, and the response never reveals the cap.
+func TestRegression_UgoR7_SignupFloodNeverBlocksLogin(t *testing.T) {
+	st := newTestStack(t, 40)
+	if _, _, err := st.store.CreateUserWithTenant(context.Background(), "vero@example.com", "", 40, st.now); err != nil {
+		t.Fatal(err)
 	}
-	sentBefore := len(st.mailer.links)
-	for i := 0; i < 2; i++ {
-		if rec := mail(i); rec.Code != http.StatusOK {
-			t.Fatalf("mail %d: %d %s", i, rec.Code, rec.Body.String())
+	sent0 := len(st.mailer.links)
+	for ipn := 0; ipn < 20; ipn++ {
+		for j := 0; j < 10; j++ {
+			rec := magicLinkReq(t, st, fmt.Sprintf("198.51.100.%d", ipn+1), fmt.Sprintf("x%d-%d@attacker.example", ipn, j))
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"sent"`) {
+				t.Fatalf("signup response must stay uniform: %d %s", rec.Code, rec.Body.String())
+			}
 		}
 	}
-	if rec := mail(2); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "login_mail_capacity") {
-		t.Fatalf("mail over global cap: want 503 login_mail_capacity, got %d %s", rec.Code, rec.Body.String())
+	// One /24 gets its 5/h signup quota; the global cap (30) is not even reached.
+	if got := len(st.mailer.links) - sent0; got != DefaultMaxSignupsPerNetPerHour {
+		t.Fatalf("signup mails from one /24: %d, want %d", got, DefaultMaxSignupsPerNetPerHour)
 	}
-	if got := len(st.mailer.links) - sentBefore; got != 2 {
-		t.Fatalf("mails sent past cap: %d", got)
-	}
-	// Invalid requests do not consume the cap.
-	bad := httptest.NewRequest(http.MethodPost, "/api/v1/auth/magic-link/request", strings.NewReader(`{"email":"x"}`))
-	bad.RemoteAddr = "198.51.100.99:1"
-	rec := httptest.NewRecorder()
-	st.server.ServeHTTP(rec, bad)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("invalid email: %d", rec.Code)
-	}
-	st.now = st.now.Add(time.Hour + time.Second)
-	if rec := mail(3); rec.Code != http.StatusOK {
-		t.Fatalf("mail after window reset: %d %s", rec.Code, rec.Body.String())
+	before := len(st.mailer.links)
+	if rec := magicLinkReq(t, st, "203.0.113.50", "vero@example.com"); rec.Code != http.StatusOK || len(st.mailer.links) != before+1 {
+		t.Fatalf("registered user must get a login link: %d %s", rec.Code, rec.Body.String())
 	}
 
-	dcr := func(i int) int {
-		req := httptest.NewRequest(http.MethodPost, "/oauth/register",
-			strings.NewReader(`{"client_name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"]}`))
-		req.RemoteAddr = fmt.Sprintf("198.51.100.%d:1", 120+i)
-		rec := httptest.NewRecorder()
-		st.server.ServeHTTP(rec, req)
-		return rec.Code
+	// Many networks: the global signup cap holds, logins still pass.
+	st2 := newTestStack(t, 1000)
+	if _, _, err := st2.store.CreateUserWithTenant(context.Background(), "vero2@example.com", "", 1000, st2.now); err != nil {
+		t.Fatal(err)
 	}
-	if c1, c2 := dcr(0), dcr(1); c1 != http.StatusCreated || c2 != http.StatusCreated {
-		t.Fatalf("dcr under cap: %d %d", c1, c2)
+	s0 := len(st2.mailer.links)
+	for n := 0; n < 50; n++ {
+		magicLinkReq(t, st2, fmt.Sprintf("198.%d.7.1", 10+n), fmt.Sprintf("new%d@attacker.example", n))
 	}
-	if c := dcr(2); c != http.StatusServiceUnavailable {
-		t.Fatalf("dcr over global cap: want 503, got %d", c)
+	if got := len(st2.mailer.links) - s0; got != DefaultMaxSignupsPerHour {
+		t.Fatalf("global signup cap: %d mails, want %d", got, DefaultMaxSignupsPerHour)
+	}
+	b2 := len(st2.mailer.links)
+	if rec := magicLinkReq(t, st2, "203.0.113.51", "vero2@example.com"); rec.Code != http.StatusOK || len(st2.mailer.links) != b2+1 {
+		t.Fatalf("login after global signup cap: %d", rec.Code)
+	}
+	st2.now = st2.now.Add(time.Hour + time.Second)
+	b3 := len(st2.mailer.links)
+	if magicLinkReq(t, st2, "203.0.114.9", "late@example.com"); len(st2.mailer.links) != b3+1 {
+		t.Fatal("signup must resume after the window")
+	}
+}
+
+func dcrReq(st *testStack, ip, name string) *httptest.ResponseRecorder {
+	body := fmt.Sprintf(`{"client_name":%q,"redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],"response_types":["code"]}`, name)
+	req := httptest.NewRequest(http.MethodPost, "/oauth/register", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = ip + ":5000"
+	rec := httptest.NewRecorder()
+	st.server.ServeHTTP(rec, req)
+	return rec
+}
+
+// R7 (PoC ugo_r7_dcr_poc_test.go): a DCR flood cannot block a real connector; identical
+// registrations reuse one row; never-used clients are cleaned after 24h.
+func TestRegression_UgoR7_DCRFloodNeverBlocksRealConnector(t *testing.T) {
+	st := newTestStack(t, 40)
+	created := 0
+	for i := 0; i < 10; i++ {
+		for j := 0; j < 10; j++ {
+			if c := dcrReq(st, fmt.Sprintf("198.51.100.%d", i+1), fmt.Sprintf("spam-%d-%d", i, j)).Code; c == http.StatusCreated {
+				created++
+			}
+		}
+	}
+	if created != DefaultMaxDCRPerNetPerHour {
+		t.Fatalf("new rows from one /24: %d, want %d", created, DefaultMaxDCRPerNetPerHour)
+	}
+	rec := dcrReq(st, "203.0.113.50", "Claude")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("real connector: want 201, got %d %s", rec.Code, rec.Body.String())
+	}
+	var first struct {
+		ClientID string `json:"client_id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &first)
+
+	// Identical registration from an exhausted network reuses the row (no quota, same id).
+	rec = dcrReq(st, "198.51.100.1", "Claude")
+	var again struct {
+		ClientID string `json:"client_id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &again)
+	if rec.Code != http.StatusCreated || again.ClientID != first.ClientID {
+		t.Fatalf("identical registration must reuse client %s, got %d %s", first.ClientID, rec.Code, rec.Body.String())
+	}
+
+	// Cleanup: unused DCR clients go after 24h, used ones stay.
+	if err := st.store.CreateOAuthAuthCode(context.Background(), OAuthAuthCode{CodeHash: "h1", ClientID: first.ClientID,
+		UserID: "u", TenantID: "t", RedirectURI: "https://claude.ai/api/mcp/auth_callback", CodeChallenge: "c",
+		CodeChallengeMethod: "S256", ExpiresAt: st.now.Add(time.Minute), CreatedAt: st.now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.store.CleanupExpired(context.Background(), st.now.Add(UnusedOAuthClientTTL+time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.store.GetOAuthClient(context.Background(), first.ClientID); err != nil {
+		t.Fatalf("used client deleted: %v", err)
+	}
+	st.store.mu.Lock()
+	left := len(st.store.oauthClients)
+	st.store.mu.Unlock()
+	if left != 1 {
+		t.Fatalf("unused clients not cleaned: %d left", left)
+	}
+}
+
+func TestNetworkKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"203.0.113.7": "203.0.113.0/24", "2001:db8:1:2::/64": "2001:db8:1::/48",
+		"2001:db8:1:2::5": "2001:db8:1::/48", "::ffff:203.0.113.7": "203.0.113.0/24", "garbage": "garbage",
+	} {
+		if got := NetworkKey(in); got != want {
+			t.Fatalf("NetworkKey(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -565,5 +643,58 @@ func TestRegression_UgoStripeVersionPinned(t *testing.T) {
 	sub, err := st.store.GetSubscriptionByTenant(context.Background(), tn.ID)
 	if err != nil || sub.CurrentPeriodEnd == nil || sub.CurrentPeriodEnd.Unix() != 1767312000 {
 		t.Fatalf("basil period not stored: %+v err=%v", sub, err)
+	}
+}
+
+// R7 on Postgres: registration-hash lookup, last_used_at on first auth code, and the
+// 24h cleanup of never-used DCR clients.
+func TestRegression_UgoR7_DCRDedupeCleanupPG(t *testing.T) {
+	dbURL := strings.TrimSpace(os.Getenv("MEMTWIG_TEST_POSTGRES_URL"))
+	if dbURL == "" {
+		t.Skip("set MEMTWIG_TEST_POSTGRES_URL to run live Postgres tests")
+	}
+	ctx := context.Background()
+	pg, err := NewPGStore(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
+	if err := pg.RunMigrations(ctx); err != nil {
+		t.Fatal(err)
+	}
+	u, tn, err := pg.CreateUserWithTenant(ctx, "r7-"+randomID("u")+"@example.com", "", 1000, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
+	hash := randomID("h")
+	mk := func(id string) OAuthClient {
+		return OAuthClient{ClientID: id, ClientName: "Claude", RedirectURIs: []string{"https://claude.ai/cb"},
+			GrantTypes: []string{"authorization_code"}, ResponseTypes: []string{"code"}, TokenEndpointAuthMethod: "none",
+			Scope: "mcp:read", RegistrationHash: hash, CreatedAt: old, UpdatedAt: old}
+	}
+	used, unused := randomID("cli"), randomID("cli")
+	for _, c := range []OAuthClient{mk(used), mk(unused)} {
+		if err := pg.UpsertOAuthClient(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := pg.FindOAuthClientByRegistrationHash(ctx, hash)
+	if err != nil || got.RegistrationHash != hash {
+		t.Fatalf("lookup by hash: %+v %v", got, err)
+	}
+	if err := pg.CreateOAuthAuthCode(ctx, OAuthAuthCode{CodeHash: randomID("code"), ClientID: used, UserID: u.ID, TenantID: tn.ID,
+		RedirectURI: "https://claude.ai/cb", CodeChallenge: "c", CodeChallengeMethod: "S256",
+		ExpiresAt: time.Now().UTC().Add(time.Hour), CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.CleanupExpired(ctx, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := pg.GetOAuthClient(ctx, used); err != nil || c.LastUsedAt == nil {
+		t.Fatalf("used client: %+v %v", c, err)
+	}
+	if _, err := pg.GetOAuthClient(ctx, unused); err != ErrNotFound {
+		t.Fatalf("unused client older than 24h must be deleted, got %v", err)
 	}
 }

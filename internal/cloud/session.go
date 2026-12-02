@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -31,9 +32,11 @@ type SessionManagerConfig struct {
 	SessionTTL     time.Duration
 	MagicLinkTTL   time.Duration
 	MaxTenants     int
-	// MaxLoginMailsPerHour caps magic-link emails across all clients (0 = default, <0 = off).
-	MaxLoginMailsPerHour int
-	Now                  func() time.Time
+	// Signup caps apply only to magic links for unknown emails; logins and recovery for
+	// registered emails are never globally capped (Ugo R7). 0 = default, <0 = off.
+	MaxSignupsPerHour       int
+	MaxSignupsPerNetPerHour int
+	Now                     func() time.Time
 }
 
 type SessionManager struct {
@@ -48,7 +51,8 @@ type SessionManager struct {
 	sessionTTL     time.Duration
 	magicLinkTTL   time.Duration
 	maxTenants     int
-	mailCap        *GlobalCap
+	signupCap      *GlobalCap
+	signupsPerNet  int
 	now            func() time.Time
 }
 
@@ -92,12 +96,17 @@ func NewSessionManager(cfg SessionManagerConfig) (*SessionManager, error) {
 			allowedOrigins[strings.ToLower(u.Scheme+"://"+u.Host)] = true
 		}
 	}
-	mailLimit := cfg.MaxLoginMailsPerHour
-	if mailLimit == 0 {
-		mailLimit = DefaultMaxLoginMailsPerHour
+	signupLimit := cfg.MaxSignupsPerHour
+	if signupLimit == 0 {
+		signupLimit = DefaultMaxSignupsPerHour
+	}
+	perNet := cfg.MaxSignupsPerNetPerHour
+	if perNet == 0 {
+		perNet = DefaultMaxSignupsPerNetPerHour
 	}
 	return &SessionManager{
-		mailCap:        NewGlobalCap("login_mails", mailLimit, time.Hour, nowFn),
+		signupCap:      NewGlobalCap("signup_mails", signupLimit, time.Hour, nowFn),
+		signupsPerNet:  perNet,
 		store:          cfg.Store,
 		tenants:        cfg.Tenants,
 		mailer:         cfg.Mailer,
@@ -309,10 +318,21 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// Global cap last, so only requests that would really send a mail count.
-	if !m.mailCap.Allow() {
-		fail(http.StatusServiceUnavailable, "login_mail_capacity")
-		return
+	// Signup caps (unknown emails only), last so only requests that would send a mail
+	// count: per network first, so a flooding network spends its own quota before the
+	// global one. Over a cap the response stays identical to a sent link (no new
+	// enumeration oracle); the mail is simply not sent and the event is logged.
+	if purpose == "signup" {
+		netKey := NetworkKey(m.rateLimiter.ClientIP(r))
+		if !m.rateLimiter.Allow("ml:signup:net:"+netKey, m.signupsPerNet, time.Hour) || !m.signupCap.Allow() {
+			log.Printf("[cloud-ratelimit] signup mail suppressed net=%s (signup cap)", netKey)
+			if isForm {
+				writeLoginPage(w, http.StatusOK, loginPageData{Sent: true})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+			return
+		}
 	}
 
 	now := m.now().UTC()
@@ -385,8 +405,6 @@ func loginErrorMessage(code string) string {
 		return "The beta is full right now, so new accounts cannot be created."
 	case "mail_delivery_failed":
 		return "We could not send the email. Try again in a few minutes."
-	case "login_mail_capacity":
-		return "Sign-in emails are paused for a moment because of high demand. Try again later."
 	case "mailer_not_configured":
 		return "Sign-in by email is not available right now."
 	case "origin_not_allowed":
