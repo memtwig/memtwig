@@ -1,167 +1,463 @@
 ---
 import ArticleLayout from "@/layouts/ArticleLayout.astro";
-import { CloudDeck } from "@/components/CloudDeck";
-import { WaitlistForm } from "@/components/WaitlistForm";
+import { CloudWaitlistForm } from "@/components/cloud/CloudWaitlistForm";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+const title = "Memtwig Cloud: one memory for Claude and ChatGPT";
+const description =
+  "A private Markdown memory that works inside Claude and ChatGPT. Memtwig tidies your notes every night, and you can export everything as a ZIP anytime. Early access.";
+
+const day = [
+  {
+    time: "08:12",
+    where: "ChatGPT on your phone",
+    text: "You dictate a few lines after a client call. Memtwig files them in your vault.",
+    kind: "say",
+    say: "Remember that Acme wants the proposal by Friday and Sara owns the onboarding copy.",
+    reply: "Saved to clients/acme.md",
+  },
+  {
+    time: "10:40",
+    where: "Claude on your laptop",
+    text: "You ask about the same call in different words. Claude finds the note anyway.",
+    kind: "say",
+    say: "What's the deadline on the Acme thing?",
+    reply: "Friday. Sara owns the onboarding copy.",
+  },
+  {
+    time: "03:00",
+    where: "Overnight",
+    text: "Memtwig merges the half-duplicate notes from the week and splits files that grew too long.",
+    kind: "log",
+    lines: ["Merged 2 notes into clients/acme.md", "Split reading-notes.md into 3 notes"],
+  },
+  {
+    time: "08:00",
+    where: "Next morning in Studio",
+    text: "You see every change line by line. Anything you don't like goes back with one click.",
+    kind: "undo",
+  },
+] as const;
+
+const files = [
+  "projects/q2-roadmap.md",
+  "clients/acme.md",
+  "people/sara.md",
+  "reading/deep-work.md",
+  "decisions/2026-12.md",
+];
+
+const personal = [
+  "One private vault, connected to Claude and ChatGPT",
+  "Nightly cleanup with a diff and one-click undo",
+  "Studio web view for notes, graph and the nightly log",
+  "ZIP export and private GitHub sync",
+];
+
+const openSource = [
+  "Same engine, on your own computer",
+  "Local Studio and your own model keys",
+  "Apache 2.0 license",
+];
+
 const faqs = [
   {
-    q: "Can I leave Memtwig Cloud and run locally anytime?",
-    a: "Yes. Every note and decision stays as plain Markdown inside your Git repository, so you can drop back to the free Go binary in seconds.",
+    q: "Do I need to install anything?",
+    a: "No. You add Memtwig from inside Claude or ChatGPT and sign in once. After that it works wherever you use those chats, phone included.",
   },
   {
-    q: "Does Cloud Curator edit my notes without approval?",
-    a: "Never. Cloud Curator only opens reviewable diffs or pull requests for you or your team to approve or reject.",
+    q: "Can the overnight cleanup ruin a note?",
+    a: "Every overnight change is saved as its own version with a line-by-line diff. If you don't like an edit, you undo it from Studio in one click and the note goes back to how it was.",
   },
   {
-    q: "When does early access open?",
-    a: "We are onboarding waitlist teams in batches starting with multi-client freelancers and teams running hosted MCP agents.",
+    q: "What happens when the trial ends?",
+    a: "If you don't subscribe, your vault switches to read-only. Nothing is deleted, and the ZIP export stays open so you can download every Markdown file.",
+  },
+  {
+    q: "Who can read my notes?",
+    a: "Each account has its own isolated vault. We don't sell your notes or use them to train models. When Claude or ChatGPT reads a note during a chat, that conversation follows the provider's own privacy terms.",
+  },
+  {
+    q: "When can I start?",
+    a: "Memtwig Cloud is in early access. We send invites from the waitlist in small batches, and the 14-day trial starts when yours arrives.",
   },
 ];
+
+const faqLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "@id": "https://memtwig.com/cloud#faq",
+  mainEntity: faqs.map((item) => ({
+    "@type": "Question",
+    name: item.q,
+    acceptedAnswer: { "@type": "Answer", text: item.a },
+  })),
+};
 ---
 
-<ArticleLayout
-  title="Managed Cloud Curator and Hosted MCP for teams"
-  description="Managed Memtwig Cloud: scheduled Cloud Curator, hosted HTTPS MCP with per-agent RBAC, managed 1024-dim embeddings, and two-way GitHub/GitLab sync."
-  path="/cloud"
-  faqs={faqs}
->
-  <header class="max-w-3xl">
-    <h1 class="text-balance text-5xl font-medium leading-[1.04] tracking-[-0.04em] text-white sm:text-6xl">
-      Memtwig Cloud.
-    </h1>
-    <p class="mt-4 text-base leading-relaxed text-zinc-400 sm:text-xl">
-      Managed Cloud Curator, hosted HTTPS MCP, and Git sync for teams and always-on bots.
+<ArticleLayout title={title} description={description} path="/cloud" updated="2026-12-02" schemaType="WebPage">
+  <script type="application/ld+json" set:html={JSON.stringify(faqLd)} />
+
+  <div class="pointer-events-none absolute inset-x-0 top-0 h-[720px] overflow-hidden" aria-hidden="true">
+    <div class="hero-beam absolute -top-48 left-1/2 h-[600px] w-[820px] -translate-x-1/2 rounded-full bg-[radial-gradient(circle_at_center,rgba(88,204,125,0.14)_0%,rgba(107,181,255,0.06)_45%,transparent_72%)] blur-3xl"></div>
+  </div>
+
+  <!-- Hero -->
+  <section class="relative">
+    <div class="mx-auto max-w-5xl text-center">
+      <h1 class="text-balance text-4xl leading-[1.04] font-medium tracking-[-0.045em] text-white sm:text-6xl xl:text-7xl">
+        One Markdown memory for Claude and ChatGPT, kept tidy while you sleep.
+      </h1>
+      <p class="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-zinc-400 sm:mt-7 sm:text-xl">
+        Connect Memtwig inside the AI chats you already use on desktop and phone. Every night it merges duplicate notes and splits oversized ones, and everything stays as plain files you can export in one click.
+      </p>
+      <div class="mt-8 flex flex-wrap items-center justify-center gap-3 sm:mt-10">
+        <a href="#early-access" class={cn(buttonVariants({ variant: "default", size: "lg" }))}>Join early access</a>
+        <a href="#pricing" class={cn(buttonVariants({ variant: "outline", size: "lg" }))}>See pricing</a>
+      </div>
+      <p class="mt-5 text-sm text-zinc-500">14-day free trial when your invite arrives. No card required.</p>
+    </div>
+
+    <div class="relative mx-auto mt-8 max-w-6xl sm:mt-10">
+      <div class="render-glow pointer-events-none absolute inset-x-[20%] top-[20%] bottom-[25%] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(88,204,125,0.18),rgba(107,181,255,0.06)_45%,transparent_70%)] blur-3xl" aria-hidden="true"></div>
+      <img
+        src="/illustrations/cloud-hero.webp"
+        alt=""
+        width="1056"
+        height="760"
+        fetchpriority="high"
+        decoding="async"
+        class="render render-wide relative mx-auto block h-auto w-full max-w-3xl"
+      />
+
+      <div class="relative -mt-20 grid gap-3 sm:-mt-28 sm:grid-cols-2 lg:static lg:mt-0 lg:block" role="img" aria-label="Example: a note saved in ChatGPT and recalled in Claude">
+        <figure class="cloud-chat lg:absolute lg:top-[16%] lg:left-0 lg:w-80">
+          <figcaption class="cloud-chat-head">
+            <span>ChatGPT on phone</span>
+            <span class="tabular-nums">08:12</span>
+          </figcaption>
+          <p class="cloud-bubble-user">Remember that we moved the Q2 launch to May 14.</p>
+          <p class="cloud-bubble-saved"><span class="cloud-dot"></span>Saved to q2-roadmap.md</p>
+        </figure>
+        <figure class="cloud-chat lg:absolute lg:right-0 lg:bottom-[14%] lg:w-80">
+          <figcaption class="cloud-chat-head">
+            <span>Claude on laptop</span>
+            <span class="tabular-nums">10:40</span>
+          </figcaption>
+          <p class="cloud-bubble-user">When is the Q2 launch?</p>
+          <p class="text-sm leading-relaxed text-zinc-200">May 14. You moved it this morning.</p>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- A normal day -->
+  <section class="mt-28 sm:mt-36">
+    <h2 class="max-w-3xl text-balance text-4xl font-medium tracking-[-0.04em] text-white sm:text-5xl">
+      Tell ChatGPT on a walk, ask Claude at your desk.
+    </h2>
+    <p class="mt-5 max-w-2xl text-lg leading-relaxed text-zinc-400">
+      Both chats read and write the same private vault, so you stop pasting context from one app into the other.
     </p>
-    <div class="mt-8 flex flex-wrap items-center gap-3">
-      <a href="#waitlist" class={cn(buttonVariants({ variant: "default", size: "lg" }))}>
-        Join the waitlist
-      </a>
-      <a href="/#install" class={cn(buttonVariants({ variant: "outline", size: "lg" }))}>
-        Self-host free
-      </a>
-    </div>
-  </header>
 
-  <section class="mt-14">
-    <CloudDeck client:load showHeader={false} />
+    <ol class="mt-12 grid list-none gap-4 p-0 md:grid-cols-2" role="list">
+      {
+        day.map((d) => (
+          <li class="surface flex min-w-0 flex-col justify-between gap-8 rounded-[28px] p-7 sm:p-8">
+            <div>
+              <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span class="text-3xl font-normal tracking-[-0.03em] text-white tabular-nums">{d.time}</span>
+                <span class="text-sm text-zinc-500">{d.where}</span>
+              </div>
+              <p class="mt-4 max-w-md text-base leading-relaxed text-zinc-300">{d.text}</p>
+            </div>
+
+            <div class="rounded-2xl border border-white/[0.07] bg-[#121214] p-4 sm:p-5" aria-hidden="true">
+              {d.kind === "say" && (
+                <div>
+                  <p class="cloud-bubble-user">{d.say}</p>
+                  <p class="flex items-center gap-2 text-sm leading-relaxed text-zinc-300">
+                    <span class="cloud-dot" />
+                    {d.reply}
+                  </p>
+                </div>
+              )}
+              {d.kind === "log" && (
+                <ul class="space-y-2.5 text-sm text-zinc-300">
+                  {d.lines.map((l) => (
+                    <li class="flex items-center gap-2.5">
+                      <span class="cloud-dot" />
+                      <span class="min-w-0 break-words">{l}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {d.kind === "undo" && (
+                <div>
+                  <div class="overflow-hidden rounded-lg text-sm leading-relaxed">
+                    <p class="cloud-diff-del px-3 py-0.5">- Launch: May 1</p>
+                    <p class="cloud-diff-add px-3 py-0.5">+ Launch: May 14</p>
+                  </div>
+                  <div class="mt-4 flex gap-2">
+                    <span class="cloud-fake-btn">View diff</span>
+                    <span class="cloud-fake-btn">Undo</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </li>
+        ))
+      }
+    </ol>
   </section>
 
-  <section id="pricing" class="mt-24 scroll-mt-24">
-    <h2 class="text-3xl font-medium tracking-[-0.03em] text-white sm:text-4xl">Pricing</h2>
-    <div class="mt-8 grid gap-5 md:grid-cols-3">
-      <!-- Open Source -->
-      <div class="flex flex-col justify-between rounded-[26px] border border-white/[0.08] bg-[#1c1c1f] p-7 sm:p-8">
-        <div>
-          <h3 class="text-xl font-medium text-white">Open Source</h3>
-          <div class="mt-4 text-4xl font-normal tracking-[-0.03em] text-white tabular-nums">
-            $0 <span class="text-sm font-normal text-zinc-400">forever</span>
-          </div>
-          <ul class="mt-6 space-y-3 text-sm text-zinc-400">
-            <li class="flex items-start gap-2.5">
-              <span class="mt-2 size-1.5 shrink-0 rounded-full bg-zinc-500"></span>
-              <span>Local CLI, Studio UI &amp; TUI</span>
-            </li>
-            <li class="flex items-start gap-2.5">
-              <span class="mt-2 size-1.5 shrink-0 rounded-full bg-zinc-500"></span>
-              <span>SQLite FTS5 + BYO keys</span>
-            </li>
-            <li class="flex items-start gap-2.5">
-              <span class="mt-2 size-1.5 shrink-0 rounded-full bg-zinc-500"></span>
-              <span>Self-host memtwig serve</span>
-            </li>
-          </ul>
-        </div>
-        <div class="mt-8">
-          <a href="/#install" class={cn(buttonVariants({ variant: "outline", size: "default" }), "w-full")}>
-            Install free
-          </a>
-        </div>
-      </div>
+  <!-- Overnight cleanup -->
+  <section class="mt-28 grid items-center gap-10 sm:mt-36 lg:grid-cols-12 lg:gap-12">
+    <div class="lg:col-span-5">
+      <h2 class="text-balance text-4xl font-medium tracking-[-0.04em] text-white sm:text-5xl">
+        You drop thoughts in chat. At 3 a.m. the curator tidies up.
+      </h2>
+      <p class="mt-5 text-lg leading-relaxed text-zinc-400">
+        It merges duplicate notes and splits long files before they turn into a wall of text. When a decision changes, it updates the old line instead of keeping both.
+      </p>
+      <p class="mt-4 text-lg leading-relaxed text-zinc-400">
+        Every change lands in Studio with a line-by-line diff, and you can undo any of it in one click.
+      </p>
+    </div>
 
-      <!-- Cloud Pro (Vivid Mint Solid) -->
-      <div class="flex flex-col justify-between rounded-[26px] bg-[#58cc7d] p-7 text-[#111312] sm:p-8">
-        <div>
-          <div class="flex items-center justify-between gap-2">
-            <h3 class="text-xl font-medium text-[#111312]">Cloud Pro</h3>
-            <span class="rounded-full bg-black/10 px-2.5 py-0.5 text-xs font-medium text-[#111312]/80">
-              Early access
-            </span>
+    <div class="lg:col-span-7">
+      <div class="surface overflow-hidden rounded-[28px]" role="img" aria-label="Example of the morning log in Studio">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-6 py-4 sm:px-7">
+          <p class="text-base font-medium text-white">Last night <span class="ml-1 font-normal text-zinc-500 tabular-nums">03:14 UTC</span></p>
+          <div class="flex gap-2">
+            <span class="cloud-fake-btn">View diff</span>
+            <span class="cloud-fake-btn">Undo all</span>
           </div>
-          <div class="mt-4 text-4xl font-normal tracking-[-0.03em] text-[#111312] tabular-nums">
-            $19 <span class="text-sm font-normal text-[#111312]/75">/ mo</span>
+        </div>
+        <div class="divide-y divide-white/[0.06]">
+          <div class="px-6 py-5 sm:px-7">
+            <p class="text-sm text-zinc-300">Merged 2 duplicate notes into <span class="text-white">acme-proposal.md</span></p>
           </div>
-          <ul class="mt-6 space-y-3 text-sm text-[#111312]/85">
-            <li class="flex items-start gap-2.5">
-              <span class="mt-2 size-1.5 shrink-0 rounded-full bg-[#111312]"></span>
-              <span>Cloud Curator (nightly LLM hygiene)</span>
-            </li>
-            <li class="flex items-start gap-2.5">
-              <span class="mt-2 size-1.5 shrink-0 rounded-full bg-[#111312]"></span>
-              <span>Hosted HTTPS /mcp endpoint</span>
-            </li>
-            <li class="flex items-start gap-2.5">
-              <span class="mt-2 size-1.5 shrink-0 rounded-full bg-[#111312]"></span>
-              <span>Managed 1024-dim embeddings</span>
-            </li>
-            <li class="flex items-start gap-2.5">
-              <span class="mt-2 size-1.5 shrink-0 rounded-full bg-[#111312]"></span>
-              <span>GitHub / GitLab sync · up to 5 vaults</span>
-            </li>
-          </ul>
-        </div>
-        <div class="mt-8">
-          <a href="#waitlist" data-plan="pro" class={cn(buttonVariants({ variant: "dark", size: "default" }), "w-full")}>
-            Join waitlist
-          </a>
-        </div>
-      </div>
-
-      <!-- Cloud Team -->
-      <div class="flex flex-col justify-between rounded-[26px] border border-white/[0.08] bg-[#1c1c1f] p-7 sm:p-8">
-        <div>
-          <h3 class="text-xl font-medium text-white">Cloud Team</h3>
-          <div class="mt-4 text-4xl font-normal tracking-[-0.03em] text-white tabular-nums">
-            $49 <span class="text-sm font-normal text-zinc-400">/ mo</span>
+          <div class="px-6 py-5 sm:px-7">
+            <p class="text-sm text-zinc-300">Updated the launch date in <span class="text-white">q2-roadmap.md</span></p>
+            <div class="mt-3 overflow-hidden rounded-xl border border-white/[0.06] bg-[#111113] py-2 text-sm leading-relaxed">
+              <p class="cloud-diff-del px-4 py-0.5">- Public launch: May 1, owner Marco</p>
+              <p class="cloud-diff-add px-4 py-0.5">+ Public launch: May 14, owner Sara</p>
+            </div>
           </div>
-          <ul class="mt-6 space-y-3 text-sm text-zinc-400">
-            <li class="flex items-start gap-2.5">
-              <span class="mt-2 size-1.5 shrink-0 rounded-full bg-[#58cc7d]"></span>
-              <span>Unlimited client vaults</span>
-            </li>
-            <li class="flex items-start gap-2.5">
-              <span class="mt-2 size-1.5 shrink-0 rounded-full bg-[#58cc7d]"></span>
-              <span>Per-agent &amp; teammate RBAC tokens</span>
-            </li>
-            <li class="flex items-start gap-2.5">
-              <span class="mt-2 size-1.5 shrink-0 rounded-full bg-[#58cc7d]"></span>
-              <span>PR approval flow &amp; audit retention</span>
-            </li>
-            <li class="flex items-start gap-2.5">
-              <span class="mt-2 size-1.5 shrink-0 rounded-full bg-[#58cc7d]"></span>
-              <span>Priority onboarding</span>
-            </li>
-          </ul>
-        </div>
-        <div class="mt-8">
-          <a href="#waitlist" data-plan="team" class={cn(buttonVariants({ variant: "outline", size: "default" }), "w-full")}>
-            Join waitlist
-          </a>
+          <div class="px-6 py-5 sm:px-7">
+            <p class="text-sm text-zinc-300">Split <span class="text-white">reading-notes.md</span> <span class="text-zinc-500 tabular-nums">(11 KB)</span> into 3 smaller notes</p>
+          </div>
         </div>
       </div>
     </div>
-    <p class="mt-5 text-xs text-zinc-500 sm:text-sm">
-      Planned early-access pricing. Join the waitlist to get invited first.
-    </p>
   </section>
 
-  <section id="waitlist" class="mt-20 scroll-mt-24">
-    <div class="rounded-[28px] border border-white/[0.08] bg-[#1c1c1f] p-7 sm:p-10">
-      <h2 class="text-2xl font-medium tracking-[-0.02em] text-white sm:text-3xl">Request early access</h2>
-      <div class="mt-6">
-        <WaitlistForm client:load />
+  <!-- Ownership -->
+  <section class="mt-28 grid items-center gap-10 sm:mt-36 lg:grid-cols-12 lg:gap-12">
+    <div class="relative order-2 lg:order-1 lg:col-span-7">
+      <img
+        src="/illustrations/cloud-export.webp"
+        alt=""
+        width="1000"
+        height="692"
+        loading="lazy"
+        decoding="async"
+        class="render relative block h-auto w-full"
+      />
+      <div class="surface relative -mt-10 ml-auto max-w-xs rounded-2xl p-5 sm:-mt-20 sm:mr-6 lg:absolute lg:right-0 lg:bottom-6 lg:mt-0" role="img" aria-label="Example vault as plain Markdown files">
+        <p class="text-sm font-medium text-white">my-vault.zip</p>
+        <ul class="mt-3 space-y-1.5 text-sm text-zinc-400">
+          {files.map((f) => <li class="truncate">{f}</li>)}
+        </ul>
+      </div>
+    </div>
+
+    <div class="order-1 lg:order-2 lg:col-span-5">
+      <h2 class="text-balance text-4xl font-medium tracking-[-0.04em] text-white sm:text-5xl">
+        Your notes are plain files. Take them with you.
+      </h2>
+      <p class="mt-5 text-lg leading-relaxed text-zinc-400">
+        Every note is a regular Markdown file in a vault that belongs to your account alone. Download the whole vault as a ZIP whenever you want, or keep it synced to a private GitHub repository.
+      </p>
+      <p class="mt-4 text-lg leading-relaxed text-zinc-400">
+        Any Markdown editor opens them, Obsidian included, so leaving never means starting over.
+      </p>
+    </div>
+  </section>
+
+  <!-- Pricing -->
+  <section id="pricing" class="mt-28 scroll-mt-24 sm:mt-36">
+    <h2 class="text-4xl font-medium tracking-[-0.04em] text-white sm:text-5xl">Pricing</h2>
+
+    <div class="mt-10 grid gap-5 lg:grid-cols-12">
+      <div class="flex flex-col justify-between rounded-[28px] bg-[#58cc7d] p-7 text-[#111312] sm:p-9 lg:col-span-7">
+        <div>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h3 class="text-2xl font-medium">Personal</h3>
+            <span class="rounded-full bg-black/10 px-3 py-1 text-sm font-medium text-[#111312]/80">Early access</span>
+          </div>
+          <div class="mt-6 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span class="text-6xl font-normal tracking-[-0.04em] tabular-nums">$9</span>
+            <span class="text-base text-[#111312]/75">/mo billed yearly</span>
+          </div>
+          <p class="mt-2 text-base text-[#111312]/80">or $12/mo billed monthly. 14-day free trial, no card required.</p>
+          <ul class="mt-8 grid gap-3 text-base text-[#111312]/90 sm:grid-cols-2">
+            {
+              personal.map((item) => (
+                <li class="flex items-start gap-2.5">
+                  <span class="mt-2.5 size-1.5 shrink-0 rounded-full bg-[#111312]" />
+                  <span>{item}</span>
+                </li>
+              ))
+            }
+          </ul>
+        </div>
+        <div class="mt-10">
+          <a href="#early-access" class={cn(buttonVariants({ variant: "dark", size: "lg" }), "w-full sm:w-auto")}>Join early access</a>
+        </div>
+      </div>
+
+      <div class="surface flex flex-col justify-between rounded-[28px] p-7 sm:p-9 lg:col-span-5">
+        <div>
+          <h3 class="text-2xl font-medium text-white">Open Source</h3>
+          <div class="mt-6 flex items-baseline gap-3">
+            <span class="text-6xl font-normal tracking-[-0.04em] text-white tabular-nums">$0</span>
+            <span class="text-base text-zinc-400">forever</span>
+          </div>
+          <p class="mt-2 text-base text-zinc-400">For developers who prefer to run it themselves.</p>
+          <ul class="mt-8 space-y-3 text-base text-zinc-300">
+            {
+              openSource.map((item) => (
+                <li class="flex items-start gap-2.5">
+                  <span class="mt-2.5 size-1.5 shrink-0 rounded-full bg-zinc-500" />
+                  <span>{item}</span>
+                </li>
+              ))
+            }
+          </ul>
+        </div>
+        <div class="mt-10">
+          <a href="/" class={cn(buttonVariants({ variant: "outline", size: "lg" }), "w-full sm:w-auto")}>Memtwig for developers</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="mt-6 grid gap-4 text-sm leading-relaxed text-zinc-400 sm:text-base md:grid-cols-2">
+      <p>
+        If you don't subscribe after 14 days, we don't hold your notes hostage. The vault switches to read-only and the ZIP export stays open, so you can take every file with you.
+      </p>
+      <p>
+        Memtwig Cloud is in early access. These are the prices we plan at launch, and your trial starts when the invite arrives.
+      </p>
+    </div>
+  </section>
+
+  <!-- Early access -->
+  <section id="early-access" class="mt-28 scroll-mt-24 sm:mt-36">
+    <div class="surface grid gap-10 rounded-[32px] p-7 sm:p-10 lg:grid-cols-12 lg:p-12">
+      <div class="lg:col-span-5">
+        <h2 class="text-balance text-3xl font-medium tracking-[-0.035em] text-white sm:text-4xl">Get an early access invite</h2>
+        <p class="mt-4 text-base leading-relaxed text-zinc-400 sm:text-lg">
+          We open Memtwig Cloud in small batches, starting with people who split their day between Claude and ChatGPT.
+        </p>
+      </div>
+      <div class="lg:col-span-7">
+        <CloudWaitlistForm client:visible />
       </div>
     </div>
   </section>
+
+  <!-- Questions -->
+  <section class="mt-24 grid gap-10 border-t border-white/[0.08] pt-16 lg:grid-cols-12">
+    <div class="lg:col-span-4">
+      <h2 class="text-4xl font-medium tracking-[-0.035em] text-white sm:text-5xl">Questions</h2>
+    </div>
+    <div class="divide-y divide-white/[0.08] lg:col-span-8">
+      {
+        faqs.map((item) => (
+          <details class="group py-5 first:pt-0">
+            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-base font-medium text-white sm:text-lg [&::-webkit-details-marker]:hidden">
+              <span>{item.q}</span>
+              <span class="shrink-0 text-xl font-normal text-zinc-400 transition-transform duration-150 group-open:rotate-45">+</span>
+            </summary>
+            <p class="mt-3 max-w-2xl text-sm leading-relaxed text-zinc-400 sm:text-base">{item.a}</p>
+          </details>
+        ))
+      }
+    </div>
+  </section>
+
+  <p class="mt-16 text-sm leading-relaxed text-zinc-500">
+    The engine behind Memtwig Cloud is open source. If you'd rather keep everything on your own machine, the <a href="/" class="text-zinc-300 underline underline-offset-4 hover:text-white">free version</a> runs the same code.
+  </p>
 </ArticleLayout>
+
+<style>
+  .cloud-chat {
+    border-radius: 1.25rem;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(24, 24, 27, 0.82);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    padding: 1rem 1.125rem 1.125rem;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 24px 60px -30px rgba(0, 0, 0, 0.9);
+  }
+  .cloud-chat-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+    font-size: 0.8125rem;
+    color: #8b8b96;
+    margin-bottom: 0.75rem;
+  }
+  :global(.cloud-bubble-user) {
+    width: fit-content;
+    max-width: 92%;
+    margin-left: auto;
+    margin-bottom: 0.625rem;
+    border-radius: 1rem 1rem 0.375rem 1rem;
+    background: #2a2a30;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    line-height: 1.45;
+    color: #f5f5f7;
+  }
+  .cloud-bubble-saved {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.875rem;
+    color: #8be3a6;
+  }
+  :global(.cloud-dot) {
+    display: inline-block;
+    width: 0.4375rem;
+    height: 0.4375rem;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    background: #58cc7d;
+    box-shadow: 0 0 10px rgba(88, 204, 125, 0.6);
+  }
+  :global(.cloud-diff-del) {
+    color: #f4a493;
+    background: rgba(240, 138, 122, 0.08);
+  }
+  :global(.cloud-diff-add) {
+    color: #8be3a6;
+    background: rgba(88, 204, 125, 0.09);
+  }
+  :global(.cloud-fake-btn) {
+    display: inline-flex;
+    align-items: center;
+    height: 2rem;
+    border-radius: 9999px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.04);
+    padding: 0 0.875rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: #e4e4e7;
+  }
+</style>
