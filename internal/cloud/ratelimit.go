@@ -1,6 +1,7 @@
 package cloud
 
 import (
+	"container/list"
 	"fmt"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 const DefaultMaxRateBuckets = 100_000
 
 type rateBucket struct {
+	key     string
 	count   int
 	resetAt time.Time
 }
@@ -23,7 +25,8 @@ type rateBucket struct {
 // from configured proxies.
 type RateLimiter struct {
 	mu         sync.Mutex
-	buckets    map[string]rateBucket
+	buckets    map[string]*list.Element // value *rateBucket
+	order      *list.List               // oldest window start at the front
 	now        func() time.Time
 	lastGC     time.Time
 	maxBuckets int
@@ -35,7 +38,8 @@ func NewRateLimiter(nowFn func() time.Time) *RateLimiter {
 		nowFn = time.Now
 	}
 	return &RateLimiter{
-		buckets:    make(map[string]rateBucket),
+		buckets:    make(map[string]*list.Element),
+		order:      list.New(),
 		now:        nowFn,
 		maxBuckets: DefaultMaxRateBuckets,
 	}
@@ -85,7 +89,9 @@ func (rl *RateLimiter) SetTrustedProxies(entries []string) error {
 }
 
 // Allow reports whether key is within limit for the given window and records one hit.
-// When the bucket map is full of live buckets, new keys are refused (fail closed).
+// When the bucket map is full, the bucket with the oldest window is evicted to make
+// room: a flood of new keys can at worst reset someone's counter, never lock new
+// users out (Ugo R5).
 func (rl *RateLimiter) Allow(key string, limit int, window time.Duration) bool {
 	if rl == nil || limit <= 0 || window <= 0 {
 		return true
@@ -98,32 +104,40 @@ func (rl *RateLimiter) Allow(key string, limit int, window time.Duration) bool {
 	if maxB <= 0 {
 		maxB = DefaultMaxRateBuckets
 	}
-	if (len(rl.buckets) > 1000 && now.Sub(rl.lastGC) > time.Minute) ||
-		(len(rl.buckets) >= maxB && now.Sub(rl.lastGC) > time.Second) {
+	if len(rl.buckets) > 1000 && now.Sub(rl.lastGC) > time.Minute {
 		rl.gcLocked(now)
 	}
 
-	b, ok := rl.buckets[key]
-	if !ok || !b.resetAt.After(now) {
-		if !ok && len(rl.buckets) >= maxB {
+	if el, ok := rl.buckets[key]; ok {
+		b := el.Value.(*rateBucket)
+		if !b.resetAt.After(now) {
+			b.count, b.resetAt = 1, now.Add(window)
+			rl.order.MoveToBack(el)
+			return true
+		}
+		if b.count >= limit {
 			return false
 		}
-		rl.buckets[key] = rateBucket{count: 1, resetAt: now.Add(window)}
+		b.count++
 		return true
 	}
-	if b.count >= limit {
-		return false
+	for len(rl.buckets) >= maxB {
+		oldest := rl.order.Front()
+		rl.order.Remove(oldest)
+		delete(rl.buckets, oldest.Value.(*rateBucket).key)
 	}
-	b.count++
-	rl.buckets[key] = b
+	rl.buckets[key] = rl.order.PushBack(&rateBucket{key: key, count: 1, resetAt: now.Add(window)})
 	return true
 }
 
 func (rl *RateLimiter) gcLocked(now time.Time) {
-	for k, b := range rl.buckets {
-		if !b.resetAt.After(now) {
-			delete(rl.buckets, k)
+	for el := rl.order.Front(); el != nil; {
+		next := el.Next()
+		if b := el.Value.(*rateBucket); !b.resetAt.After(now) {
+			rl.order.Remove(el)
+			delete(rl.buckets, b.key)
 		}
+		el = next
 	}
 	rl.lastGC = now
 }
@@ -138,7 +152,17 @@ func (rl *RateLimiter) isTrusted(a netip.Addr) bool {
 	return false
 }
 
-// ClientIP returns the rate-limit key IP for r. Forwarding headers are used only
+// rateKey turns an address into a rate-limit key: IPv4 per address, IPv6 per /64,
+// since one host usually controls a whole /64 (Ugo R5).
+func rateKey(a netip.Addr) string {
+	a = a.Unmap()
+	if a.Is6() {
+		return netip.PrefixFrom(a, 64).Masked().String()
+	}
+	return a.String()
+}
+
+// ClientIP returns the rate-limit key for r (IPv4 address or IPv6 /64). Forwarding headers are used only
 // when the direct peer (RemoteAddr) is a trusted proxy; for X-Forwarded-For the
 // rightmost hop that is not itself a trusted proxy wins, since entries to its
 // left are client-controlled.
@@ -155,10 +179,10 @@ func (rl *RateLimiter) ClientIP(r *http.Request) string {
 	trustedPeer := rl.isTrusted(peer)
 	rl.mu.Unlock()
 	if !trustedPeer {
-		return peer.Unmap().String()
+		return rateKey(peer)
 	}
 	if cf, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil {
-		return cf.Unmap().String()
+		return rateKey(cf)
 	}
 	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
 		hops := strings.Split(strings.Join(xff, ","), ",")
@@ -170,11 +194,11 @@ func (rl *RateLimiter) ClientIP(r *http.Request) string {
 				break // malformed hop: stop trusting anything further left
 			}
 			if !rl.isTrusted(a) {
-				return a.Unmap().String()
+				return rateKey(a)
 			}
 		}
 	}
-	return peer.Unmap().String()
+	return rateKey(peer)
 }
 
 func remoteHost(remoteAddr string) string {

@@ -583,13 +583,11 @@ func (b *BillingService) processStripeEvent(ctx context.Context, eventType strin
 		return b.applySubscriptionSnapshot(ctx, tenantID, obj, now)
 
 	case "invoice.paid":
-		var obj struct {
-			Customer     string `json:"customer"`
-			Subscription string `json:"subscription"`
-		}
+		var obj stripeInvoiceRef
 		if err := json.Unmarshal(rawObj, &obj); err != nil {
 			return err
 		}
+		obj.Subscription = obj.subscriptionID()
 		sub, err := b.resolveSubscription(ctx, obj.Subscription, obj.Customer)
 		if err != nil {
 			return errors.New("subscription not yet resolvable for invoice.paid")
@@ -614,13 +612,11 @@ func (b *BillingService) processStripeEvent(ctx context.Context, eventType strin
 		return b.store.UpdateTenantPlanStatus(ctx, sub.TenantID, b.planForPrice(sub.StripePriceID), "active", nil, now)
 
 	case "invoice.payment_failed":
-		var obj struct {
-			Customer     string `json:"customer"`
-			Subscription string `json:"subscription"`
-		}
+		var obj stripeInvoiceRef
 		if err := json.Unmarshal(rawObj, &obj); err != nil {
 			return err
 		}
+		obj.Subscription = obj.subscriptionID()
 		sub, err := b.resolveSubscription(ctx, obj.Subscription, obj.Customer)
 		if err != nil {
 			return errors.New("subscription not yet resolvable for invoice.payment_failed")
@@ -646,6 +642,27 @@ func (b *BillingService) processStripeEvent(ctx context.Context, eventType strin
 	default:
 		return nil
 	}
+}
+
+// stripeInvoiceRef reads the subscription id of an invoice for both webhook API shapes:
+// top-level "subscription" (API versions before 2025-03-31.basil) and
+// parent.subscription_details.subscription (basil and later), so the live-state
+// reconciliation runs whatever version the webhook endpoint is pinned to.
+type stripeInvoiceRef struct {
+	Customer     string `json:"customer"`
+	Subscription string `json:"subscription"`
+	Parent       struct {
+		SubscriptionDetails struct {
+			Subscription string `json:"subscription"`
+		} `json:"subscription_details"`
+	} `json:"parent"`
+}
+
+func (o stripeInvoiceRef) subscriptionID() string {
+	if o.Subscription != "" {
+		return o.Subscription
+	}
+	return o.Parent.SubscriptionDetails.Subscription
 }
 
 func (b *BillingService) resolveSubscription(ctx context.Context, subID, custID string) (Subscription, error) {

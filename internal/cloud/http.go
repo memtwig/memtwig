@@ -220,7 +220,11 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 	err = h.tenants.WithTenant(r.Context(), p.TenantID, TenantOptions{ReadOnly: p.ReadOnly}, func(tc *TenantContext) error {
 		if !p.ReadOnly && isWriteMCPTool(toolName) && h.maxTenantBytes > 0 {
 			curBytes, bErr := TenantStorageBytes(tc.RootDir)
-			if bErr == nil && curBytes+int64(len(body)) > h.maxTenantBytes {
+			if bErr != nil {
+				// Fail closed: an unmeasurable tenant must not bypass the quota.
+				return fmt.Errorf("measure tenant storage: %w", bErr)
+			}
+			if curBytes+int64(len(body)) > h.maxTenantBytes {
 				quotaExceeded = true
 				return nil
 			}

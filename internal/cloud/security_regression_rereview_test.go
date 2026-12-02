@@ -164,22 +164,101 @@ func TestRegression_UgoR2_BucketCap(t *testing.T) {
 	rl := NewRateLimiter(func() time.Time { return now })
 	rl.SetMaxBuckets(3)
 	for i := 0; i < 3; i++ {
-		if !rl.Allow(fmt.Sprintf("k%d", i), 5, time.Minute) {
+		if !rl.Allow(fmt.Sprintf("k%d", i), 1, time.Minute) {
 			t.Fatalf("key %d should be allowed", i)
 		}
 	}
-	if rl.Allow("k-new", 5, time.Minute) {
-		t.Fatal("new key beyond cap must be refused")
+	// Map full: a new key evicts the oldest bucket instead of being refused (Ugo R5).
+	if !rl.Allow("k-new", 1, time.Minute) {
+		t.Fatal("new key at cap must be allowed (evict oldest)")
 	}
-	if !rl.Allow("k0", 5, time.Minute) {
-		t.Fatal("existing key must keep working at cap")
+	if _, ok := rl.buckets["k0"]; ok {
+		t.Fatal("oldest bucket k0 should have been evicted")
 	}
-	now = now.Add(2 * time.Minute)
-	if !rl.Allow("k-new", 5, time.Minute) {
-		t.Fatal("new key must be allowed once expired buckets are collected")
+	if rl.Allow("k1", 1, time.Minute) {
+		t.Fatal("surviving bucket k1 must keep its count")
 	}
-	if n := len(rl.buckets); n > 3 {
-		t.Fatalf("bucket map grew past cap: %d", n)
+	if n := len(rl.buckets); n != 3 || rl.order.Len() != 3 {
+		t.Fatalf("bucket map/list out of cap: %d/%d", n, rl.order.Len())
+	}
+}
+
+// R5 (Ugo PoC ugo_r3_ratelimit_poc_test.go): filling the bucket cap from one IPv6 /64
+// must not lock out new users on magic link or /oauth/token.
+func TestRegression_UgoR5_IPv6PrefixCannotLockOutNewUsers(t *testing.T) {
+	rl := NewRateLimiter(nil)
+	if err := rl.SetTrustedProxies([]string{"172.18.0.0/16"}); err != nil {
+		t.Fatal(err)
+	}
+	ip := func(cf string) string {
+		req := httptest.NewRequest("POST", "/api/v1/auth/magic-link/request", nil)
+		req.RemoteAddr = "172.18.0.5:41000" // Traefik
+		req.Header.Set("CF-Connecting-IP", cf)
+		return rl.ClientIP(req)
+	}
+	accepted := 0
+	for i := 0; i < DefaultMaxRateBuckets; i++ {
+		cf := fmt.Sprintf("2001:db8:1:2:%x:%x::1", i>>16, i&0xffff) // all in one /64
+		if rl.Allow("ml:ip:"+ip(cf), 10, 15*time.Minute) {
+			accepted++
+		}
+	}
+	if accepted != 10 {
+		t.Fatalf("one /64 must share one bucket: accepted %d, want 10", accepted)
+	}
+	if !rl.Allow("ml:ip:"+ip("203.0.113.7"), 10, 15*time.Minute) || !rl.Allow("oauth:token:"+ip("198.51.100.9"), 60, 15*time.Minute) {
+		t.Fatal("new legitimate users locked out")
+	}
+	// Even with many distinct prefixes filling the map, new keys still get in (eviction).
+	small := NewRateLimiter(nil)
+	small.SetMaxBuckets(100)
+	for i := 0; i < 1000; i++ {
+		small.Allow(fmt.Sprintf("ml:ip:2001:db8:%x::/64", i), 10, 15*time.Minute)
+	}
+	if !small.Allow("oauth:token:198.51.100.9", 60, 15*time.Minute) {
+		t.Fatal("full map must evict, not refuse")
+	}
+	if ip("2001:db8:1:2:aaaa::1") != "2001:db8:1:2::/64" || ip("203.0.113.7") != "203.0.113.7" {
+		t.Fatalf("keys: %s %s", ip("2001:db8:1:2:aaaa::1"), ip("203.0.113.7"))
+	}
+}
+
+// Minor: quota check fails closed when the tenant root cannot be measured.
+func TestRegression_UgoQuotaFailsClosed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	root := t.TempDir()
+	mgr, err := NewTenantManager(TenantManagerConfig{DataRoot: root, MaxOpen: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	if err := mgr.EnsureTenant(context.Background(), "tnt-fc"); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(root, "tnt-fc", "git", "locked")
+	if err := os.MkdirAll(filepath.Join(locked, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	auth := AuthenticatorFunc(func(r *http.Request) (Principal, error) {
+		return Principal{TenantID: "tnt-fc", UserID: "usr_fc"}, nil
+	})
+	h, _ := NewMCPHandler(MCPHandlerConfig{Tenants: mgr, Auth: auth, MaxTenantBytes: 1 << 30})
+	payload, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "memory_write", "arguments": map[string]any{
+			"vault": "personal", "path": "x.md", "content": "note"}}})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(payload)))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("unmeasurable tenant: want 500 (write refused), got %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "tnt-fc", "vault", "x.md")); !os.IsNotExist(err) {
+		t.Fatalf("note was written despite failed quota check: %v", err)
 	}
 }
 
@@ -341,5 +420,29 @@ func TestRegression_PasskeyRegisterNeedsRecentAuth(t *testing.T) {
 	st.now = st.now.Add(PasskeyRegisterMaxSessionAge + time.Minute)
 	if rec := begin(); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "reauth_required") {
 		t.Fatalf("old session: want 403 reauth_required, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Minor: invoices on API 2025-03-31.basil+ carry the subscription id only in
+// parent.subscription_details.subscription; live reconciliation must still run.
+func TestRegression_UgoR3_BasilInvoiceShape(t *testing.T) {
+	st := newTestStack(t, 10)
+	_, tn, err := st.store.CreateUserWithTenant(context.Background(), "basil@example.com", "", 10, st.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.stripeSubs["sub_b"] = StripeSubscriptionSnapshot{ID: "sub_b", Customer: "cus_b", Status: "active", Metadata: map[string]string{"tenant_id": tn.ID}}
+	if c := sendStripeEvent(t, st, "evt_b1", "checkout.session.completed",
+		fmt.Sprintf(`{"client_reference_id":%q,"customer":"cus_b","subscription":"sub_b","payment_status":"paid"}`, tn.ID)); c != 200 {
+		t.Fatalf("checkout: %d", c)
+	}
+	st.stripeSubs["sub_b"] = StripeSubscriptionSnapshot{ID: "sub_b", Customer: "cus_b", Status: "unpaid", Metadata: map[string]string{"tenant_id": tn.ID}}
+	basil := `{"customer":"cus_b","parent":{"type":"subscription_details","subscription_details":{"subscription":"sub_b"}}}`
+	if c := sendStripeEvent(t, st, "evt_b2", "invoice.payment_failed", basil); c != 200 {
+		t.Fatalf("payment_failed basil: %d", c)
+	}
+	got, _ := st.store.GetTenantByID(context.Background(), tn.ID)
+	if got.Status != "readonly" {
+		t.Fatalf("basil invoice must reconcile against live sub (unpaid -> readonly), got %s", got.Status)
 	}
 }
