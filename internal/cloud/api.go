@@ -6,17 +6,20 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type ServerConfig struct {
-	Store    ControlPlaneStore
-	Tenants  *TenantManager
-	Sessions *SessionManager
-	Passkeys *PasskeyService
-	OAuth    *OAuthServer
-	Billing  *BillingService
-	Workers  *WorkerPool
-	Version  string
+	Store          ControlPlaneStore
+	Tenants        *TenantManager
+	Sessions       *SessionManager
+	Passkeys       *PasskeyService
+	OAuth          *OAuthServer
+	Billing        *BillingService
+	Workers        *WorkerPool
+	MaxTenantBytes int64
+	Version        string
+	Now            func() time.Time
 }
 
 // CloudServer wires all Memtwig Cloud HTTP routes: MCP Streamable HTTP, OAuth 2.1,
@@ -47,8 +50,11 @@ func NewCloudServer(cfg ServerConfig) (*CloudServer, error) {
 	mcpCfg := MCPHandlerConfig{
 		Tenants:                      cfg.Tenants,
 		Auth:                         cfg.OAuth,
+		Store:                        cfg.Store,
 		Version:                      cfg.Version,
 		ProtectedResourceMetadataURL: cfg.OAuth.issuer + "/.well-known/oauth-protected-resource",
+		MaxTenantBytes:               cfg.MaxTenantBytes,
+		Now:                          cfg.Now,
 	}
 	if cfg.Workers != nil {
 		mcpCfg.OnTenantMutated = cfg.Workers.OnTenantMutated
@@ -85,8 +91,9 @@ func (s *CloudServer) registerRoutes() {
 	// Remote MCP Streamable HTTP
 	s.mux.Handle("/mcp", s.mcp)
 
-	// OAuth 2.1 discovery, DCR, authorize, token, revoke
+	// OAuth 2.1 discovery (including /mcp alias per RFC 9728), DCR, authorize, token, revoke
 	s.mux.HandleFunc("/.well-known/oauth-protected-resource", s.oauth.HandleProtectedResourceMetadata)
+	s.mux.HandleFunc("/.well-known/oauth-protected-resource/mcp", s.oauth.HandleProtectedResourceMetadata)
 	s.mux.HandleFunc("/.well-known/oauth-authorization-server", s.oauth.HandleAuthServerMetadata)
 	s.mux.HandleFunc("/.well-known/jwks.json", s.oauth.HandleJWKS)
 	s.mux.HandleFunc("/oauth/register", s.oauth.HandleRegister)
@@ -99,6 +106,7 @@ func (s *CloudServer) registerRoutes() {
 		s.mux.HandleFunc("/api/v1/auth/magic-link/request", s.sessions.HandleMagicLinkRequest)
 		s.mux.HandleFunc("/api/v1/auth/magic-link/verify", s.sessions.HandleMagicLinkVerify)
 		s.mux.HandleFunc("/api/v1/auth/logout", s.sessions.HandleLogout)
+		s.mux.HandleFunc("/api/v1/auth/revoke-all", s.sessions.HandleRevokeAll)
 		s.mux.HandleFunc("/api/v1/auth/me", s.sessions.HandleMe)
 	}
 
@@ -145,20 +153,26 @@ func (s *CloudServer) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
-func (s *CloudServer) authenticateTenant(r *http.Request) (Tenant, error) {
+// authenticateTenant resolves the authenticated tenant and effective readOnly flag (true if tenant is readonly
+// OR if the OAuth Bearer token lacks mcp:write scope, Vera #6).
+func (s *CloudServer) authenticateTenant(r *http.Request) (Tenant, bool, bool, error) {
 	if s.sessions != nil {
 		if _, t, _, err := s.sessions.AuthenticateRequest(r); err == nil {
-			return t, nil
+			return t, t.IsReadOnly(), true, nil
 		}
 	}
 	if strings.HasPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ") {
 		p, err := s.oauth.Authenticate(r)
 		if err != nil {
-			return Tenant{}, err
+			return Tenant{}, true, false, err
 		}
-		return s.store.GetTenantByID(r.Context(), p.TenantID)
+		t, err := s.store.GetTenantByID(r.Context(), p.TenantID)
+		if err != nil {
+			return Tenant{}, true, false, err
+		}
+		return t, p.ReadOnly || t.IsReadOnly(), false, nil
 	}
-	return Tenant{}, ErrUnauthorized
+	return Tenant{}, true, false, ErrUnauthorized
 }
 
 // handleExportZIP serves GET /api/v1/export.zip. Allowed even in readonly mode.
@@ -167,7 +181,7 @@ func (s *CloudServer) handleExportZIP(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-	t, err := s.authenticateTenant(r)
+	t, _, _, err := s.authenticateTenant(r)
 	if err != nil {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -175,28 +189,42 @@ func (s *CloudServer) handleExportZIP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="memtwig-%s.zip"`, t.Slug))
 	w.Header().Set("Cache-Control", "no-store")
-	if err := s.tenants.ExportZIP(r.Context(), t.ID, w); err != nil {
-		// Headers may already be sent once streaming begins.
-		return
-	}
+	_ = s.tenants.ExportZIP(r.Context(), t.ID, w)
 }
 
 // handleCuratorRevert serves POST /api/v1/curator/revert.
+// Enforces write scope + Origin check (for cookie auth), reverts only the latest un-reverted completed curator run,
+// and returns 404 when no un-reverted run exists (Vera #1 + #6).
 func (s *CloudServer) handleCuratorRevert(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-	t, err := s.authenticateTenant(r)
+	t, readOnly, isCookieAuth, err := s.authenticateTenant(r)
 	if err != nil {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if t.IsReadOnly() {
-		writeJSONError(w, http.StatusForbidden, "tenant_readonly")
+	if isCookieAuth && s.sessions != nil && !s.sessions.CheckOrigin(r) {
+		writeJSONError(w, http.StatusForbidden, "origin_not_allowed")
 		return
 	}
-	revertSHA, err := s.tenants.RevertLastCuratorCommit(r.Context(), t.ID)
+	if readOnly {
+		writeJSONError(w, http.StatusForbidden, "write_permission_required")
+		return
+	}
+
+	run, err := s.store.GetLatestCompletedCuratorRun(r.Context(), t.ID)
+	if errors.Is(err, ErrNotFound) {
+		writeJSONError(w, http.StatusNotFound, "no_curator_commit")
+		return
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "store_error")
+		return
+	}
+
+	revertSHA, err := s.tenants.RevertCuratorCommit(r.Context(), t.ID, run.CommitSHA)
 	if errors.Is(err, ErrNoCuratorCommit) {
 		writeJSONError(w, http.StatusNotFound, "no_curator_commit")
 		return
@@ -205,9 +233,10 @@ func (s *CloudServer) handleCuratorRevert(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusInternalServerError, "revert_failed")
 		return
 	}
-	_ = s.store.MarkCuratorRunReverted(r.Context(), t.ID, "", revertSHA)
+	_ = s.store.MarkCuratorRunReverted(r.Context(), t.ID, run.ID, revertSHA)
 	writeJSON(w, http.StatusOK, map[string]string{
 		"status":          "reverted",
+		"run_id":          run.ID,
 		"reverted_by_sha": revertSHA,
 	})
 }
@@ -218,7 +247,7 @@ func (s *CloudServer) handleCuratorRuns(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-	t, err := s.authenticateTenant(r)
+	t, _, _, err := s.authenticateTenant(r)
 	if err != nil {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -233,6 +262,9 @@ func (s *CloudServer) handleCuratorRuns(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "store_error")
 		return
+	}
+	if runs == nil {
+		runs = []CuratorRun{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
 }

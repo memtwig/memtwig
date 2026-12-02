@@ -262,7 +262,13 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		if q == "" {
 			return "query is required", true
 		}
-		_, _ = s.Store.EnsureFresh(ctx, s.Cfg)
+		freshCfg := s.Cfg
+		if s.Profile == ProfileCloud && s.Cfg != nil {
+			cp := *s.Cfg
+			cp.Embeddings.Provider = "none"
+			freshCfg = &cp
+		}
+		_, _ = s.Store.EnsureFresh(ctx, freshCfg)
 		active := s.activeVaults(strArg("vault"))
 		results, warn, err := search.Query(ctx, s.Store, s.Cfg, active, q, search.Options{
 			TopK: intArg("limit", s.Cfg.Retrieval.DefaultTopK),
@@ -287,9 +293,19 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		if !ok || !av.AllowsPath(relPath) {
 			return fmt.Sprintf("access denied to %s:%s in current scope", vName, relPath), true
 		}
-		abs, err := safeJoin(config.ExpandHome(av.Config.Path), relPath)
+		root := config.ExpandHome(av.Config.Path)
+		abs, err := s.resolveNotePath(root, relPath)
 		if err != nil {
 			return err.Error(), true
+		}
+		if s.Profile == ProfileCloud {
+			info, lerr := os.Lstat(abs)
+			if lerr != nil {
+				return lerr.Error(), true
+			}
+			if !info.Mode().IsRegular() {
+				return "refusing to read non-regular file", true
+			}
 		}
 		data, err := os.ReadFile(abs)
 		if err != nil {
@@ -312,7 +328,7 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			return fmt.Sprintf("vault %q has default_write=%q: use memory_propose instead", vName, av.Config.DefaultWrite), true
 		}
 		root := config.ExpandHome(av.Config.Path)
-		abs, err := safeJoin(root, relPath)
+		abs, err := s.resolveNotePath(root, relPath)
 		if err != nil {
 			return err.Error(), true
 		}
@@ -344,7 +360,7 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			return fmt.Sprintf("vault %q has default_write=%q: use memory_propose (kind=\"delete\") instead", vName, av.Config.DefaultWrite), true
 		}
 		root := config.ExpandHome(av.Config.Path)
-		abs, err := safeJoin(root, relPath)
+		abs, err := s.resolveNotePath(root, relPath)
 		if err != nil {
 			return err.Error(), true
 		}
@@ -389,7 +405,7 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			}
 		}
 		root := config.ExpandHome(av.Config.Path)
-		if _, err := safeJoin(root, relPath); err != nil {
+		if _, err := s.resolveNotePath(root, relPath); err != nil {
 			return err.Error(), true
 		}
 		var supersedes []string
@@ -502,7 +518,7 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		}
 		root := config.ExpandHome(av.Config.Path)
 		if notePath != "" {
-			if _, err := safeJoin(root, notePath); err != nil {
+			if _, err := s.resolveNotePath(root, notePath); err != nil {
 				return err.Error(), true
 			}
 		}
@@ -524,6 +540,56 @@ func findAllowedVault(active []scope.ActiveVault, name string) (scope.ActiveVaul
 		}
 	}
 	return scope.ActiveVault{}, false
+}
+
+func (s *Server) resolveNotePath(root, rel string) (string, error) {
+	if s.Profile != ProfileCloud {
+		return safeJoin(root, rel)
+	}
+	return safeJoinCloud(root, rel)
+}
+
+func safeJoinCloud(root, rel string) (string, error) {
+	if strings.ContainsAny(rel, "\\\x00") {
+		return "", fmt.Errorf("invalid path: %s", rel)
+	}
+	slashed := filepath.ToSlash(strings.TrimPrefix(rel, "/"))
+	if slashed == "" || strings.HasPrefix(slashed, "/") {
+		return "", fmt.Errorf("invalid path: %s", rel)
+	}
+	parts := strings.Split(slashed, "/")
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, ".") {
+			return "", fmt.Errorf("disallowed path segment in cloud mode: %s", rel)
+		}
+	}
+	if !strings.EqualFold(filepath.Ext(parts[len(parts)-1]), ".md") {
+		return "", fmt.Errorf("cloud notes must use .md extension: %s", rel)
+	}
+	target, err := safeJoin(root, slashed)
+	if err != nil {
+		return "", err
+	}
+	// Reject symlinks anywhere along the path from root to target.
+	cleanRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	cur := cleanRoot
+	for _, seg := range parts {
+		cur = filepath.Join(cur, seg)
+		info, lerr := os.Lstat(cur)
+		if lerr != nil {
+			if os.IsNotExist(lerr) {
+				break
+			}
+			return "", lerr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("symlinks are not allowed in cloud mode: %s", rel)
+		}
+	}
+	return target, nil
 }
 
 func safeJoin(root, rel string) (string, error) {

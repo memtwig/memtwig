@@ -26,6 +26,9 @@ var (
 	ErrExpired             = errors.New("expired")
 	ErrRevoked             = errors.New("revoked")
 	ErrTokenReuseDetected  = errors.New("refresh token reuse detected")
+	ErrConcurrentRefresh   = errors.New("concurrent refresh in grace window")
+	ErrClientMismatch      = errors.New("client_id mismatch")
+	ErrResourceMismatch    = errors.New("resource mismatch")
 )
 
 type User struct {
@@ -53,6 +56,10 @@ type Tenant struct {
 
 func (t Tenant) IsReadOnly() bool {
 	return t.Status == "readonly" || t.Plan == "readonly"
+}
+
+func (t Tenant) IsSuspendedOrDeleted() bool {
+	return t.Status == "suspended" || t.Status == "deleted"
 }
 
 type Subscription struct {
@@ -210,19 +217,24 @@ type ControlPlaneStore interface {
 	Ping(ctx context.Context) error
 	Close()
 
-	// Users & Tenants (with atomic beta capacity cap)
+	// Users & Tenants (with atomic beta capacity cap over verified tenants; trial starts on first chat connect)
 	CreateUserWithTenant(ctx context.Context, email, name string, maxTenants int, now time.Time) (User, Tenant, error)
 	GetUserByID(ctx context.Context, id string) (User, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	MarkUserEmailVerified(ctx context.Context, userID string, at time.Time) error
+	PurgeUnverifiedUserAuth(ctx context.Context, userID string, now time.Time) error
+	RevokeAllUserSessionsAndTokens(ctx context.Context, userID string, now time.Time) error
 	GetTenantByID(ctx context.Context, id string) (Tenant, error)
 	GetTenantByOwner(ctx context.Context, ownerUserID string) (Tenant, error)
 	CountBillableTenants(ctx context.Context) (int, error)
+	ActivateTrialIfPending(ctx context.Context, tenantID string, now time.Time) error
 	UpdateTenantPlanStatus(ctx context.Context, tenantID, plan, status string, trialEndsAt *time.Time, now time.Time) error
+	UpdateTenantStorageBytes(ctx context.Context, tenantID string, storageBytes int64, now time.Time) error
 	MarkTenantDirty(ctx context.Context, tenantID string, now time.Time) error
-	ClearTenantDirty(ctx context.Context, tenantID string, curatedAt time.Time) error
+	ClearTenantDirty(ctx context.Context, tenantID string, startedAt, curatedAt time.Time) error
 	ListDirtyActiveTenants(ctx context.Context) ([]Tenant, error)
 	ExpireTrials(ctx context.Context, now time.Time) (int, error)
+	CleanupExpired(ctx context.Context, now time.Time) error
 
 	// WebAuthn Passkeys
 	CreateWebAuthnChallenge(ctx context.Context, ch WebAuthnChallenge) error
@@ -247,7 +259,7 @@ type ControlPlaneStore interface {
 	CreateOAuthAuthCode(ctx context.Context, code OAuthAuthCode) error
 	ConsumeOAuthAuthCode(ctx context.Context, codeHash string, now time.Time) (OAuthAuthCode, error)
 	CreateOAuthRefreshToken(ctx context.Context, tok OAuthRefreshToken) error
-	RotateOAuthRefreshToken(ctx context.Context, oldHash string, next OAuthRefreshToken, now time.Time) (OAuthRefreshToken, error)
+	RotateOAuthRefreshToken(ctx context.Context, oldHash, clientID, resource string, next OAuthRefreshToken, graceWindow time.Duration, now time.Time) (OAuthRefreshToken, error)
 	RevokeOAuthRefreshToken(ctx context.Context, tokenHash string, now time.Time) error
 	RevokeOAuthRefreshFamily(ctx context.Context, familyID string, now time.Time) error
 
@@ -261,12 +273,13 @@ type ControlPlaneStore interface {
 
 	// Jobs & Curator Runs
 	EnqueueJob(ctx context.Context, job Job) (bool, error)
-	ClaimNextJob(ctx context.Context, workerID string, kinds []string, now time.Time) (Job, bool, error)
+	ClaimNextJob(ctx context.Context, workerID string, kinds []string, leaseTimeout time.Duration, now time.Time) (Job, bool, error)
 	CompleteJob(ctx context.Context, jobID string, now time.Time) error
 	FailJob(ctx context.Context, jobID string, errMsg string, nextRunAfter time.Time, permanent bool, now time.Time) error
 	CreateCuratorRun(ctx context.Context, run CuratorRun) error
 	FinishCuratorRun(ctx context.Context, run CuratorRun) error
-	MarkCuratorRunReverted(ctx context.Context, tenantID, commitSHA, revertedBySHA string) error
+	GetLatestCompletedCuratorRun(ctx context.Context, tenantID string) (CuratorRun, error)
+	MarkCuratorRunReverted(ctx context.Context, tenantID, runID, revertedBySHA string) error
 	ListCuratorRuns(ctx context.Context, tenantID string, limit int) ([]CuratorRun, error)
 }
 
@@ -317,4 +330,18 @@ func makeTenantSlug(email string) string {
 	var suffix [4]byte
 	_, _ = rand.Read(suffix[:])
 	return fmt.Sprintf("%s-%s", base, hex.EncodeToString(suffix[:]))
+}
+
+func nonNilStrings(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func nonNilBytes(b []byte) []byte {
+	if b == nil {
+		return []byte{}
+	}
+	return b
 }

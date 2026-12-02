@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS webauthn_credentials (
     public_key       BYTEA NOT NULL,
     attestation_type TEXT NOT NULL DEFAULT '',
     aaguid           BYTEA NOT NULL DEFAULT ''::bytea,
-    sign_count       INTEGER NOT NULL DEFAULT 0,
+    sign_count       BIGINT NOT NULL DEFAULT 0,
     clone_warning    BOOLEAN NOT NULL DEFAULT FALSE,
     transports       JSONB NOT NULL DEFAULT '[]'::jsonb,
     backup_eligible  BOOLEAN NOT NULL DEFAULT FALSE,

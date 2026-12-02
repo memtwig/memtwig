@@ -22,6 +22,31 @@ const (
 	maxStripeWebhookBodySize = 1 * 1024 * 1024
 )
 
+// StripeSubscriptionSnapshot represents the authoritative subscription state fetched from Stripe.
+type StripeSubscriptionSnapshot struct {
+	ID                 string            `json:"id"`
+	Customer           string            `json:"customer"`
+	Status             string            `json:"status"`
+	CurrentPeriodStart int64             `json:"current_period_start"`
+	CurrentPeriodEnd   int64             `json:"current_period_end"`
+	CancelAtPeriodEnd  bool              `json:"cancel_at_period_end"`
+	Metadata           map[string]string `json:"metadata"`
+	Items              struct {
+		Data []struct {
+			Price struct {
+				ID string `json:"id"`
+			} `json:"price"`
+		} `json:"data"`
+	} `json:"items"`
+}
+
+func (s StripeSubscriptionSnapshot) PriceID() string {
+	if len(s.Items.Data) > 0 {
+		return s.Items.Data[0].Price.ID
+	}
+	return ""
+}
+
 type BillingConfig struct {
 	Store                ControlPlaneStore
 	Sessions             *SessionManager
@@ -35,7 +60,9 @@ type BillingConfig struct {
 	CancelURL            string
 	PortalReturnURL      string
 	HTTPClient           *http.Client
-	Now                  func() time.Time
+	// FetchSubscription optionally overrides GET /v1/subscriptions/{id} (useful in offline tests).
+	FetchSubscription func(ctx context.Context, subID string) (StripeSubscriptionSnapshot, error)
+	Now               func() time.Time
 }
 
 type BillingService struct {
@@ -51,6 +78,7 @@ type BillingService struct {
 	cancelURL            string
 	portalReturnURL      string
 	httpClient           *http.Client
+	fetchSubscription    func(ctx context.Context, subID string) (StripeSubscriptionSnapshot, error)
 	now                  func() time.Time
 }
 
@@ -70,7 +98,7 @@ func NewBillingService(cfg BillingConfig) (*BillingService, error) {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	return &BillingService{
+	b := &BillingService{
 		store:                cfg.Store,
 		sessions:             cfg.Sessions,
 		secretKey:            strings.TrimSpace(cfg.StripeSecretKey),
@@ -79,17 +107,47 @@ func NewBillingService(cfg BillingConfig) (*BillingService, error) {
 		defaultPricePersonal: strings.TrimSpace(cfg.DefaultPricePersonal),
 		pricePersonalAnnual:  strings.TrimSpace(cfg.PricePersonalAnnual),
 		pricePro:             strings.TrimSpace(cfg.PricePro),
-		successURL:           nonEmpty(cfg.SuccessURL, "https://app.memtwig.com/billing?status=success"),
-		cancelURL:            nonEmpty(cfg.CancelURL, "https://app.memtwig.com/billing?status=cancel"),
-		portalReturnURL:      nonEmpty(cfg.PortalReturnURL, "https://app.memtwig.com/billing"),
+		successURL:           nonEmpty(cfg.SuccessURL, "https://mcp.memtwig.com/billing?status=success"),
+		cancelURL:            nonEmpty(cfg.CancelURL, "https://mcp.memtwig.com/billing?status=cancel"),
+		portalReturnURL:      nonEmpty(cfg.PortalReturnURL, "https://mcp.memtwig.com/billing"),
 		httpClient:           client,
+		fetchSubscription:    cfg.FetchSubscription,
 		now:                  nowFn,
-	}, nil
+	}
+	return b, nil
 }
 
-// SweepExpiredTrials transitions expired trial tenants without active subscriptions to readonly.
+// SweepExpiredTrials transitions expired trial tenants (with trial_ends_at set and elapsed) without active subscriptions to readonly.
 func (b *BillingService) SweepExpiredTrials(ctx context.Context) (int, error) {
 	return b.store.ExpireTrials(ctx, b.now().UTC())
+}
+
+// resolveAllowedPrice maps a server-controlled plan key to a configured Stripe Price ID.
+// Arbitrary client-supplied Stripe price IDs are rejected (Ugo A1).
+func (b *BillingService) resolveAllowedPrice(planKey string, annual bool) (string, error) {
+	key := strings.ToLower(strings.TrimSpace(planKey))
+	switch key {
+	case "", "personal", "personal_monthly":
+		if annual && b.pricePersonalAnnual != "" {
+			return b.pricePersonalAnnual, nil
+		}
+		if b.defaultPricePersonal == "" {
+			return "", errors.New("personal_monthly price not configured")
+		}
+		return b.defaultPricePersonal, nil
+	case "personal_annual":
+		if b.pricePersonalAnnual == "" {
+			return "", errors.New("personal_annual price not configured")
+		}
+		return b.pricePersonalAnnual, nil
+	case "pro":
+		if b.pricePro == "" {
+			return "", errors.New("pro price not configured")
+		}
+		return b.pricePro, nil
+	default:
+		return "", errors.New("invalid_plan")
+	}
 }
 
 // HandleCreateCheckout handles POST /api/v1/billing/checkout.
@@ -100,6 +158,10 @@ func (b *BillingService) HandleCreateCheckout(w http.ResponseWriter, r *http.Req
 	}
 	if b.sessions == nil {
 		writeJSONError(w, http.StatusInternalServerError, "session_manager_unavailable")
+		return
+	}
+	if !b.sessions.CheckOrigin(r) {
+		writeJSONError(w, http.StatusForbidden, "origin_not_allowed")
 		return
 	}
 	u, t, _, err := b.sessions.AuthenticateRequest(r)
@@ -113,21 +175,17 @@ func (b *BillingService) HandleCreateCheckout(w http.ResponseWriter, r *http.Req
 	}
 
 	var req struct {
-		PriceID string `json:"price_id"`
-		Annual  bool   `json:"annual"`
+		Plan   string `json:"plan"`
+		Annual bool   `json:"annual"`
 	}
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeJSONError(w, http.StatusBadRequest, "invalid_json")
+		return
+	}
 
-	priceID := strings.TrimSpace(req.PriceID)
-	if priceID == "" {
-		if req.Annual && b.pricePersonalAnnual != "" {
-			priceID = b.pricePersonalAnnual
-		} else {
-			priceID = b.defaultPricePersonal
-		}
-	}
-	if priceID == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing_price_id")
+	priceID, err := b.resolveAllowedPrice(req.Plan, req.Annual)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -138,6 +196,8 @@ func (b *BillingService) HandleCreateCheckout(w http.ResponseWriter, r *http.Req
 	form.Set("client_reference_id", t.ID)
 	form.Set("metadata[tenant_id]", t.ID)
 	form.Set("metadata[user_id]", u.ID)
+	form.Set("subscription_data[metadata][tenant_id]", t.ID)
+	form.Set("subscription_data[metadata][user_id]", u.ID)
 	form.Set("line_items[0][price]", priceID)
 	form.Set("line_items[0][quantity]", "1")
 
@@ -169,6 +229,10 @@ func (b *BillingService) HandleCreatePortal(w http.ResponseWriter, r *http.Reque
 	}
 	if b.sessions == nil {
 		writeJSONError(w, http.StatusInternalServerError, "session_manager_unavailable")
+		return
+	}
+	if !b.sessions.CheckOrigin(r) {
+		writeJSONError(w, http.StatusForbidden, "origin_not_allowed")
 		return
 	}
 	_, t, _, err := b.sessions.AuthenticateRequest(r)
@@ -224,6 +288,37 @@ func (b *BillingService) stripePostForm(ctx context.Context, path string, form u
 		return fmt.Errorf("stripe HTTP %d: %s", resp.StatusCode, string(body))
 	}
 	return json.Unmarshal(body, out)
+}
+
+func (b *BillingService) getStripeSubscription(ctx context.Context, subID string) (StripeSubscriptionSnapshot, error) {
+	if b.fetchSubscription != nil {
+		return b.fetchSubscription(ctx, subID)
+	}
+	if b.secretKey == "" {
+		return StripeSubscriptionSnapshot{}, errors.New("stripe secret key not configured")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.apiBase+"/v1/subscriptions/"+url.PathEscape(subID), nil)
+	if err != nil {
+		return StripeSubscriptionSnapshot{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+b.secretKey)
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		return StripeSubscriptionSnapshot{}, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		return StripeSubscriptionSnapshot{}, err
+	}
+	if resp.StatusCode >= 300 {
+		return StripeSubscriptionSnapshot{}, fmt.Errorf("stripe GET subscription HTTP %d: %s", resp.StatusCode, string(body))
+	}
+	var snap StripeSubscriptionSnapshot
+	if err := json.Unmarshal(body, &snap); err != nil {
+		return StripeSubscriptionSnapshot{}, err
+	}
+	return snap, nil
 }
 
 // VerifyStripeSignature verifies Stripe-Signature HMAC-SHA256 with timestamp tolerance <= 5m.
@@ -335,6 +430,55 @@ func (b *BillingService) planForPrice(priceID string) string {
 	return "personal"
 }
 
+func normalizeSubscriptionStatus(status string) string {
+	switch status {
+	case "trialing", "active", "past_due", "canceled", "unpaid", "incomplete":
+		return status
+	case "paused", "incomplete_expired":
+		return "canceled"
+	default:
+		return "incomplete"
+	}
+}
+
+func (b *BillingService) applySubscriptionSnapshot(ctx context.Context, tenantID string, snap StripeSubscriptionSnapshot, now time.Time) error {
+	status := normalizeSubscriptionStatus(snap.Status)
+	priceID := snap.PriceID()
+	var periodStart, periodEnd *time.Time
+	if snap.CurrentPeriodStart > 0 {
+		ts := time.Unix(snap.CurrentPeriodStart, 0).UTC()
+		periodStart = &ts
+	}
+	if snap.CurrentPeriodEnd > 0 {
+		ts := time.Unix(snap.CurrentPeriodEnd, 0).UTC()
+		periodEnd = &ts
+	}
+
+	sub := Subscription{
+		TenantID:             tenantID,
+		StripeCustomerID:     snap.Customer,
+		StripeSubscriptionID: snap.ID,
+		StripePriceID:        priceID,
+		Status:               status,
+		CurrentPeriodStart:   periodStart,
+		CurrentPeriodEnd:     periodEnd,
+		CancelAtPeriodEnd:    snap.CancelAtPeriodEnd,
+		CreatedAt:            now,
+		UpdatedAt:            now,
+	}
+	if err := b.store.UpsertSubscription(ctx, sub); err != nil {
+		return err
+	}
+
+	switch status {
+	case "active", "trialing":
+		return b.store.UpdateTenantPlanStatus(ctx, tenantID, b.planForPrice(priceID), "active", nil, now)
+	case "canceled", "unpaid":
+		return b.store.UpdateTenantPlanStatus(ctx, tenantID, "readonly", "readonly", nil, now)
+	}
+	return nil
+}
+
 func (b *BillingService) processStripeEvent(ctx context.Context, eventType string, rawObj json.RawMessage, now time.Time) error {
 	switch eventType {
 	case "checkout.session.completed":
@@ -342,6 +486,7 @@ func (b *BillingService) processStripeEvent(ctx context.Context, eventType strin
 			ClientReferenceID string            `json:"client_reference_id"`
 			Customer          string            `json:"customer"`
 			Subscription      string            `json:"subscription"`
+			PaymentStatus     string            `json:"payment_status"`
 			Metadata          map[string]string `json:"metadata"`
 		}
 		if err := json.Unmarshal(rawObj, &obj); err != nil {
@@ -352,7 +497,19 @@ func (b *BillingService) processStripeEvent(ctx context.Context, eventType strin
 			tenantID = strings.TrimSpace(obj.Metadata["tenant_id"])
 		}
 		if tenantID == "" || obj.Customer == "" {
+			return errors.New("checkout session missing tenant_id or customer")
+		}
+		// Only activate when payment is actually paid or no_payment_required (e.g. 100% coupon/trial).
+		if obj.PaymentStatus != "paid" && obj.PaymentStatus != "no_payment_required" {
 			return nil
+		}
+		if obj.Subscription != "" {
+			if snap, err := b.getStripeSubscription(ctx, obj.Subscription); err == nil {
+				if snap.Customer == "" {
+					snap.Customer = obj.Customer
+				}
+				return b.applySubscriptionSnapshot(ctx, tenantID, snap, now)
+			}
 		}
 		sub := Subscription{
 			TenantID:             tenantID,
@@ -368,24 +525,18 @@ func (b *BillingService) processStripeEvent(ctx context.Context, eventType strin
 		return b.store.UpdateTenantPlanStatus(ctx, tenantID, "personal", "active", nil, now)
 
 	case "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted":
-		var obj struct {
-			ID                 string            `json:"id"`
-			Customer           string            `json:"customer"`
-			Status             string            `json:"status"`
-			CurrentPeriodStart int64             `json:"current_period_start"`
-			CurrentPeriodEnd   int64             `json:"current_period_end"`
-			CancelAtPeriodEnd  bool              `json:"cancel_at_period_end"`
-			Metadata           map[string]string `json:"metadata"`
-			Items              struct {
-				Data []struct {
-					Price struct {
-						ID string `json:"id"`
-					} `json:"price"`
-				} `json:"data"`
-			} `json:"items"`
-		}
+		var obj StripeSubscriptionSnapshot
 		if err := json.Unmarshal(rawObj, &obj); err != nil {
 			return err
+		}
+		if eventType == "customer.subscription.deleted" {
+			obj.Status = "canceled"
+		}
+		// Re-read authoritative state from Stripe to guard against out-of-order delivery (Ugo A2).
+		if obj.ID != "" {
+			if live, err := b.getStripeSubscription(ctx, obj.ID); err == nil {
+				obj = live
+			}
 		}
 
 		tenantID := strings.TrimSpace(obj.Metadata["tenant_id"])
@@ -400,56 +551,10 @@ func (b *BillingService) processStripeEvent(ctx context.Context, eventType strin
 			}
 		}
 		if tenantID == "" {
-			return nil
+			// Return error so Stripe retries after checkout.session.completed links the tenant (Vera #7 / Ugo A2).
+			return errors.New("tenant_id not yet resolvable for subscription")
 		}
-
-		status := obj.Status
-		if eventType == "customer.subscription.deleted" {
-			status = "canceled"
-		}
-		switch status {
-		case "trialing", "active", "past_due", "canceled", "unpaid", "incomplete":
-		default:
-			status = "incomplete"
-		}
-
-		var priceID string
-		if len(obj.Items.Data) > 0 {
-			priceID = obj.Items.Data[0].Price.ID
-		}
-		var periodStart, periodEnd *time.Time
-		if obj.CurrentPeriodStart > 0 {
-			ts := time.Unix(obj.CurrentPeriodStart, 0).UTC()
-			periodStart = &ts
-		}
-		if obj.CurrentPeriodEnd > 0 {
-			ts := time.Unix(obj.CurrentPeriodEnd, 0).UTC()
-			periodEnd = &ts
-		}
-
-		sub := Subscription{
-			TenantID:             tenantID,
-			StripeCustomerID:     obj.Customer,
-			StripeSubscriptionID: obj.ID,
-			StripePriceID:        priceID,
-			Status:               status,
-			CurrentPeriodStart:   periodStart,
-			CurrentPeriodEnd:     periodEnd,
-			CancelAtPeriodEnd:    obj.CancelAtPeriodEnd,
-			CreatedAt:            now,
-			UpdatedAt:            now,
-		}
-		if err := b.store.UpsertSubscription(ctx, sub); err != nil {
-			return err
-		}
-
-		switch status {
-		case "active", "trialing":
-			return b.store.UpdateTenantPlanStatus(ctx, tenantID, b.planForPrice(priceID), "active", nil, now)
-		case "canceled", "unpaid":
-			return b.store.UpdateTenantPlanStatus(ctx, tenantID, "readonly", "readonly", nil, now)
-		}
-		return nil
+		return b.applySubscriptionSnapshot(ctx, tenantID, obj, now)
 
 	case "invoice.paid":
 		var obj struct {
@@ -461,6 +566,18 @@ func (b *BillingService) processStripeEvent(ctx context.Context, eventType strin
 		}
 		sub, err := b.resolveSubscription(ctx, obj.Subscription, obj.Customer)
 		if err != nil {
+			return errors.New("subscription not yet resolvable for invoice.paid")
+		}
+		// Always reconcile against live Stripe subscription so late invoice.paid never reactivates a canceled tenant!
+		if obj.Subscription != "" {
+			live, err := b.getStripeSubscription(ctx, obj.Subscription)
+			if err != nil {
+				return fmt.Errorf("fetch live subscription on invoice.paid: %w", err)
+			}
+			return b.applySubscriptionSnapshot(ctx, sub.TenantID, live, now)
+		}
+		// If no subscription ID on invoice, never reactivate a canceled/unpaid subscription.
+		if sub.Status == "canceled" || sub.Status == "unpaid" {
 			return nil
 		}
 		sub.Status = "active"
@@ -481,7 +598,18 @@ func (b *BillingService) processStripeEvent(ctx context.Context, eventType strin
 		}
 		sub, err := b.resolveSubscription(ctx, obj.Subscription, obj.Customer)
 		if err != nil {
-			return nil
+			return errors.New("subscription not yet resolvable for invoice.payment_failed")
+		}
+		if obj.Subscription != "" {
+			if live, err := b.getStripeSubscription(ctx, obj.Subscription); err == nil {
+				if err := b.applySubscriptionSnapshot(ctx, sub.TenantID, live, now); err != nil {
+					return err
+				}
+				if obj.AttemptCount >= 3 {
+					return b.store.UpdateTenantPlanStatus(ctx, sub.TenantID, "readonly", "readonly", nil, now)
+				}
+				return nil
+			}
 		}
 		sub.Status = "past_due"
 		sub.UpdatedAt = now

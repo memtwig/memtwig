@@ -32,7 +32,6 @@ type MemStore struct {
 	stripeEvents  map[string]StripeEvent
 
 	jobs        map[string]Job
-	jobDedupe   map[string]string // dedupe_key -> job_id
 	curatorRuns []CuratorRun
 }
 
@@ -52,13 +51,27 @@ func NewMemStore() *MemStore {
 		subscriptions: make(map[string]Subscription),
 		stripeEvents:  make(map[string]StripeEvent),
 		jobs:          make(map[string]Job),
-		jobDedupe:     make(map[string]string),
 	}
 }
 
 func (s *MemStore) Ping(context.Context) error { return nil }
 func (s *MemStore) Close()                     {}
 
+func (s *MemStore) countVerifiedBillableLocked() int {
+	count := 0
+	for _, t := range s.tenants {
+		if t.Status != "active" && t.Status != "readonly" {
+			continue
+		}
+		if u, ok := s.users[t.OwnerUserID]; ok && u.EmailVerifiedAt != nil {
+			count++
+		}
+	}
+	return count
+}
+
+// CreateUserWithTenant creates a verified user + tenant with plan='trial', status='active', trial_ends_at=NULL
+// (14-day trial starts on first chat connect). Enforces maxTenants atomically across verified billable tenants.
 func (s *MemStore) CreateUserWithTenant(_ context.Context, email, name string, maxTenants int, now time.Time) (User, Tenant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -71,25 +84,19 @@ func (s *MemStore) CreateUserWithTenant(_ context.Context, email, name string, m
 		return s.users[existingID], s.tenants[s.tenantByUser[existingID]], ErrAlreadyExists
 	}
 
-	if maxTenants > 0 {
-		count := 0
-		for _, t := range s.tenants {
-			if t.Status == "active" || t.Status == "readonly" {
-				count++
-			}
-		}
-		if count >= maxTenants {
-			return User{}, Tenant{}, ErrBetaCapacityReached
-		}
+	if maxTenants > 0 && s.countVerifiedBillableLocked() >= maxTenants {
+		return User{}, Tenant{}, ErrBetaCapacityReached
 	}
 
-	trialEnd := now.UTC().Add(DefaultTrialDays * 24 * time.Hour)
+	ts := now.UTC()
+	verifiedAt := ts
 	u := User{
-		ID:        randomID("usr"),
-		Email:     norm,
-		Name:      strings.TrimSpace(name),
-		CreatedAt: now.UTC(),
-		UpdatedAt: now.UTC(),
+		ID:              randomID("usr"),
+		Email:           norm,
+		Name:            strings.TrimSpace(name),
+		EmailVerifiedAt: &verifiedAt,
+		CreatedAt:       ts,
+		UpdatedAt:       ts,
 	}
 	t := Tenant{
 		ID:          randomID("tnt"),
@@ -97,9 +104,9 @@ func (s *MemStore) CreateUserWithTenant(_ context.Context, email, name string, m
 		Slug:        makeTenantSlug(norm),
 		Plan:        "trial",
 		Status:      "active",
-		TrialEndsAt: &trialEnd,
-		CreatedAt:   now.UTC(),
-		UpdatedAt:   now.UTC(),
+		TrialEndsAt: nil, // starts on first chat connect
+		CreatedAt:   ts,
+		UpdatedAt:   ts,
 	}
 	s.users[u.ID] = u
 	s.usersByEmail[norm] = u.ID
@@ -136,9 +143,54 @@ func (s *MemStore) MarkUserEmailVerified(_ context.Context, userID string, at ti
 		return ErrNotFound
 	}
 	ts := at.UTC()
-	u.EmailVerifiedAt = &ts
+	if u.EmailVerifiedAt == nil {
+		u.EmailVerifiedAt = &ts
+	}
 	u.UpdatedAt = ts
 	s.users[userID] = u
+	return nil
+}
+
+func (s *MemStore) PurgeUnverifiedUserAuth(_ context.Context, userID string, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ts := now.UTC()
+	for id, c := range s.credentials {
+		if c.UserID == userID {
+			delete(s.credentials, id)
+		}
+	}
+	for k, sess := range s.sessions {
+		if sess.UserID == userID && sess.RevokedAt == nil {
+			sess.RevokedAt = &ts
+			s.sessions[k] = sess
+		}
+	}
+	for k, rt := range s.oauthRefresh {
+		if rt.UserID == userID && rt.RevokedAt == nil {
+			rt.RevokedAt = &ts
+			s.oauthRefresh[k] = rt
+		}
+	}
+	return nil
+}
+
+func (s *MemStore) RevokeAllUserSessionsAndTokens(_ context.Context, userID string, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ts := now.UTC()
+	for k, sess := range s.sessions {
+		if sess.UserID == userID && sess.RevokedAt == nil {
+			sess.RevokedAt = &ts
+			s.sessions[k] = sess
+		}
+	}
+	for k, rt := range s.oauthRefresh {
+		if rt.UserID == userID && rt.RevokedAt == nil {
+			rt.RevokedAt = &ts
+			s.oauthRefresh[k] = rt
+		}
+	}
 	return nil
 }
 
@@ -165,13 +217,23 @@ func (s *MemStore) GetTenantByOwner(_ context.Context, ownerUserID string) (Tena
 func (s *MemStore) CountBillableTenants(_ context.Context) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	count := 0
-	for _, t := range s.tenants {
-		if t.Status == "active" || t.Status == "readonly" {
-			count++
-		}
+	return s.countVerifiedBillableLocked(), nil
+}
+
+func (s *MemStore) ActivateTrialIfPending(_ context.Context, tenantID string, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tenants[tenantID]
+	if !ok {
+		return ErrNotFound
 	}
-	return count, nil
+	if t.Plan == "trial" && t.Status == "active" && t.TrialEndsAt == nil {
+		end := now.UTC().Add(DefaultTrialDays * 24 * time.Hour)
+		t.TrialEndsAt = &end
+		t.UpdatedAt = now.UTC()
+		s.tenants[tenantID] = t
+	}
+	return nil
 }
 
 func (s *MemStore) UpdateTenantPlanStatus(_ context.Context, tenantID, plan, status string, trialEndsAt *time.Time, now time.Time) error {
@@ -196,6 +258,19 @@ func (s *MemStore) UpdateTenantPlanStatus(_ context.Context, tenantID, plan, sta
 	return nil
 }
 
+func (s *MemStore) UpdateTenantStorageBytes(_ context.Context, tenantID string, storageBytes int64, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tenants[tenantID]
+	if !ok {
+		return ErrNotFound
+	}
+	t.StorageBytes = storageBytes
+	t.UpdatedAt = now.UTC()
+	s.tenants[tenantID] = t
+	return nil
+}
+
 func (s *MemStore) MarkTenantDirty(_ context.Context, tenantID string, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -212,7 +287,7 @@ func (s *MemStore) MarkTenantDirty(_ context.Context, tenantID string, now time.
 	return nil
 }
 
-func (s *MemStore) ClearTenantDirty(_ context.Context, tenantID string, curatedAt time.Time) error {
+func (s *MemStore) ClearTenantDirty(_ context.Context, tenantID string, startedAt, curatedAt time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t, ok := s.tenants[tenantID]
@@ -220,9 +295,11 @@ func (s *MemStore) ClearTenantDirty(_ context.Context, tenantID string, curatedA
 		return ErrNotFound
 	}
 	ts := curatedAt.UTC()
-	t.DirtySince = nil
 	t.LastCuratedAt = &ts
-	t.UpdatedAt = ts
+	if t.DirtySince == nil || !t.UpdatedAt.After(startedAt.UTC()) {
+		t.DirtySince = nil
+		t.UpdatedAt = ts
+	}
 	s.tenants[tenantID] = t
 	return nil
 }
@@ -265,6 +342,44 @@ func (s *MemStore) ExpireTrials(_ context.Context, now time.Time) (int, error) {
 	return changed, nil
 }
 
+func (s *MemStore) CleanupExpired(_ context.Context, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ts := now.UTC()
+	for id, ch := range s.challenges {
+		if !ch.ExpiresAt.After(ts) {
+			delete(s.challenges, id)
+		}
+	}
+	for k, ml := range s.magicLinks {
+		if !ml.ExpiresAt.After(ts) {
+			delete(s.magicLinks, k)
+		}
+	}
+	for k, c := range s.oauthCodes {
+		if !c.ExpiresAt.After(ts) {
+			delete(s.oauthCodes, k)
+		}
+	}
+	for k, sess := range s.sessions {
+		if !sess.ExpiresAt.After(ts) || sess.RevokedAt != nil {
+			delete(s.sessions, k)
+		}
+	}
+	cutoff := ts.Add(-24 * time.Hour)
+	for id, u := range s.users {
+		if u.EmailVerifiedAt == nil && u.CreatedAt.Before(cutoff) {
+			delete(s.users, id)
+			delete(s.usersByEmail, u.Email)
+			if tid, ok := s.tenantByUser[id]; ok {
+				delete(s.tenants, tid)
+				delete(s.tenantByUser, id)
+			}
+		}
+	}
+	return nil
+}
+
 func (s *MemStore) CreateWebAuthnChallenge(_ context.Context, ch WebAuthnChallenge) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -279,14 +394,8 @@ func (s *MemStore) ConsumeWebAuthnChallenge(_ context.Context, id, kind string, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ch, ok := s.challenges[id]
-	if !ok || ch.Kind != kind {
+	if !ok || ch.Kind != kind || ch.ConsumedAt != nil || !ch.ExpiresAt.After(now.UTC()) {
 		return WebAuthnChallenge{}, ErrNotFound
-	}
-	if ch.ConsumedAt != nil {
-		return WebAuthnChallenge{}, ErrAlreadyConsumed
-	}
-	if !ch.ExpiresAt.After(now.UTC()) {
-		return WebAuthnChallenge{}, ErrExpired
 	}
 	ts := now.UTC()
 	ch.ConsumedAt = &ts
@@ -305,6 +414,8 @@ func (s *MemStore) SaveWebAuthnCredential(_ context.Context, cred WebAuthnCreden
 	if cred.ID == "" {
 		cred.ID = randomID("pk")
 	}
+	cred.AAGUID = nonNilBytes(cred.AAGUID)
+	cred.Transports = nonNilStrings(cred.Transports)
 	s.credentials[cred.ID] = cred
 	return nil
 }
@@ -312,7 +423,7 @@ func (s *MemStore) SaveWebAuthnCredential(_ context.Context, cred WebAuthnCreden
 func (s *MemStore) ListWebAuthnCredentialsByUser(_ context.Context, userID string) ([]WebAuthnCredential, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []WebAuthnCredential
+	out := []WebAuthnCredential{}
 	for _, c := range s.credentials {
 		if c.UserID == userID {
 			out = append(out, c)
@@ -420,14 +531,8 @@ func (s *MemStore) ConsumeMagicLink(_ context.Context, tokenHash string, now tim
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ml, ok := s.magicLinks[tokenHash]
-	if !ok {
+	if !ok || ml.ConsumedAt != nil || !ml.ExpiresAt.After(now.UTC()) {
 		return MagicLink{}, ErrNotFound
-	}
-	if ml.ConsumedAt != nil {
-		return MagicLink{}, ErrAlreadyConsumed
-	}
-	if !ml.ExpiresAt.After(now.UTC()) {
-		return MagicLink{}, ErrExpired
 	}
 	ts := now.UTC()
 	ml.ConsumedAt = &ts
@@ -438,6 +543,9 @@ func (s *MemStore) ConsumeMagicLink(_ context.Context, tokenHash string, now tim
 func (s *MemStore) UpsertOAuthClient(_ context.Context, client OAuthClient) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	client.RedirectURIs = nonNilStrings(client.RedirectURIs)
+	client.GrantTypes = nonNilStrings(client.GrantTypes)
+	client.ResponseTypes = nonNilStrings(client.ResponseTypes)
 	s.oauthClients[client.ClientID] = client
 	return nil
 }
@@ -463,14 +571,8 @@ func (s *MemStore) ConsumeOAuthAuthCode(_ context.Context, codeHash string, now 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.oauthCodes[codeHash]
-	if !ok {
+	if !ok || c.ConsumedAt != nil || !c.ExpiresAt.After(now.UTC()) {
 		return OAuthAuthCode{}, ErrNotFound
-	}
-	if c.ConsumedAt != nil {
-		return OAuthAuthCode{}, ErrAlreadyConsumed
-	}
-	if !c.ExpiresAt.After(now.UTC()) {
-		return OAuthAuthCode{}, ErrExpired
 	}
 	ts := now.UTC()
 	c.ConsumedAt = &ts
@@ -485,16 +587,35 @@ func (s *MemStore) CreateOAuthRefreshToken(_ context.Context, tok OAuthRefreshTo
 	return nil
 }
 
-func (s *MemStore) RotateOAuthRefreshToken(_ context.Context, oldHash string, next OAuthRefreshToken, now time.Time) (OAuthRefreshToken, error) {
+func (s *MemStore) RotateOAuthRefreshToken(_ context.Context, oldHash, clientID, resource string, next OAuthRefreshToken, graceWindow time.Duration, now time.Time) (OAuthRefreshToken, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old, ok := s.oauthRefresh[oldHash]
 	if !ok {
 		return OAuthRefreshToken{}, ErrNotFound
 	}
+	// Validate client_id and resource BEFORE rotating so mismatches never burn valid tokens.
+	if clientID == "" || old.ClientID != clientID {
+		return OAuthRefreshToken{}, ErrClientMismatch
+	}
+	if resource != "" && strings.TrimRight(resource, "/") != strings.TrimRight(old.Resource, "/") {
+		return OAuthRefreshToken{}, ErrResourceMismatch
+	}
+
 	ts := now.UTC()
-	if old.RotatedAt != nil || old.RevokedAt != nil {
-		// Reuse detection: revoke entire token family.
+	if old.RevokedAt != nil {
+		for k, rt := range s.oauthRefresh {
+			if rt.FamilyID == old.FamilyID && rt.RevokedAt == nil {
+				rt.RevokedAt = &ts
+				s.oauthRefresh[k] = rt
+			}
+		}
+		return OAuthRefreshToken{}, ErrTokenReuseDetected
+	}
+	if old.RotatedAt != nil {
+		if graceWindow > 0 && ts.Sub(*old.RotatedAt) <= graceWindow {
+			return OAuthRefreshToken{}, ErrConcurrentRefresh
+		}
 		for k, rt := range s.oauthRefresh {
 			if rt.FamilyID == old.FamilyID && rt.RevokedAt == nil {
 				rt.RevokedAt = &ts
@@ -506,6 +627,7 @@ func (s *MemStore) RotateOAuthRefreshToken(_ context.Context, oldHash string, ne
 	if !old.ExpiresAt.After(ts) {
 		return OAuthRefreshToken{}, ErrExpired
 	}
+
 	old.RotatedAt = &ts
 	s.oauthRefresh[oldHash] = old
 	if next.FamilyID == "" {
@@ -605,15 +727,19 @@ func (s *MemStore) GetSubscriptionByStripeSub(_ context.Context, subID string) (
 func (s *MemStore) BeginStripeEvent(_ context.Context, eventID, eventType string, now time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ts := now.UTC()
 	if ev, ok := s.stripeEvents[eventID]; ok {
-		if ev.Status == "processed" || ev.Status == "received" {
+		if ev.Status == "processed" {
+			return true, nil
+		}
+		if ev.Status == "received" && ts.Sub(ev.ReceivedAt) < 5*time.Minute {
 			return true, nil
 		}
 	}
 	s.stripeEvents[eventID] = StripeEvent{
 		EventID:    eventID,
 		EventType:  eventType,
-		ReceivedAt: now.UTC(),
+		ReceivedAt: ts,
 		Status:     "received",
 	}
 	return false, nil
@@ -634,12 +760,13 @@ func (s *MemStore) FinishStripeEvent(_ context.Context, eventID, status, errMsg 
 	return nil
 }
 
+// EnqueueJob deduplicates only against currently 'queued' jobs (matching the partial unique index in Postgres).
 func (s *MemStore) EnqueueJob(_ context.Context, job Job) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if job.DedupeKey != "" {
-		if existingID, ok := s.jobDedupe[job.DedupeKey]; ok {
-			if existing, exists := s.jobs[existingID]; exists && (existing.Status == "queued" || existing.Status == "running") {
+		for _, existing := range s.jobs {
+			if existing.DedupeKey == job.DedupeKey && existing.Status == "queued" {
 				return false, nil
 			}
 		}
@@ -657,31 +784,29 @@ func (s *MemStore) EnqueueJob(_ context.Context, job Job) (bool, error) {
 		job.Payload = json.RawMessage(`{}`)
 	}
 	s.jobs[job.ID] = job
-	if job.DedupeKey != "" {
-		s.jobDedupe[job.DedupeKey] = job.ID
-	}
 	return true, nil
 }
 
-func (s *MemStore) ClaimNextJob(_ context.Context, workerID string, kinds []string, now time.Time) (Job, bool, error) {
+func (s *MemStore) ClaimNextJob(_ context.Context, workerID string, kinds []string, leaseTimeout time.Duration, now time.Time) (Job, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	allowed := make(map[string]bool, len(kinds))
 	for _, k := range kinds {
 		allowed[k] = true
 	}
+	ts := now.UTC()
+	staleBefore := ts.Add(-leaseTimeout)
+
 	var candidates []Job
 	for _, j := range s.jobs {
-		if j.Status != "queued" {
-			continue
-		}
 		if len(allowed) > 0 && !allowed[j.Kind] {
 			continue
 		}
-		if j.RunAfter.After(now.UTC()) {
-			continue
+		if j.Status == "queued" && !j.RunAfter.After(ts) {
+			candidates = append(candidates, j)
+		} else if j.Status == "running" && leaseTimeout > 0 && j.LockedAt != nil && j.LockedAt.Before(staleBefore) {
+			candidates = append(candidates, j)
 		}
-		candidates = append(candidates, j)
 	}
 	if len(candidates) == 0 {
 		return Job{}, false, nil
@@ -693,7 +818,6 @@ func (s *MemStore) ClaimNextJob(_ context.Context, workerID string, kinds []stri
 		return candidates[i].CreatedAt.Before(candidates[j].CreatedAt)
 	})
 	chosen := candidates[0]
-	ts := now.UTC()
 	chosen.Status = "running"
 	chosen.Attempts++
 	chosen.LockedAt = &ts
@@ -712,10 +836,8 @@ func (s *MemStore) CompleteJob(_ context.Context, jobID string, now time.Time) e
 	}
 	j.Status = "completed"
 	j.UpdatedAt = now.UTC()
-	if j.DedupeKey != "" && s.jobDedupe[j.DedupeKey] == jobID {
-		delete(s.jobDedupe, j.DedupeKey)
-		j.DedupeKey = ""
-	}
+	j.LockedAt = nil
+	j.LockedBy = ""
 	s.jobs[jobID] = j
 	return nil
 }
@@ -733,10 +855,6 @@ func (s *MemStore) FailJob(_ context.Context, jobID string, errMsg string, nextR
 	j.LockedBy = ""
 	if permanent || j.Attempts >= j.MaxAttempts {
 		j.Status = "failed"
-		if j.DedupeKey != "" && s.jobDedupe[j.DedupeKey] == jobID {
-			delete(s.jobDedupe, j.DedupeKey)
-			j.DedupeKey = ""
-		}
 	} else {
 		j.Status = "queued"
 		j.RunAfter = nextRunAfter.UTC()
@@ -764,7 +882,19 @@ func (s *MemStore) FinishCuratorRun(_ context.Context, run CuratorRun) error {
 	return ErrNotFound
 }
 
-func (s *MemStore) MarkCuratorRunReverted(_ context.Context, tenantID, commitSHA, revertedBySHA string) error {
+func (s *MemStore) GetLatestCompletedCuratorRun(_ context.Context, tenantID string) (CuratorRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.curatorRuns) - 1; i >= 0; i-- {
+		r := s.curatorRuns[i]
+		if r.TenantID == tenantID && r.Status == "completed" && r.CommitSHA != "" {
+			return r, nil
+		}
+	}
+	return CuratorRun{}, ErrNotFound
+}
+
+func (s *MemStore) MarkCuratorRunReverted(_ context.Context, tenantID, runID, revertedBySHA string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := len(s.curatorRuns) - 1; i >= 0; i-- {
@@ -772,7 +902,7 @@ func (s *MemStore) MarkCuratorRunReverted(_ context.Context, tenantID, commitSHA
 		if r.TenantID != tenantID {
 			continue
 		}
-		if commitSHA != "" && r.CommitSHA != commitSHA {
+		if runID != "" && r.ID != runID {
 			continue
 		}
 		if r.Status == "completed" {
@@ -782,7 +912,7 @@ func (s *MemStore) MarkCuratorRunReverted(_ context.Context, tenantID, commitSHA
 			return nil
 		}
 	}
-	return nil
+	return ErrNotFound
 }
 
 func (s *MemStore) ListCuratorRuns(_ context.Context, tenantID string, limit int) ([]CuratorRun, error) {
@@ -791,7 +921,7 @@ func (s *MemStore) ListCuratorRuns(_ context.Context, tenantID string, limit int
 	if limit <= 0 {
 		limit = 20
 	}
-	var out []CuratorRun
+	out := []CuratorRun{}
 	for i := len(s.curatorRuns) - 1; i >= 0; i-- {
 		if s.curatorRuns[i].TenantID == tenantID {
 			out = append(out, s.curatorRuns[i])

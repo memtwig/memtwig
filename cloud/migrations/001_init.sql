@@ -118,9 +118,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     last_error   TEXT NOT NULL DEFAULT '',
     dedupe_key   TEXT,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT uq_jobs_dedupe_key UNIQUE (dedupe_key)
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_jobs_dedupe_queued ON jobs(dedupe_key) WHERE status = 'queued' AND dedupe_key IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_jobs_status_run_after ON jobs(status, run_after);
 CREATE INDEX IF NOT EXISTS idx_jobs_tenant_status ON jobs(tenant_id, status);

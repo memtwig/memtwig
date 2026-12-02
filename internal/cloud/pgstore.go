@@ -5,15 +5,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/memtwig/memtwig/cloud/migrations"
 )
 
-const pgBetaCapLockKey int64 = 7429183412
+const (
+	pgBetaCapLockKey   int64 = 7429183412
+	pgMigrationLockKey int64 = 7429183499
+)
 
 // PGStore is the PostgreSQL implementation of ControlPlaneStore backed by pgxpool (pure Go, zero CGO).
 type PGStore struct {
@@ -45,6 +52,45 @@ func (s *PGStore) Close() {
 	}
 }
 
+// RunMigrations applies all embedded SQL migrations in lexical order under a PostgreSQL advisory lock.
+func (s *PGStore) RunMigrations(ctx context.Context) error {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire migration conn: %w", err)
+	}
+	defer conn.Release()
+
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, pgMigrationLockKey); err != nil {
+		return fmt.Errorf("acquire migration lock: %w", err)
+	}
+	defer func() {
+		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, pgMigrationLockKey)
+	}()
+
+	entries, err := fs.ReadDir(migrations.FS, ".")
+	if err != nil {
+		return fmt.Errorf("read embedded migrations: %w", err)
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		sqlBytes, err := fs.ReadFile(migrations.FS, name)
+		if err != nil {
+			return fmt.Errorf("read migration %s: %w", name, err)
+		}
+		if _, err := conn.Exec(ctx, string(sqlBytes)); err != nil {
+			return fmt.Errorf("apply migration %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
@@ -61,7 +107,6 @@ func (s *PGStore) CreateUserWithTenant(ctx context.Context, email, name string, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Serialize tenant creation against the beta cap across concurrent requests.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, pgBetaCapLockKey); err != nil {
 		return User{}, Tenant{}, err
 	}
@@ -87,7 +132,11 @@ func (s *PGStore) CreateUserWithTenant(ctx context.Context, email, name string, 
 
 	if maxTenants > 0 {
 		var activeCount int
-		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM tenants WHERE status IN ('active', 'readonly')`).Scan(&activeCount); err != nil {
+		if err := tx.QueryRow(ctx,
+			`SELECT COUNT(*) FROM tenants t
+			 JOIN users u ON u.id = t.owner_user_id
+			 WHERE t.status IN ('active', 'readonly') AND u.email_verified_at IS NOT NULL`,
+		).Scan(&activeCount); err != nil {
 			return User{}, Tenant{}, err
 		}
 		if activeCount >= maxTenants {
@@ -96,13 +145,14 @@ func (s *PGStore) CreateUserWithTenant(ctx context.Context, email, name string, 
 	}
 
 	ts := now.UTC()
-	trialEnd := ts.Add(DefaultTrialDays * 24 * time.Hour)
+	verifiedAt := ts
 	u := User{
-		ID:        randomID("usr"),
-		Email:     norm,
-		Name:      strings.TrimSpace(name),
-		CreatedAt: ts,
-		UpdatedAt: ts,
+		ID:              randomID("usr"),
+		Email:           norm,
+		Name:            strings.TrimSpace(name),
+		EmailVerifiedAt: &verifiedAt,
+		CreatedAt:       ts,
+		UpdatedAt:       ts,
 	}
 	t := Tenant{
 		ID:          randomID("tnt"),
@@ -110,16 +160,22 @@ func (s *PGStore) CreateUserWithTenant(ctx context.Context, email, name string, 
 		Slug:        makeTenantSlug(norm),
 		Plan:        "trial",
 		Status:      "active",
-		TrialEndsAt: &trialEnd,
+		TrialEndsAt: nil, // starts on first chat connect
 		CreatedAt:   ts,
 		UpdatedAt:   ts,
 	}
 
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO users (id, email, name, created_at, updated_at) VALUES ($1, $2, $3, $4, $5)`,
-		u.ID, u.Email, u.Name, u.CreatedAt, u.UpdatedAt,
+		`INSERT INTO users (id, email, name, email_verified_at, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)`,
+		u.ID, u.Email, u.Name, u.EmailVerifiedAt, u.CreatedAt, u.UpdatedAt,
 	); err != nil {
 		if isUniqueViolation(err) {
+			_ = tx.Rollback(ctx)
+			if existingU, uErr := s.GetUserByEmail(ctx, norm); uErr == nil {
+				if existingT, tErr := s.GetTenantByOwner(ctx, existingU.ID); tErr == nil {
+					return existingU, existingT, ErrAlreadyExists
+				}
+			}
 			return User{}, Tenant{}, ErrAlreadyExists
 		}
 		return User{}, Tenant{}, err
@@ -184,6 +240,41 @@ func (s *PGStore) MarkUserEmailVerified(ctx context.Context, userID string, at t
 	return nil
 }
 
+func (s *PGStore) PurgeUnverifiedUserAuth(ctx context.Context, userID string, now time.Time) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	ts := now.UTC()
+	if _, err := tx.Exec(ctx, `DELETE FROM webauthn_credentials WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE web_sessions SET revoked_at = COALESCE(revoked_at, $2) WHERE user_id = $1`, userID, ts); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE oauth_refresh_tokens SET revoked_at = COALESCE(revoked_at, $2) WHERE user_id = $1`, userID, ts); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PGStore) RevokeAllUserSessionsAndTokens(ctx context.Context, userID string, now time.Time) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	ts := now.UTC()
+	if _, err := tx.Exec(ctx, `UPDATE web_sessions SET revoked_at = COALESCE(revoked_at, $2) WHERE user_id = $1`, userID, ts); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE oauth_refresh_tokens SET revoked_at = COALESCE(revoked_at, $2) WHERE user_id = $1`, userID, ts); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func (s *PGStore) GetTenantByID(ctx context.Context, id string) (Tenant, error) {
 	return scanTenantRow(s.pool.QueryRow(ctx,
 		`SELECT id, owner_user_id, slug, plan, status, trial_ends_at, dirty_since, last_curated_at, storage_bytes, created_at, updated_at
@@ -198,8 +289,24 @@ func (s *PGStore) GetTenantByOwner(ctx context.Context, ownerUserID string) (Ten
 
 func (s *PGStore) CountBillableTenants(ctx context.Context) (int, error) {
 	var count int
-	err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM tenants WHERE status IN ('active', 'readonly')`).Scan(&count)
+	err := s.pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM tenants t
+		 JOIN users u ON u.id = t.owner_user_id
+		 WHERE t.status IN ('active', 'readonly') AND u.email_verified_at IS NOT NULL`,
+	).Scan(&count)
 	return count, err
+}
+
+func (s *PGStore) ActivateTrialIfPending(ctx context.Context, tenantID string, now time.Time) error {
+	ts := now.UTC()
+	trialEnd := ts.Add(DefaultTrialDays * 24 * time.Hour)
+	_, err := s.pool.Exec(ctx,
+		`UPDATE tenants
+		 SET trial_ends_at = $2, updated_at = $3
+		 WHERE id = $1 AND plan = 'trial' AND status = 'active' AND trial_ends_at IS NULL`,
+		tenantID, trialEnd, ts,
+	)
+	return err
 }
 
 func (s *PGStore) UpdateTenantPlanStatus(ctx context.Context, tenantID, plan, status string, trialEndsAt *time.Time, now time.Time) error {
@@ -221,6 +328,14 @@ func (s *PGStore) UpdateTenantPlanStatus(ctx context.Context, tenantID, plan, st
 	return nil
 }
 
+func (s *PGStore) UpdateTenantStorageBytes(ctx context.Context, tenantID string, storageBytes int64, now time.Time) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE tenants SET storage_bytes = $2, updated_at = $3 WHERE id = $1`,
+		tenantID, storageBytes, now.UTC(),
+	)
+	return err
+}
+
 func (s *PGStore) MarkTenantDirty(ctx context.Context, tenantID string, now time.Time) error {
 	ct, err := s.pool.Exec(ctx,
 		`UPDATE tenants SET dirty_since = COALESCE(dirty_since, $2), updated_at = $2 WHERE id = $1`,
@@ -234,10 +349,14 @@ func (s *PGStore) MarkTenantDirty(ctx context.Context, tenantID string, now time
 	return nil
 }
 
-func (s *PGStore) ClearTenantDirty(ctx context.Context, tenantID string, curatedAt time.Time) error {
+func (s *PGStore) ClearTenantDirty(ctx context.Context, tenantID string, startedAt, curatedAt time.Time) error {
 	ct, err := s.pool.Exec(ctx,
-		`UPDATE tenants SET dirty_since = NULL, last_curated_at = $2, updated_at = $2 WHERE id = $1`,
-		tenantID, curatedAt.UTC())
+		`UPDATE tenants
+		 SET last_curated_at = $3,
+		     dirty_since = CASE WHEN updated_at <= $2 THEN NULL ELSE dirty_since END,
+		     updated_at = CASE WHEN updated_at <= $2 THEN $3 ELSE updated_at END
+		 WHERE id = $1`,
+		tenantID, startedAt.UTC(), curatedAt.UTC())
 	if err != nil {
 		return err
 	}
@@ -257,7 +376,7 @@ func (s *PGStore) ListDirtyActiveTenants(ctx context.Context) ([]Tenant, error) 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Tenant
+	out := []Tenant{}
 	for rows.Next() {
 		var t Tenant
 		if err := rows.Scan(
@@ -290,6 +409,26 @@ func (s *PGStore) ExpireTrials(ctx context.Context, now time.Time) (int, error) 
 		return 0, err
 	}
 	return int(ct.RowsAffected()), nil
+}
+
+func (s *PGStore) CleanupExpired(ctx context.Context, now time.Time) error {
+	ts := now.UTC()
+	queries := []string{
+		`DELETE FROM webauthn_challenges WHERE expires_at <= $1`,
+		`DELETE FROM magic_links WHERE expires_at <= $1`,
+		`DELETE FROM oauth_auth_codes WHERE expires_at <= $1`,
+		`DELETE FROM web_sessions WHERE expires_at <= $1 OR revoked_at IS NOT NULL`,
+	}
+	for _, q := range queries {
+		if _, err := s.pool.Exec(ctx, q, ts); err != nil {
+			return err
+		}
+	}
+	_, err := s.pool.Exec(ctx,
+		`DELETE FROM users WHERE email_verified_at IS NULL AND created_at < $1`,
+		ts.Add(-24*time.Hour),
+	)
+	return err
 }
 
 func (s *PGStore) CreateWebAuthnChallenge(ctx context.Context, ch WebAuthnChallenge) error {
@@ -331,13 +470,13 @@ func (s *PGStore) SaveWebAuthnCredential(ctx context.Context, cred WebAuthnCrede
 	if cred.ID == "" {
 		cred.ID = randomID("pk")
 	}
-	transportsJSON, _ := json.Marshal(cred.Transports)
+	transportsJSON, _ := json.Marshal(nonNilStrings(cred.Transports))
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO webauthn_credentials (
 			id, user_id, credential_id, public_key, attestation_type, aaguid,
 			sign_count, clone_warning, transports, backup_eligible, backup_state, label, created_at
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-		cred.ID, cred.UserID, cred.CredentialID, cred.PublicKey, cred.AttestationType, cred.AAGUID,
+		cred.ID, cred.UserID, cred.CredentialID, cred.PublicKey, cred.AttestationType, nonNilBytes(cred.AAGUID),
 		int64(cred.SignCount), cred.CloneWarning, transportsJSON, cred.BackupEligible, cred.BackupState, cred.Label, cred.CreatedAt.UTC(),
 	)
 	if isUniqueViolation(err) {
@@ -362,6 +501,7 @@ func scanWebAuthnCred(scan func(dest ...any) error) (WebAuthnCredential, error) 
 		return WebAuthnCredential{}, err
 	}
 	c.SignCount = uint32(signCount)
+	c.Transports = []string{}
 	if len(transportsRaw) > 0 {
 		_ = json.Unmarshal(transportsRaw, &c.Transports)
 	}
@@ -377,7 +517,7 @@ func (s *PGStore) ListWebAuthnCredentialsByUser(ctx context.Context, userID stri
 		return nil, err
 	}
 	defer rows.Close()
-	var out []WebAuthnCredential
+	out := []WebAuthnCredential{}
 	for rows.Next() {
 		c, err := scanWebAuthnCred(rows.Scan)
 		if err != nil {
@@ -496,9 +636,9 @@ func (s *PGStore) ConsumeMagicLink(ctx context.Context, tokenHash string, now ti
 }
 
 func (s *PGStore) UpsertOAuthClient(ctx context.Context, client OAuthClient) error {
-	redirJSON, _ := json.Marshal(client.RedirectURIs)
-	grantsJSON, _ := json.Marshal(client.GrantTypes)
-	respsJSON, _ := json.Marshal(client.ResponseTypes)
+	redirJSON, _ := json.Marshal(nonNilStrings(client.RedirectURIs))
+	grantsJSON, _ := json.Marshal(nonNilStrings(client.GrantTypes))
+	respsJSON, _ := json.Marshal(nonNilStrings(client.ResponseTypes))
 	var secretHash, metaURL *string
 	if client.ClientSecretHash != "" {
 		secretHash = &client.ClientSecretHash
@@ -553,6 +693,9 @@ func (s *PGStore) GetOAuthClient(ctx context.Context, clientID string) (OAuthCli
 	if metaURL != nil {
 		c.MetadataURL = *metaURL
 	}
+	c.RedirectURIs = []string{}
+	c.GrantTypes = []string{}
+	c.ResponseTypes = []string{}
 	_ = json.Unmarshal(redirRaw, &c.RedirectURIs)
 	_ = json.Unmarshal(grantsRaw, &c.GrantTypes)
 	_ = json.Unmarshal(respsRaw, &c.ResponseTypes)
@@ -601,7 +744,7 @@ func (s *PGStore) CreateOAuthRefreshToken(ctx context.Context, tok OAuthRefreshT
 	return err
 }
 
-func (s *PGStore) RotateOAuthRefreshToken(ctx context.Context, oldHash string, next OAuthRefreshToken, now time.Time) (OAuthRefreshToken, error) {
+func (s *PGStore) RotateOAuthRefreshToken(ctx context.Context, oldHash, clientID, resource string, next OAuthRefreshToken, graceWindow time.Duration, now time.Time) (OAuthRefreshToken, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return OAuthRefreshToken{}, err
@@ -623,9 +766,31 @@ func (s *PGStore) RotateOAuthRefreshToken(ctx context.Context, oldHash string, n
 		return OAuthRefreshToken{}, err
 	}
 
+	// Validate client_id and resource BEFORE rotating so mismatches never burn valid tokens.
+	if clientID == "" || old.ClientID != clientID {
+		return OAuthRefreshToken{}, ErrClientMismatch
+	}
+	if resource != "" && strings.TrimRight(resource, "/") != strings.TrimRight(old.Resource, "/") {
+		return OAuthRefreshToken{}, ErrResourceMismatch
+	}
+
 	ts := now.UTC()
-	if old.RotatedAt != nil || old.RevokedAt != nil {
-		// Reuse detection: revoke entire family and commit so revocation persists.
+	if old.RevokedAt != nil {
+		if _, err := tx.Exec(ctx,
+			`UPDATE oauth_refresh_tokens SET revoked_at = COALESCE(revoked_at, $2) WHERE family_id = $1`,
+			old.FamilyID, ts,
+		); err != nil {
+			return OAuthRefreshToken{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return OAuthRefreshToken{}, err
+		}
+		return OAuthRefreshToken{}, ErrTokenReuseDetected
+	}
+	if old.RotatedAt != nil {
+		if graceWindow > 0 && ts.Sub(*old.RotatedAt) <= graceWindow {
+			return OAuthRefreshToken{}, ErrConcurrentRefresh
+		}
 		if _, err := tx.Exec(ctx,
 			`UPDATE oauth_refresh_tokens SET revoked_at = COALESCE(revoked_at, $2) WHERE family_id = $1`,
 			old.FamilyID, ts,
@@ -758,28 +923,27 @@ func (s *PGStore) GetSubscriptionByStripeSub(ctx context.Context, subID string) 
 		 FROM subscriptions WHERE stripe_subscription_id = $1`, subID))
 }
 
+// BeginStripeEvent atomically claims an event for processing, allowing safe retries on failed
+// or crashed-in-received (>5m stale) events.
 func (s *PGStore) BeginStripeEvent(ctx context.Context, eventID, eventType string, now time.Time) (bool, error) {
-	ct, err := s.pool.Exec(ctx,
-		`INSERT INTO stripe_events (event_id, event_type, received_at, status)
-		 VALUES ($1, $2, $3, 'received')
-		 ON CONFLICT (event_id) DO NOTHING`,
+	var claimedID string
+	err := s.pool.QueryRow(ctx,
+		`INSERT INTO stripe_events (event_id, event_type, received_at, status, error)
+		 VALUES ($1, $2, $3, 'received', '')
+		 ON CONFLICT (event_id) DO UPDATE
+		 SET status = 'received', error = '', received_at = $3
+		 WHERE stripe_events.status = 'failed'
+		    OR (stripe_events.status = 'received' AND stripe_events.received_at < $3 - INTERVAL '5 minutes')
+		 RETURNING event_id`,
 		eventID, eventType, now.UTC(),
-	)
+	).Scan(&claimedID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	if ct.RowsAffected() == 1 {
-		return false, nil
-	}
-	var status string
-	if err := s.pool.QueryRow(ctx, `SELECT status FROM stripe_events WHERE event_id = $1`, eventID).Scan(&status); err != nil {
-		return false, err
-	}
-	if status == "failed" {
-		_, err := s.pool.Exec(ctx, `UPDATE stripe_events SET status = 'received', error = '', received_at = $2 WHERE event_id = $1`, eventID, now.UTC())
-		return false, err
-	}
-	return true, nil
+	return false, nil
 }
 
 func (s *PGStore) FinishStripeEvent(ctx context.Context, eventID, status, errMsg string, now time.Time) error {
@@ -806,7 +970,7 @@ func (s *PGStore) EnqueueJob(ctx context.Context, job Job) (bool, error) {
 	ct, err := s.pool.Exec(ctx,
 		`INSERT INTO jobs (id, tenant_id, kind, payload, status, attempts, max_attempts, run_after, dedupe_key, created_at, updated_at)
 		 VALUES ($1,$2,$3,$4,'queued',0,$5,$6,$7,$8,$9)
-		 ON CONFLICT (dedupe_key) DO NOTHING`,
+		 ON CONFLICT (dedupe_key) WHERE status = 'queued' AND dedupe_key IS NOT NULL DO NOTHING`,
 		job.ID, job.TenantID, job.Kind, job.Payload, job.MaxAttempts, job.RunAfter.UTC(), dedupe, job.CreatedAt.UTC(), job.UpdatedAt.UTC(),
 	)
 	if err != nil {
@@ -815,20 +979,25 @@ func (s *PGStore) EnqueueJob(ctx context.Context, job Job) (bool, error) {
 	return ct.RowsAffected() == 1, nil
 }
 
-func (s *PGStore) ClaimNextJob(ctx context.Context, workerID string, kinds []string, now time.Time) (Job, bool, error) {
+func (s *PGStore) ClaimNextJob(ctx context.Context, workerID string, kinds []string, leaseTimeout time.Duration, now time.Time) (Job, bool, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return Job{}, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	ts := now.UTC()
+	staleBefore := ts.Add(-leaseTimeout)
+
 	var j Job
 	var dedupe, lockedBy *string
 	err = tx.QueryRow(ctx,
 		`WITH next_job AS (
 			SELECT id FROM jobs
-			WHERE status = 'queued'
-			  AND run_after <= $1
+			WHERE (
+				(status = 'queued' AND run_after <= $1)
+				OR (status = 'running' AND locked_at IS NOT NULL AND locked_at < $4)
+			)
 			  AND ($2::text[] IS NULL OR array_length($2::text[], 1) IS NULL OR kind = ANY($2::text[]))
 			ORDER BY run_after ASC, created_at ASC
 			FOR UPDATE SKIP LOCKED
@@ -845,7 +1014,7 @@ func (s *PGStore) ClaimNextJob(ctx context.Context, workerID string, kinds []str
 		RETURNING jobs.id, jobs.tenant_id, jobs.kind, jobs.payload, jobs.status,
 		          jobs.attempts, jobs.max_attempts, jobs.run_after, jobs.locked_at, jobs.locked_by,
 		          jobs.last_error, jobs.dedupe_key, jobs.created_at, jobs.updated_at`,
-		now.UTC(), kinds, workerID,
+		ts, kinds, workerID, staleBefore,
 	).Scan(
 		&j.ID, &j.TenantID, &j.Kind, &j.Payload, &j.Status,
 		&j.Attempts, &j.MaxAttempts, &j.RunAfter, &j.LockedAt, &lockedBy,
@@ -871,7 +1040,7 @@ func (s *PGStore) ClaimNextJob(ctx context.Context, workerID string, kinds []str
 
 func (s *PGStore) CompleteJob(ctx context.Context, jobID string, now time.Time) error {
 	_, err := s.pool.Exec(ctx,
-		`UPDATE jobs SET status = 'completed', dedupe_key = NULL, updated_at = $2 WHERE id = $1`,
+		`UPDATE jobs SET status = 'completed', locked_at = NULL, locked_by = NULL, updated_at = $2 WHERE id = $1`,
 		jobID, now.UTC())
 	return err
 }
@@ -879,14 +1048,13 @@ func (s *PGStore) CompleteJob(ctx context.Context, jobID string, now time.Time) 
 func (s *PGStore) FailJob(ctx context.Context, jobID string, errMsg string, nextRunAfter time.Time, permanent bool, now time.Time) error {
 	if permanent {
 		_, err := s.pool.Exec(ctx,
-			`UPDATE jobs SET status = 'failed', last_error = $2, dedupe_key = NULL, locked_at = NULL, locked_by = NULL, updated_at = $3 WHERE id = $1`,
+			`UPDATE jobs SET status = 'failed', last_error = $2, locked_at = NULL, locked_by = NULL, updated_at = $3 WHERE id = $1`,
 			jobID, errMsg, now.UTC())
 		return err
 	}
 	_, err := s.pool.Exec(ctx,
 		`UPDATE jobs
 		 SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'queued' END,
-		     dedupe_key = CASE WHEN attempts >= max_attempts THEN NULL ELSE dedupe_key END,
 		     run_after = $3,
 		     last_error = $2,
 		     locked_at = NULL,
@@ -924,23 +1092,51 @@ func (s *PGStore) FinishCuratorRun(ctx context.Context, run CuratorRun) error {
 	return err
 }
 
-func (s *PGStore) MarkCuratorRunReverted(ctx context.Context, tenantID, commitSHA, revertedBySHA string) error {
-	if commitSHA != "" {
-		_, err := s.pool.Exec(ctx,
+func (s *PGStore) GetLatestCompletedCuratorRun(ctx context.Context, tenantID string) (CuratorRun, error) {
+	var r CuratorRun
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, tenant_id, status, started_at, finished_at, commit_sha, reverted_by_sha,
+		        notes_touched, proposals_opened, tokens_in, tokens_out, cost_microusd, summary_md, error_message, created_at
+		 FROM curator_runs
+		 WHERE tenant_id = $1 AND status = 'completed' AND commit_sha <> ''
+		 ORDER BY created_at DESC LIMIT 1`,
+		tenantID,
+	).Scan(
+		&r.ID, &r.TenantID, &r.Status, &r.StartedAt, &r.FinishedAt, &r.CommitSHA, &r.RevertedBySHA,
+		&r.NotesTouched, &r.ProposalsOpened, &r.TokensIn, &r.TokensOut, &r.CostMicroUSD,
+		&r.SummaryMD, &r.ErrorMessage, &r.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CuratorRun{}, ErrNotFound
+	}
+	return r, err
+}
+
+func (s *PGStore) MarkCuratorRunReverted(ctx context.Context, tenantID, runID, revertedBySHA string) error {
+	var ct pgconn.CommandTag
+	var err error
+	if runID != "" {
+		ct, err = s.pool.Exec(ctx,
 			`UPDATE curator_runs SET status = 'reverted', reverted_by_sha = $3
-			 WHERE tenant_id = $1 AND commit_sha = $2 AND status = 'completed'`,
-			tenantID, commitSHA, revertedBySHA)
+			 WHERE tenant_id = $1 AND id = $2 AND status = 'completed'`,
+			tenantID, runID, revertedBySHA)
+	} else {
+		ct, err = s.pool.Exec(ctx,
+			`UPDATE curator_runs SET status = 'reverted', reverted_by_sha = $2
+			 WHERE id = (
+				SELECT id FROM curator_runs
+				WHERE tenant_id = $1 AND status = 'completed'
+				ORDER BY created_at DESC LIMIT 1
+			 )`,
+			tenantID, revertedBySHA)
+	}
+	if err != nil {
 		return err
 	}
-	_, err := s.pool.Exec(ctx,
-		`UPDATE curator_runs SET status = 'reverted', reverted_by_sha = $2
-		 WHERE id = (
-			SELECT id FROM curator_runs
-			WHERE tenant_id = $1 AND status = 'completed'
-			ORDER BY created_at DESC LIMIT 1
-		 )`,
-		tenantID, revertedBySHA)
-	return err
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *PGStore) ListCuratorRuns(ctx context.Context, tenantID string, limit int) ([]CuratorRun, error) {
@@ -956,7 +1152,7 @@ func (s *PGStore) ListCuratorRuns(ctx context.Context, tenantID string, limit in
 		return nil, err
 	}
 	defer rows.Close()
-	var out []CuratorRun
+	out := []CuratorRun{}
 	for rows.Next() {
 		var r CuratorRun
 		if err := rows.Scan(

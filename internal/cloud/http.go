@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -17,15 +18,16 @@ import (
 )
 
 const (
-	HeaderSessionID       = "Mcp-Session-Id"
-	HeaderProtocolVersion = "MCP-Protocol-Version"
-	maxMCPBodyBytes       = 4 * 1024 * 1024
+	HeaderSessionID        = "Mcp-Session-Id"
+	HeaderProtocolVersion  = "MCP-Protocol-Version"
+	maxMCPBodyBytes        = 4 * 1024 * 1024
+	defaultMCPSessionTTL   = 2 * time.Hour
+	defaultMaxMCPSessions  = 4096
 )
 
 var ErrUnauthorized = errors.New("unauthorized")
 
 // Principal is the authenticated cloud identity returned by Authenticator.
-// Milestone 2 wires OAuth 2.1 access tokens into this interface.
 type Principal struct {
 	TenantID string
 	UserID   string
@@ -57,20 +59,30 @@ type mcpSession struct {
 type MCPHandlerConfig struct {
 	Tenants                      *TenantManager
 	Auth                         Authenticator
+	Store                        ControlPlaneStore // optional: trial-on-connect + storage_bytes tracking
 	Version                      string
 	ProtectedResourceMetadataURL string
+	MaxTenantBytes               int64
+	SessionTTL                   time.Duration
+	MaxSessions                  int
 	OnTenantMutated              func(ctx context.Context, tenantID string)
+	Now                          func() time.Time
 }
 
-// MCPHandler implements Streamable HTTP MCP (/mcp) with per-tenant isolation and session management.
+// MCPHandler implements Streamable HTTP MCP (/mcp) with per-tenant isolation, disk quota, and bounded session management.
 type MCPHandler struct {
 	tenants         *TenantManager
 	auth            Authenticator
+	store           ControlPlaneStore
 	version         string
 	resourceMetaURL string
+	maxTenantBytes  int64
+	sessionTTL      time.Duration
+	maxSessions     int
 	onTenantMutated func(ctx context.Context, tenantID string)
+	now             func() time.Time
 
-	mu       sync.RWMutex
+	mu       sync.Mutex
 	sessions map[string]*mcpSession
 }
 
@@ -85,12 +97,33 @@ func NewMCPHandler(cfg MCPHandlerConfig) (*MCPHandler, error) {
 	if ver == "" {
 		ver = "cloud-dev"
 	}
+	maxBytes := cfg.MaxTenantBytes
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxTenantBytes
+	}
+	sessTTL := cfg.SessionTTL
+	if sessTTL <= 0 {
+		sessTTL = defaultMCPSessionTTL
+	}
+	maxSess := cfg.MaxSessions
+	if maxSess <= 0 {
+		maxSess = defaultMaxMCPSessions
+	}
+	nowFn := cfg.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
 	return &MCPHandler{
 		tenants:         cfg.Tenants,
 		auth:            cfg.Auth,
+		store:           cfg.Store,
 		version:         ver,
 		resourceMetaURL: strings.TrimSpace(cfg.ProtectedResourceMetadataURL),
+		maxTenantBytes:  maxBytes,
+		sessionTTL:      sessTTL,
+		maxSessions:     maxSess,
 		onTenantMutated: cfg.OnTenantMutated,
+		now:             nowFn,
 		sessions:        make(map[string]*mcpSession),
 	}, nil
 }
@@ -102,8 +135,13 @@ func (h *MCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := ValidateTenantID(principal.TenantID); err != nil {
-		h.writeJSONError(w, http.StatusForbidden, "invalid tenant")
+		h.writeJSONError(w, http.StatusForbidden, "invalid_tenant")
 		return
+	}
+
+	// Start the 14-day trial on first chat connect if not yet started.
+	if h.store != nil {
+		_ = h.store.ActivateTrialIfPending(r.Context(), principal.TenantID, h.now().UTC())
 	}
 
 	switch r.Method {
@@ -113,18 +151,34 @@ func (h *MCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleDelete(w, r, principal)
 	default:
 		w.Header().Set("Allow", "POST, DELETE")
-		h.writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		h.writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 	}
+}
+
+func isWriteMCPTool(name string) bool {
+	switch name {
+	case "memory_write", "memory_propose", "memory_decide":
+		return true
+	}
+	return false
+}
+
+func isMutatingMCPTool(name string) bool {
+	switch name {
+	case "memory_write", "memory_delete", "memory_propose", "memory_decide", "memory_proposal_decide":
+		return true
+	}
+	return false
 }
 
 func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Principal) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxMCPBodyBytes+1))
 	if err != nil {
-		h.writeJSONError(w, http.StatusBadRequest, "failed to read request body")
+		h.writeJSONError(w, http.StatusBadRequest, "failed_to_read_body")
 		return
 	}
 	if len(body) > maxMCPBodyBytes {
-		h.writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		h.writeJSONError(w, http.StatusRequestEntityTooLarge, "request_body_too_large")
 		return
 	}
 
@@ -135,13 +189,23 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 	}
 	_ = json.Unmarshal(body, &envelope)
 
+	var toolName string
+	if envelope.Method == "tools/call" {
+		var toolParams struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(envelope.Params, &toolParams) == nil {
+			toolName = toolParams.Name
+		}
+	}
+
 	sessionID := strings.TrimSpace(r.Header.Get(HeaderSessionID))
 	protocolVersion := mcp.NegotiateProtocolVersion(r.Header.Get(HeaderProtocolVersion))
 
 	if sessionID != "" {
 		sess, ok := h.getSession(sessionID, p.TenantID)
 		if !ok {
-			h.writeJSONError(w, http.StatusNotFound, "session not found")
+			h.writeJSONError(w, http.StatusNotFound, "session_not_found")
 			return
 		}
 		protocolVersion = sess.protocolVersion
@@ -150,8 +214,18 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 	var respBytes []byte
 	var isNotif bool
 	var mutated bool
+	var usedBytes int64
+	var quotaExceeded bool
 
 	err = h.tenants.WithTenant(r.Context(), p.TenantID, TenantOptions{ReadOnly: p.ReadOnly}, func(tc *TenantContext) error {
+		if !p.ReadOnly && isWriteMCPTool(toolName) && h.maxTenantBytes > 0 {
+			curBytes, bErr := TenantVaultBytes(tc.VaultDir)
+			if bErr == nil && curBytes+int64(len(body)) > h.maxTenantBytes {
+				quotaExceeded = true
+				return nil
+			}
+		}
+
 		srv := &mcp.Server{
 			Cfg:     tc.Cfg,
 			Store:   tc.Store,
@@ -164,21 +238,38 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 		if hErr != nil {
 			return hErr
 		}
-		if !isNotif && envelope.Method == "tools/call" && !p.ReadOnly {
-			var toolParams struct {
-				Name string `json:"name"`
-			}
-			if json.Unmarshal(envelope.Params, &toolParams) == nil {
-				switch toolParams.Name {
-				case "memory_write", "memory_delete", "memory_propose", "memory_decide", "memory_proposal_decide":
-					mutated = true
-				}
+		if !isNotif && !p.ReadOnly && isMutatingMCPTool(toolName) {
+			mutated = true
+			if sz, bErr := TenantVaultBytes(tc.VaultDir); bErr == nil {
+				usedBytes = sz
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		h.writeJSONError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("[cloud-mcp] tenant=%s internal error: %v", p.TenantID, err)
+		h.writeJSONError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+
+	if quotaExceeded {
+		errResp, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      envelope.ID,
+			"result": map[string]any{
+				"isError": true,
+				"content": []map[string]string{
+					{"type": "text", "text": fmt.Sprintf("tenant storage quota exceeded (limit %d bytes)", h.maxTenantBytes)},
+				},
+			},
+		})
+		w.Header().Set(HeaderProtocolVersion, protocolVersion)
+		if sessionID != "" {
+			w.Header().Set(HeaderSessionID, sessionID)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(errResp)
 		return
 	}
 
@@ -196,8 +287,13 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 		}
 	}
 
-	if mutated && h.onTenantMutated != nil {
-		h.onTenantMutated(r.Context(), p.TenantID)
+	if mutated {
+		if h.store != nil {
+			_ = h.store.UpdateTenantStorageBytes(r.Context(), p.TenantID, usedBytes, h.now().UTC())
+		}
+		if h.onTenantMutated != nil {
+			h.onTenantMutated(r.Context(), p.TenantID)
+		}
 	}
 
 	w.Header().Set(HeaderProtocolVersion, protocolVersion)
@@ -220,7 +316,7 @@ func (h *MCPHandler) handleDelete(w http.ResponseWriter, r *http.Request, p Prin
 		return
 	}
 	if !h.deleteSession(sessionID, p.TenantID) {
-		h.writeJSONError(w, http.StatusNotFound, "session not found")
+		h.writeJSONError(w, http.StatusNotFound, "session_not_found")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -230,9 +326,10 @@ func (h *MCPHandler) createSession(tenantID, protocolVersion string) string {
 	var raw [16]byte
 	_, _ = rand.Read(raw[:])
 	id := hex.EncodeToString(raw[:])
-	now := time.Now()
+	now := h.now().UTC()
 
 	h.mu.Lock()
+	h.pruneSessionsLocked(now)
 	h.sessions[id] = &mcpSession{
 		id:              id,
 		tenantID:        tenantID,
@@ -244,14 +341,41 @@ func (h *MCPHandler) createSession(tenantID, protocolVersion string) string {
 	return id
 }
 
+func (h *MCPHandler) pruneSessionsLocked(now time.Time) {
+	for id, s := range h.sessions {
+		if now.Sub(s.lastSeen) > h.sessionTTL {
+			delete(h.sessions, id)
+		}
+	}
+	for len(h.sessions) >= h.maxSessions {
+		var oldestID string
+		var oldestTime time.Time
+		for id, s := range h.sessions {
+			if oldestID == "" || s.lastSeen.Before(oldestTime) {
+				oldestID = id
+				oldestTime = s.lastSeen
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(h.sessions, oldestID)
+	}
+}
+
 func (h *MCPHandler) getSession(id, tenantID string) (*mcpSession, bool) {
+	now := h.now().UTC()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s, ok := h.sessions[id]
 	if !ok || s.tenantID != tenantID {
 		return nil, false
 	}
-	s.lastSeen = time.Now()
+	if now.Sub(s.lastSeen) > h.sessionTTL {
+		delete(h.sessions, id)
+		return nil, false
+	}
+	s.lastSeen = now
 	copySess := *s
 	return &copySess, true
 }

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"html/template"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,51 +13,39 @@ import (
 )
 
 const (
-	DefaultSessionCookieName = "memtwig_session"
+	DefaultSessionCookieName = "__Host-memtwig_session"
 	DefaultSessionTTL        = 30 * 24 * time.Hour
 	DefaultMagicLinkTTL      = 15 * time.Minute
 )
 
-// Mailer delivers transactional authentication emails (magic links for bootstrap/recovery).
-// Production wires this to Resend or SMTP on mail.memtwig.com.
-type Mailer interface {
-	SendMagicLink(ctx context.Context, email, linkURL, purpose string) error
-}
-
-// LogMailer is a safe fallback mailer for local development.
-type LogMailer struct{}
-
-func (LogMailer) SendMagicLink(_ context.Context, email, linkURL, purpose string) error {
-	log.Printf("[cloud-mailer] purpose=%s email=%s url=%s", purpose, email, linkURL)
-	return nil
-}
-
 type SessionManagerConfig struct {
-	Store        ControlPlaneStore
-	Tenants      *TenantManager
-	Mailer       Mailer
-	AppBaseURL   string
-	CookieName   string
-	CookieDomain string
-	SecureCookie bool
-	SessionTTL   time.Duration
-	MagicLinkTTL time.Duration
-	MaxTenants   int
-	Now          func() time.Time
+	Store          ControlPlaneStore
+	Tenants        *TenantManager
+	Mailer         Mailer
+	RateLimiter    *RateLimiter
+	AppBaseURL     string
+	AllowedOrigins []string
+	CookieName     string
+	SecureCookie   bool
+	SessionTTL     time.Duration
+	MagicLinkTTL   time.Duration
+	MaxTenants     int
+	Now            func() time.Time
 }
 
 type SessionManager struct {
-	store        ControlPlaneStore
-	tenants      *TenantManager
-	mailer       Mailer
-	appBaseURL   string
-	cookieName   string
-	cookieDomain string
-	secureCookie bool
-	sessionTTL   time.Duration
-	magicLinkTTL time.Duration
-	maxTenants   int
-	now          func() time.Time
+	store          ControlPlaneStore
+	tenants        *TenantManager
+	mailer         Mailer
+	rateLimiter    *RateLimiter
+	appBaseURL     string
+	allowedOrigins map[string]bool
+	cookieName     string
+	secureCookie   bool
+	sessionTTL     time.Duration
+	magicLinkTTL   time.Duration
+	maxTenants     int
+	now            func() time.Time
 }
 
 func NewSessionManager(cfg SessionManagerConfig) (*SessionManager, error) {
@@ -66,7 +54,11 @@ func NewSessionManager(cfg SessionManagerConfig) (*SessionManager, error) {
 	}
 	cookieName := strings.TrimSpace(cfg.CookieName)
 	if cookieName == "" {
-		cookieName = DefaultSessionCookieName
+		if cfg.SecureCookie {
+			cookieName = DefaultSessionCookieName
+		} else {
+			cookieName = "memtwig_session"
+		}
 	}
 	sessTTL := cfg.SessionTTL
 	if sessTTL <= 0 {
@@ -84,23 +76,74 @@ func NewSessionManager(cfg SessionManagerConfig) (*SessionManager, error) {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	mailer := cfg.Mailer
-	if mailer == nil {
-		mailer = LogMailer{}
+	appBase := strings.TrimRight(strings.TrimSpace(cfg.AppBaseURL), "/")
+	allowedOrigins := make(map[string]bool)
+	if appBase != "" {
+		if u, err := url.Parse(appBase); err == nil && u.Scheme != "" && u.Host != "" {
+			allowedOrigins[strings.ToLower(u.Scheme+"://"+u.Host)] = true
+		}
+	}
+	for _, o := range cfg.AllowedOrigins {
+		if u, err := url.Parse(strings.TrimSpace(o)); err == nil && u.Scheme != "" && u.Host != "" {
+			allowedOrigins[strings.ToLower(u.Scheme+"://"+u.Host)] = true
+		}
 	}
 	return &SessionManager{
-		store:        cfg.Store,
-		tenants:      cfg.Tenants,
-		mailer:       mailer,
-		appBaseURL:   strings.TrimRight(strings.TrimSpace(cfg.AppBaseURL), "/"),
-		cookieName:   cookieName,
-		cookieDomain: strings.TrimSpace(cfg.CookieDomain),
-		secureCookie: cfg.SecureCookie,
-		sessionTTL:   sessTTL,
-		magicLinkTTL: mlTTL,
-		maxTenants:   maxTenants,
-		now:          nowFn,
+		store:          cfg.Store,
+		tenants:        cfg.Tenants,
+		mailer:         cfg.Mailer,
+		rateLimiter:    cfg.RateLimiter,
+		appBaseURL:     appBase,
+		allowedOrigins: allowedOrigins,
+		cookieName:     cookieName,
+		secureCookie:   cfg.SecureCookie,
+		sessionTTL:     sessTTL,
+		magicLinkTTL:   mlTTL,
+		maxTenants:     maxTenants,
+		now:            nowFn,
 	}, nil
+}
+
+// CheckOrigin validates Origin / Sec-Fetch-Site headers on cookie-authenticated state-changing requests.
+func (m *SessionManager) CheckOrigin(r *http.Request) bool {
+	sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	if sfs == "cross-site" {
+		return false
+	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return false
+	}
+	norm := strings.ToLower(u.Scheme + "://" + u.Host)
+	if len(m.allowedOrigins) > 0 {
+		return m.allowedOrigins[norm]
+	}
+	return strings.EqualFold(u.Host, r.Host)
+}
+
+// ValidateSafeRedirect accepts only clean relative paths starting with "/" (never "//", "/\", or containing "\").
+func ValidateSafeRedirect(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || !strings.HasPrefix(raw, "/") {
+		return ""
+	}
+	if strings.HasPrefix(raw, "//") || strings.Contains(raw, "\\") {
+		return ""
+	}
+	for _, ch := range raw {
+		if ch < 0x20 || ch == 0x7f {
+			return ""
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" {
+		return ""
+	}
+	return raw
 }
 
 func (m *SessionManager) CreateSession(ctx context.Context, w http.ResponseWriter, userID, tenantID string) (string, WebSession, error) {
@@ -118,11 +161,11 @@ func (m *SessionManager) CreateSession(ctx context.Context, w http.ResponseWrite
 		return "", WebSession{}, err
 	}
 	if w != nil {
+		// Host-only cookie (__Host- when Secure): no Domain attribute, Path=/.
 		http.SetCookie(w, &http.Cookie{
 			Name:     m.cookieName,
 			Value:    rawToken,
 			Path:     "/",
-			Domain:   m.cookieDomain,
 			Expires:  sess.ExpiresAt,
 			MaxAge:   int(m.sessionTTL.Seconds()),
 			HttpOnly: true,
@@ -142,7 +185,6 @@ func (m *SessionManager) ClearSession(ctx context.Context, w http.ResponseWriter
 			Name:     m.cookieName,
 			Value:    "",
 			Path:     "/",
-			Domain:   m.cookieDomain,
 			MaxAge:   -1,
 			Expires:  time.Unix(0, 0).UTC(),
 			HttpOnly: true,
@@ -170,7 +212,7 @@ func (m *SessionManager) AuthenticateRequest(r *http.Request) (User, Tenant, Web
 	if err != nil {
 		return User{}, Tenant{}, WebSession{}, ErrUnauthorized
 	}
-	if t.Status == "suspended" || t.Status == "deleted" {
+	if t.IsSuspendedOrDeleted() {
 		return User{}, Tenant{}, WebSession{}, ErrUnauthorized
 	}
 	_ = m.store.TouchWebSession(r.Context(), sess.TokenHash, now)
@@ -183,6 +225,15 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
+	if m.mailer == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "mailer_not_configured")
+		return
+	}
+	if !m.rateLimiter.Allow("ml:ip:"+clientIP(r), 10, 15*time.Minute) {
+		writeJSONError(w, http.StatusTooManyRequests, "rate_limit_exceeded")
+		return
+	}
+
 	var req struct {
 		Email   string `json:"email"`
 		Purpose string `json:"purpose"`
@@ -192,8 +243,12 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		return
 	}
 	email := normalizeEmail(req.Email)
-	if email == "" || !strings.Contains(email, "@") {
+	if email == "" || !strings.Contains(email, "@") || len(email) > 254 {
 		writeJSONError(w, http.StatusBadRequest, "invalid_email")
+		return
+	}
+	if !m.rateLimiter.Allow("ml:email:"+email, 3, 15*time.Minute) {
+		writeJSONError(w, http.StatusTooManyRequests, "rate_limit_exceeded")
 		return
 	}
 
@@ -238,7 +293,7 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 
 	base := m.appBaseURL
 	if base == "" {
-		base = "https://app.memtwig.com"
+		base = "https://mcp.memtwig.com"
 	}
 	verifyURL := fmt.Sprintf("%s/api/v1/auth/magic-link/verify?token=%s", base, url.QueryEscape(rawToken))
 	if err := m.mailer.SendMagicLink(r.Context(), email, verifyURL, purpose); err != nil {
@@ -246,78 +301,151 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":  "sent",
-		"purpose": purpose,
+	// Uniform response to avoid email enumeration (Ugo M8).
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status": "sent",
 	})
 }
 
-// HandleMagicLinkVerify handles GET /api/v1/auth/magic-link/verify?token=...
+var magicLinkConfirmTmpl = template.Must(template.New("ml-confirm").Parse(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in — Memtwig Cloud</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:420px;margin:64px auto;padding:0 16px;background:#0e0f12;color:#e6e8ec">
+  <h1>Sign in to Memtwig</h1>
+  <p>Confirm to complete sign-in with your one-time link.</p>
+  <form method="POST" action="/api/v1/auth/magic-link/verify">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="redirect" value="{{.Redirect}}">
+    <button type="submit" style="padding:10px 18px">Continue</button>
+  </form>
+</body>
+</html>`))
+
+// HandleMagicLinkVerify handles GET (non-consuming confirmation page) and POST (atomic consumption)
+// on /api/v1/auth/magic-link/verify (Ugo M2 + Vera #14).
 func (m *SessionManager) HandleMagicLinkVerify(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	switch r.Method {
+	case http.MethodGet:
+		rawToken := strings.TrimSpace(r.URL.Query().Get("token"))
+		if rawToken == "" {
+			writeJSONError(w, http.StatusBadRequest, "missing_token")
+			return
+		}
+		safeRedir := ValidateSafeRedirect(r.URL.Query().Get("redirect"))
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+		_ = magicLinkConfirmTmpl.Execute(w, map[string]string{
+			"Token":    rawToken,
+			"Redirect": safeRedir,
+		})
+		return
+
+	case http.MethodPost:
+		if !m.CheckOrigin(r) {
+			writeJSONError(w, http.StatusForbidden, "origin_not_allowed")
+			return
+		}
+		var rawToken, rawRedirect string
+		ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+		if strings.HasPrefix(ct, "application/json") {
+			var req struct {
+				Token    string `json:"token"`
+				Redirect string `json:"redirect"`
+			}
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
+				writeJSONError(w, http.StatusBadRequest, "invalid_json")
+				return
+			}
+			rawToken = strings.TrimSpace(req.Token)
+			rawRedirect = req.Redirect
+		} else {
+			r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
+			if err := r.ParseForm(); err != nil {
+				writeJSONError(w, http.StatusBadRequest, "invalid_form")
+				return
+			}
+			rawToken = strings.TrimSpace(r.PostFormValue("token"))
+			rawRedirect = r.PostFormValue("redirect")
+		}
+		if rawToken == "" {
+			writeJSONError(w, http.StatusBadRequest, "missing_token")
+			return
+		}
+
+		now := m.now().UTC()
+		ml, err := m.store.ConsumeMagicLink(r.Context(), hashToken(rawToken), now)
+		if err != nil {
+			writeJSONError(w, http.StatusUnauthorized, "invalid_or_expired_magic_link")
+			return
+		}
+
+		var u User
+		var t Tenant
+		if ml.UserID != "" {
+			u, err = m.store.GetUserByID(r.Context(), ml.UserID)
+			if err != nil {
+				writeJSONError(w, http.StatusUnauthorized, "user_not_found")
+				return
+			}
+			// C2 defense: if an unverified record somehow existed, wipe its passkeys/sessions/tokens before login.
+			if u.EmailVerifiedAt == nil {
+				_ = m.store.PurgeUnverifiedUserAuth(r.Context(), u.ID, now)
+			}
+			t, err = m.store.GetTenantByOwner(r.Context(), u.ID)
+			if err != nil {
+				writeJSONError(w, http.StatusUnauthorized, "tenant_not_found")
+				return
+			}
+		} else {
+			u, t, err = m.store.CreateUserWithTenant(r.Context(), ml.Email, "", m.maxTenants, now)
+			if errors.Is(err, ErrBetaCapacityReached) {
+				writeJSONError(w, http.StatusServiceUnavailable, "beta_capacity_reached")
+				return
+			}
+			if errors.Is(err, ErrAlreadyExists) {
+				if u.EmailVerifiedAt == nil {
+					_ = m.store.PurgeUnverifiedUserAuth(r.Context(), u.ID, now)
+				}
+			} else if err != nil {
+				writeJSONError(w, http.StatusInternalServerError, "store_error")
+				return
+			}
+		}
+
+		if t.IsSuspendedOrDeleted() {
+			writeJSONError(w, http.StatusForbidden, "tenant_suspended")
+			return
+		}
+
+		_ = m.store.MarkUserEmailVerified(r.Context(), u.ID, now)
+		if m.tenants != nil {
+			if err := m.tenants.EnsureTenant(r.Context(), t.ID); err != nil {
+				writeJSONError(w, http.StatusInternalServerError, "tenant_init_failed")
+				return
+			}
+		}
+
+		if _, _, err := m.CreateSession(r.Context(), w, u.ID, t.ID); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "session_create_failed")
+			return
+		}
+
+		if safeRedir := ValidateSafeRedirect(rawRedirect); safeRedir != "" {
+			http.Redirect(w, r, safeRedir, http.StatusFound)
+			return
+		}
+
+		writeJSON(w, http.StatusOK, map[string]any{
+			"user":   u,
+			"tenant": t,
+		})
+		return
+
+	default:
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
-		return
 	}
-	rawToken := strings.TrimSpace(r.URL.Query().Get("token"))
-	if rawToken == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing_token")
-		return
-	}
-
-	now := m.now().UTC()
-	ml, err := m.store.ConsumeMagicLink(r.Context(), hashToken(rawToken), now)
-	if err != nil {
-		writeJSONError(w, http.StatusUnauthorized, "invalid_or_expired_magic_link")
-		return
-	}
-
-	var u User
-	var t Tenant
-	if ml.UserID != "" {
-		u, err = m.store.GetUserByID(r.Context(), ml.UserID)
-		if err != nil {
-			writeJSONError(w, http.StatusUnauthorized, "user_not_found")
-			return
-		}
-		t, err = m.store.GetTenantByOwner(r.Context(), u.ID)
-		if err != nil {
-			writeJSONError(w, http.StatusUnauthorized, "tenant_not_found")
-			return
-		}
-	} else {
-		u, t, err = m.store.CreateUserWithTenant(r.Context(), ml.Email, "", m.maxTenants, now)
-		if errors.Is(err, ErrBetaCapacityReached) {
-			writeJSONError(w, http.StatusServiceUnavailable, "beta_capacity_reached")
-			return
-		}
-		if err != nil && !errors.Is(err, ErrAlreadyExists) {
-			writeJSONError(w, http.StatusInternalServerError, "store_error")
-			return
-		}
-	}
-
-	_ = m.store.MarkUserEmailVerified(r.Context(), u.ID, now)
-	if m.tenants != nil {
-		if err := m.tenants.EnsureTenant(r.Context(), t.ID); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "tenant_init_failed")
-			return
-		}
-	}
-
-	if _, _, err := m.CreateSession(r.Context(), w, u.ID, t.ID); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "session_create_failed")
-		return
-	}
-
-	if redir := strings.TrimSpace(r.URL.Query().Get("redirect")); redir != "" && strings.HasPrefix(redir, "/") && !strings.HasPrefix(redir, "//") {
-		http.Redirect(w, r, redir, http.StatusFound)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"user":   u,
-		"tenant": t,
-	})
 }
 
 // HandleLogout handles POST /api/v1/auth/logout.
@@ -326,8 +454,35 @@ func (m *SessionManager) HandleLogout(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
+	if !m.CheckOrigin(r) {
+		writeJSONError(w, http.StatusForbidden, "origin_not_allowed")
+		return
+	}
 	m.ClearSession(r.Context(), w, r)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})
+}
+
+// HandleRevokeAll handles POST /api/v1/auth/revoke-all ("sign out everywhere", Ugo M3).
+func (m *SessionManager) HandleRevokeAll(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	if !m.CheckOrigin(r) {
+		writeJSONError(w, http.StatusForbidden, "origin_not_allowed")
+		return
+	}
+	u, _, _, err := m.AuthenticateRequest(r)
+	if err != nil {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if err := m.store.RevokeAllUserSessionsAndTokens(r.Context(), u.ID, m.now().UTC()); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "store_error")
+		return
+	}
+	m.ClearSession(r.Context(), w, r)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "all_sessions_revoked"})
 }
 
 // HandleMe handles GET /api/v1/auth/me.

@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -22,24 +25,55 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	addr := envOr("MEMTWIG_CLOUD_ADDR", ":8080")
 	dbURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+		store, err := cloud.NewPGStore(ctx, dbURL)
+		if err != nil {
+			log.Fatalf("init postgres store: %v", err)
+		}
+		defer store.Close()
+		if err := store.RunMigrations(ctx); err != nil {
+			log.Fatalf("run migrations: %v", err)
+		}
+		log.Printf("memtwig-cloud %s: migrations applied successfully", version)
+		return
+	}
+
+	addr := envOr("MEMTWIG_CLOUD_ADDR", ":8080")
 	dataRoot := envOr("MEMTWIG_CLOUD_DATA_ROOT", "/data/tenants")
 	maxTenants := envInt("MEMTWIG_CLOUD_MAX_TENANTS", cloud.DefaultMaxTenants)
+	maxTenantBytes := envInt64("MEMTWIG_CLOUD_MAX_TENANT_BYTES", cloud.DefaultMaxTenantBytes)
 	workerCount := envInt("MEMTWIG_CLOUD_WORKERS", 2)
 
 	issuer := envOr("MEMTWIG_CLOUD_ISSUER", "https://mcp.memtwig.com")
 	resourceURL := envOr("MEMTWIG_CLOUD_RESOURCE_URL", strings.TrimRight(issuer, "/")+"/mcp")
-	appURL := envOr("MEMTWIG_CLOUD_APP_URL", "https://app.memtwig.com")
+	// Single-host default: serve login + OAuth consent on the same host so __Host- cookies work without cross-subdomain Domain sharing.
+	appURL := envOr("MEMTWIG_CLOUD_APP_URL", issuer)
 	rpID := envOr("MEMTWIG_CLOUD_RP_ID", "memtwig.com")
-	rpOrigins := splitCSV(envOr("MEMTWIG_CLOUD_RP_ORIGINS", appURL+","+issuer))
+	rpOrigins := splitCSV(envOr("MEMTWIG_CLOUD_RP_ORIGINS", appURL))
+	allowedRedirectHosts := splitCSV(os.Getenv("MEMTWIG_CLOUD_ALLOWED_REDIRECT_HOSTS"))
 	secureCookie := envBool("MEMTWIG_CLOUD_SECURE_COOKIE", true)
+
+	if err := validateAuthHostCoherence(issuer, appURL); err != nil {
+		log.Fatalf("invalid host configuration: %v", err)
+	}
+
+	mailer, err := buildMailerFromEnv()
+	if err != nil {
+		log.Fatalf("init mailer: %v", err)
+	}
 
 	store, err := cloud.NewPGStore(ctx, dbURL)
 	if err != nil {
 		log.Fatalf("init postgres store: %v", err)
 	}
 	defer store.Close()
+
+	if envBool("MEMTWIG_CLOUD_AUTO_MIGRATE", true) {
+		if err := store.RunMigrations(ctx); err != nil {
+			log.Fatalf("auto-migrate failed: %v", err)
+		}
+	}
 
 	embCfg := config.EmbeddingsConfig{
 		Provider:  envOr("MEMTWIG_CLOUD_EMBED_PROVIDER", "none"),
@@ -59,13 +93,17 @@ func main() {
 	}
 	defer func() { _ = tenants.Close() }()
 
+	rl := cloud.NewRateLimiter(nil)
+
 	sessions, err := cloud.NewSessionManager(cloud.SessionManagerConfig{
-		Store:        store,
-		Tenants:      tenants,
-		AppBaseURL:   appURL,
-		CookieDomain: strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_COOKIE_DOMAIN")),
-		SecureCookie: secureCookie,
-		MaxTenants:   maxTenants,
+		Store:          store,
+		Tenants:        tenants,
+		Mailer:         mailer,
+		RateLimiter:    rl,
+		AppBaseURL:     appURL,
+		AllowedOrigins: rpOrigins,
+		SecureCookie:   secureCookie,
+		MaxTenants:     maxTenants,
 	})
 	if err != nil {
 		log.Fatalf("init session manager: %v", err)
@@ -75,10 +113,10 @@ func main() {
 		Store:         store,
 		Sessions:      sessions,
 		Tenants:       tenants,
+		RateLimiter:   rl,
 		RPID:          rpID,
 		RPDisplayName: envOr("MEMTWIG_CLOUD_RP_NAME", "Memtwig Cloud"),
 		RPOrigins:     rpOrigins,
-		MaxTenants:    maxTenants,
 	})
 	if err != nil {
 		log.Fatalf("init passkey service: %v", err)
@@ -90,14 +128,16 @@ func main() {
 	}
 
 	oauthSrv, err := cloud.NewOAuthServer(cloud.OAuthConfig{
-		Store:        store,
-		Sessions:     sessions,
-		Issuer:       issuer,
-		ResourceURL:  resourceURL,
-		LoginURL:     strings.TrimRight(appURL, "/") + "/login",
-		SigningKey:   signingKey,
-		KeyID:        strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_SIGNING_KID")),
-		SecureCookie: secureCookie,
+		Store:                store,
+		Sessions:             sessions,
+		RateLimiter:          rl,
+		Issuer:               issuer,
+		ResourceURL:          resourceURL,
+		LoginURL:             strings.TrimRight(appURL, "/") + "/login",
+		AllowedRedirectHosts: allowedRedirectHosts,
+		SigningKey:           signingKey,
+		KeyID:                strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_SIGNING_KID")),
+		SecureCookie:         secureCookie,
 	})
 	if err != nil {
 		log.Fatalf("init oauth server: %v", err)
@@ -129,18 +169,23 @@ func main() {
 	}
 	workers.Start(ctx)
 
-	// Background maintenance: trial expiry sweep (hourly) + selective curate enqueue (every 6h).
-	go runMaintenanceLoops(ctx, billing, workers)
+	var maintWG sync.WaitGroup
+	maintWG.Add(1)
+	go func() {
+		defer maintWG.Done()
+		runMaintenanceLoops(ctx, store, tenants, billing, workers)
+	}()
 
 	srv, err := cloud.NewCloudServer(cloud.ServerConfig{
-		Store:    store,
-		Tenants:  tenants,
-		Sessions: sessions,
-		Passkeys: passkeys,
-		OAuth:    oauthSrv,
-		Billing:  billing,
-		Workers:  workers,
-		Version:  version,
+		Store:          store,
+		Tenants:        tenants,
+		Sessions:       sessions,
+		Passkeys:       passkeys,
+		OAuth:          oauthSrv,
+		Billing:        billing,
+		Workers:        workers,
+		MaxTenantBytes: maxTenantBytes,
+		Version:        version,
 	})
 	if err != nil {
 		log.Fatalf("init cloud server: %v", err)
@@ -162,16 +207,50 @@ func main() {
 		_ = httpSrv.Shutdown(shutCtx)
 	}()
 
-	log.Printf("memtwig-cloud %s listening on %s (max_tenants=%d, workers=%d)", version, addr, maxTenants, workerCount)
+	log.Printf("memtwig-cloud %s listening on %s (max_tenants=%d, workers=%d, quota_mb=%d)",
+		version, addr, maxTenants, workerCount, maxTenantBytes/(1024*1024))
 	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("http server error: %v", err)
 	}
 	workers.Wait()
+	maintWG.Wait()
 }
 
-func runMaintenanceLoops(ctx context.Context, billing *cloud.BillingService, workers *cloud.WorkerPool) {
+// buildMailerFromEnv fails closed unless RESEND_API_KEY is set or MEMTWIG_CLOUD_DEV_LOG_MAILER=true (Ugo A5 + Vera #5).
+func buildMailerFromEnv() (cloud.Mailer, error) {
+	if key := strings.TrimSpace(os.Getenv("RESEND_API_KEY")); key != "" {
+		return cloud.NewResendMailer(cloud.ResendMailerConfig{
+			APIKey: key,
+			From:   os.Getenv("MEMTWIG_CLOUD_MAIL_FROM"),
+		})
+	}
+	if envBool("MEMTWIG_CLOUD_DEV_LOG_MAILER", false) {
+		return cloud.LogMailer{AllowTokenLog: false}, nil
+	}
+	return nil, errors.New("RESEND_API_KEY is required (set MEMTWIG_CLOUD_DEV_LOG_MAILER=true only for local dev)")
+}
+
+// validateAuthHostCoherence ensures login and OAuth consent share the same host so __Host- cookies work without redirect loops (Vera #3 + Ugo M1).
+func validateAuthHostCoherence(issuer, appURL string) error {
+	iu, err := url.Parse(issuer)
+	if err != nil || iu.Host == "" {
+		return fmt.Errorf("invalid MEMTWIG_CLOUD_ISSUER %q", issuer)
+	}
+	au, err := url.Parse(appURL)
+	if err != nil || au.Host == "" {
+		return fmt.Errorf("invalid MEMTWIG_CLOUD_APP_URL %q", appURL)
+	}
+	if !strings.EqualFold(iu.Host, au.Host) {
+		return fmt.Errorf("MEMTWIG_CLOUD_APP_URL host (%s) must match MEMTWIG_CLOUD_ISSUER host (%s) for host-only __Host- session cookies", au.Host, iu.Host)
+	}
+	return nil
+}
+
+func runMaintenanceLoops(ctx context.Context, store cloud.ControlPlaneStore, tenants *cloud.TenantManager, billing *cloud.BillingService, workers *cloud.WorkerPool) {
+	evictTick := time.NewTicker(5 * time.Minute)
 	trialTick := time.NewTicker(1 * time.Hour)
 	curateTick := time.NewTicker(6 * time.Hour)
+	defer evictTick.Stop()
 	defer trialTick.Stop()
 	defer curateTick.Stop()
 
@@ -179,11 +258,16 @@ func runMaintenanceLoops(ctx context.Context, billing *cloud.BillingService, wor
 		select {
 		case <-ctx.Done():
 			return
+		case <-evictTick.C:
+			tenants.EvictIdle()
 		case <-trialTick.C:
 			if n, err := billing.SweepExpiredTrials(ctx); err != nil {
 				log.Printf("[cloud-maint] trial sweep error: %v", err)
 			} else if n > 0 {
 				log.Printf("[cloud-maint] downgraded %d expired trial tenant(s) to readonly", n)
+			}
+			if err := store.CleanupExpired(ctx, time.Now().UTC()); err != nil {
+				log.Printf("[cloud-maint] cleanup expired error: %v", err)
 			}
 		case <-curateTick.C:
 			if n, err := workers.EnqueueDirtyCurateJobs(ctx); err != nil {
@@ -208,6 +292,18 @@ func envInt(key string, fallback int) int {
 		return fallback
 	}
 	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return fallback
+	}
+	return n
+}
+
+func envInt64(key string, fallback int64) int64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
 		return fallback
 	}

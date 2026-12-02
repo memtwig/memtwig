@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,9 +20,10 @@ import (
 )
 
 const (
-	DefaultMaxOpenTenants = 128
-	DefaultIdleTTL        = 15 * time.Minute
-	DefaultVaultName      = "personal"
+	DefaultMaxOpenTenants  = 128
+	DefaultIdleTTL         = 15 * time.Minute
+	DefaultVaultName       = "personal"
+	DefaultMaxTenantBytes  = 100 * 1024 * 1024 // 100 MiB per tenant
 )
 
 var (
@@ -55,6 +57,7 @@ type TenantContext struct {
 	TenantID string
 	RootDir  string
 	VaultDir string
+	GitDir   string
 	DBPath   string
 	Cfg      *config.Config
 	Store    *index.Store
@@ -64,6 +67,7 @@ type poolEntry struct {
 	tenantID     string
 	rootDir      string
 	vaultDir     string
+	gitDir       string
 	dbPath       string
 	store        *index.Store
 	lastUsed     time.Time
@@ -72,8 +76,8 @@ type poolEntry struct {
 	elem         *list.Element
 }
 
-// TenantManager manages isolated per-tenant vaults, SQLite WAL indexes, local git repos,
-// per-tenant write locks, and an LRU/TTL pool of open SQLite stores.
+// TenantManager manages isolated per-tenant vaults, SQLite WAL indexes, local git repos
+// (stored outside the vault directory), per-tenant write locks, and an LRU/TTL pool of open SQLite stores.
 type TenantManager struct {
 	dataRoot   string
 	maxOpen    int
@@ -127,21 +131,27 @@ func NewTenantManager(cfg TenantManagerConfig) (*TenantManager, error) {
 	}, nil
 }
 
-func (m *TenantManager) tenantDirs(tenantID string) (rootDir, vaultDir, dbPath string, err error) {
+// EmbeddingsConfig returns the configured cloud embeddings settings for async worker use.
+func (m *TenantManager) EmbeddingsConfig() config.EmbeddingsConfig {
+	return m.embeddings
+}
+
+func (m *TenantManager) tenantDirs(tenantID string) (rootDir, vaultDir, gitDir, dbPath string, err error) {
 	if err := ValidateTenantID(tenantID); err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	rootDir = filepath.Join(m.dataRoot, tenantID)
 	cleanRoot, err := filepath.Abs(rootDir)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	if !strings.HasPrefix(cleanRoot, m.dataRoot+string(os.PathSeparator)) {
-		return "", "", "", fmt.Errorf("%w: path escape", ErrInvalidTenantID)
+		return "", "", "", "", fmt.Errorf("%w: path escape", ErrInvalidTenantID)
 	}
 	vaultDir = filepath.Join(cleanRoot, "vault")
+	gitDir = filepath.Join(cleanRoot, "git")
 	dbPath = filepath.Join(cleanRoot, "index.db")
-	return cleanRoot, vaultDir, dbPath, nil
+	return cleanRoot, vaultDir, gitDir, dbPath, nil
 }
 
 func (m *TenantManager) tenantLock(tenantID string) (*sync.Mutex, error) {
@@ -160,7 +170,9 @@ func (m *TenantManager) tenantLock(tenantID string) (*sync.Mutex, error) {
 
 func (m *TenantManager) buildTenantConfig(vaultDir string, readOnly bool) *config.Config {
 	cfg := config.Default()
-	cfg.Embeddings = m.embeddings
+	// Embeddings run asynchronously in the embed worker; keep Provider="none" on request-path configs
+	// so MCP EnsureFresh never blocks on external embedding HTTP calls.
+	cfg.Embeddings = config.EmbeddingsConfig{Provider: "none"}
 	writeMode := "direct"
 	if readOnly {
 		writeMode = "readonly"
@@ -175,7 +187,7 @@ func (m *TenantManager) buildTenantConfig(vaultDir string, readOnly bool) *confi
 	return cfg
 }
 
-// EnsureTenant initializes the tenant's directory, local git repository, and SQLite WAL index.
+// EnsureTenant initializes the tenant's directory, isolated git repository, and SQLite WAL index.
 func (m *TenantManager) EnsureTenant(ctx context.Context, tenantID string) error {
 	return m.WithTenant(ctx, tenantID, TenantOptions{}, func(_ *TenantContext) error {
 		return nil
@@ -183,9 +195,9 @@ func (m *TenantManager) EnsureTenant(ctx context.Context, tenantID string) error
 }
 
 // WithTenant acquires the per-tenant lock, opens or reuses the tenant's pooled SQLite store,
-// ensures the vault directory and local git repo exist, and runs fn.
+// ensures the vault directory and isolated git repo exist, and runs fn.
 func (m *TenantManager) WithTenant(ctx context.Context, tenantID string, opts TenantOptions, fn func(*TenantContext) error) error {
-	rootDir, vaultDir, dbPath, err := m.tenantDirs(tenantID)
+	rootDir, vaultDir, gitDir, dbPath, err := m.tenantDirs(tenantID)
 	if err != nil {
 		return err
 	}
@@ -196,7 +208,7 @@ func (m *TenantManager) WithTenant(ctx context.Context, tenantID string, opts Te
 	lk.Lock()
 	defer lk.Unlock()
 
-	entry, err := m.acquireEntry(ctx, tenantID, rootDir, vaultDir, dbPath)
+	entry, err := m.acquireEntry(ctx, tenantID, rootDir, vaultDir, gitDir, dbPath)
 	if err != nil {
 		return err
 	}
@@ -206,6 +218,7 @@ func (m *TenantManager) WithTenant(ctx context.Context, tenantID string, opts Te
 		TenantID: tenantID,
 		RootDir:  entry.rootDir,
 		VaultDir: entry.vaultDir,
+		GitDir:   entry.gitDir,
 		DBPath:   entry.dbPath,
 		Cfg:      m.buildTenantConfig(entry.vaultDir, opts.ReadOnly),
 		Store:    entry.store,
@@ -213,7 +226,7 @@ func (m *TenantManager) WithTenant(ctx context.Context, tenantID string, opts Te
 	return fn(tc)
 }
 
-func (m *TenantManager) acquireEntry(ctx context.Context, tenantID, rootDir, vaultDir, dbPath string) (*poolEntry, error) {
+func (m *TenantManager) acquireEntry(ctx context.Context, tenantID, rootDir, vaultDir, gitDir, dbPath string) (*poolEntry, error) {
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -228,18 +241,18 @@ func (m *TenantManager) acquireEntry(ctx context.Context, tenantID, rootDir, vau
 	}
 	m.mu.Unlock()
 
-	// Initialize filesystem, git repo, and SQLite outside the global manager mutex
-	// (the per-tenant lock is already held by the caller).
 	if err := os.MkdirAll(vaultDir, 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir vault: %w", err)
 	}
-	if err := ensureGitRepo(ctx, vaultDir); err != nil {
+	if err := ensureGitRepo(ctx, gitDir, vaultDir); err != nil {
 		return nil, fmt.Errorf("init tenant git: %w", err)
 	}
 	st, err := index.Open(dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("open tenant index: %w", err)
 	}
+	// Keep a single connection per tenant SQLite DB so PRAGMA busy_timeout applies consistently.
+	st.DB.SetMaxOpenConns(1)
 	_, _ = st.DB.ExecContext(ctx, `PRAGMA busy_timeout = 5000`)
 
 	m.mu.Lock()
@@ -252,6 +265,7 @@ func (m *TenantManager) acquireEntry(ctx context.Context, tenantID, rootDir, vau
 		tenantID: tenantID,
 		rootDir:  rootDir,
 		vaultDir: vaultDir,
+		gitDir:   gitDir,
 		dbPath:   dbPath,
 		store:    st,
 		lastUsed: m.now(),
@@ -299,7 +313,6 @@ func (m *TenantManager) evictLocked() []*poolEntry {
 	var toClose []*poolEntry
 	now := m.now()
 
-	// 1. Evict idle entries past IdleTTL.
 	for elem := m.lru.Back(); elem != nil; {
 		prev := elem.Prev()
 		e := elem.Value.(*poolEntry)
@@ -311,7 +324,6 @@ func (m *TenantManager) evictLocked() []*poolEntry {
 		elem = prev
 	}
 
-	// 2. Enforce MaxOpen capacity by evicting least recently used idle entries.
 	for len(m.pool) > m.maxOpen {
 		evicted := false
 		for elem := m.lru.Back(); elem != nil; elem = elem.Prev() {
@@ -372,7 +384,7 @@ func (m *TenantManager) CommitTenant(ctx context.Context, tenantID, message stri
 	var sha string
 	err := m.WithTenant(ctx, tenantID, TenantOptions{}, func(tc *TenantContext) error {
 		var cErr error
-		sha, cErr = gitCommitAll(ctx, tc.VaultDir, message)
+		sha, cErr = gitCommitAll(ctx, tc.GitDir, tc.VaultDir, message)
 		return cErr
 	})
 	return sha, err
@@ -380,6 +392,11 @@ func (m *TenantManager) CommitTenant(ctx context.Context, tenantID, message stri
 
 // CommitCurator creates a curator-prefixed git commit in the tenant vault so it can be reverted cleanly.
 func (m *TenantManager) CommitCurator(ctx context.Context, tenantID, summary string) (string, error) {
+	msg := formatCuratorCommitMsg(summary)
+	return m.CommitTenant(ctx, tenantID, msg)
+}
+
+func formatCuratorCommitMsg(summary string) string {
 	msg := strings.TrimSpace(summary)
 	if msg == "" {
 		msg = "nightly run"
@@ -387,60 +404,102 @@ func (m *TenantManager) CommitCurator(ctx context.Context, tenantID, summary str
 	if !strings.HasPrefix(msg, "curator:") {
 		msg = "curator: " + msg
 	}
-	return m.CommitTenant(ctx, tenantID, msg)
+	return msg
 }
 
-func ensureGitRepo(ctx context.Context, dir string) error {
-	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+// TenantVaultBytes calculates the total size in bytes of regular files in a tenant vault.
+func TenantVaultBytes(vaultDir string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(vaultDir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		if info.Mode().IsRegular() {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total, err
+}
+
+func ensureGitRepo(ctx context.Context, gitDir, vaultDir string) error {
+	if _, err := os.Stat(filepath.Join(gitDir, "HEAD")); err == nil {
 		return nil
 	}
-	if _, err := runGit(ctx, dir, "init", "-b", "main"); err != nil {
-		// Fallback for older git versions without -b
-		if _, err2 := runGit(ctx, dir, "init"); err2 != nil {
+	if err := os.MkdirAll(gitDir, 0o700); err != nil {
+		return err
+	}
+	if _, err := runGit(ctx, gitDir, vaultDir, "init", "-b", "main"); err != nil {
+		if _, err2 := runGit(ctx, gitDir, vaultDir, "init"); err2 != nil {
 			return err
 		}
 	}
-	if _, err := runGit(ctx, dir, "config", "user.name", "Memtwig Cloud"); err != nil {
+	if _, err := runGit(ctx, gitDir, vaultDir, "config", "user.name", "Memtwig Cloud"); err != nil {
 		return err
 	}
-	if _, err := runGit(ctx, dir, "config", "user.email", "cloud@memtwig.com"); err != nil {
+	if _, err := runGit(ctx, gitDir, vaultDir, "config", "user.email", "cloud@memtwig.com"); err != nil {
 		return err
 	}
-	if _, err := runGit(ctx, dir, "config", "commit.gpgsign", "false"); err != nil {
+	if _, err := runGit(ctx, gitDir, vaultDir, "config", "commit.gpgsign", "false"); err != nil {
 		return err
 	}
 	return nil
 }
 
-func gitCommitAll(ctx context.Context, dir, message string) (string, error) {
-	if _, err := runGit(ctx, dir, "add", "-A"); err != nil {
+func gitCommitAll(ctx context.Context, gitDir, vaultDir, message string) (string, error) {
+	if _, err := runGit(ctx, gitDir, vaultDir, "add", "-A"); err != nil {
 		return "", err
 	}
-	status, err := runGit(ctx, dir, "status", "--porcelain")
+	status, err := runGit(ctx, gitDir, vaultDir, "status", "--porcelain")
 	if err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(status) == "" {
 		return "", nil
 	}
-	if _, err := runGit(ctx, dir, "commit", "-m", message, "--no-gpg-sign"); err != nil {
+	if _, err := runGit(ctx, gitDir, vaultDir, "commit", "-m", message, "--no-gpg-sign"); err != nil {
 		return "", err
 	}
-	sha, err := runGit(ctx, dir, "rev-parse", "HEAD")
+	sha, err := runGit(ctx, gitDir, vaultDir, "rev-parse", "HEAD")
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(sha), nil
 }
 
-func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	// Prevent host git config or hooks from interfering with tenant repos.
-	cmd.Env = append(os.Environ(),
+func runGit(ctx context.Context, gitDir, vaultDir string, args ...string) (string, error) {
+	fullArgs := append([]string{
+		"-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath=/dev/null",
+		"--git-dir=" + gitDir,
+		"--work-tree=" + vaultDir,
+	}, args...)
+	cmd := exec.CommandContext(ctx, "git", fullArgs...)
+	cmd.Dir = vaultDir
+	// Scrub process environment completely so git never inherits secrets (DATABASE_URL, STRIPE_*, JWT keys)
+	// or host git configuration.
+	cmd.Env = []string{
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"HOME=" + filepath.Dir(gitDir),
+		"LANG=C.UTF-8",
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_CONFIG_NOSYSTEM=1",
-	)
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_SYSTEM=/dev/null",
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

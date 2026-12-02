@@ -21,44 +21,67 @@ import (
 )
 
 const (
-	DefaultAccessTokenTTL  = 15 * time.Minute
-	DefaultRefreshTokenTTL = 30 * 24 * time.Hour
-	DefaultAuthCodeTTL     = 5 * time.Minute
-	oauthCSRFCookieName    = "memtwig_oauth_csrf"
-	maxCIMDResponseBytes   = 64 * 1024
+	DefaultAccessTokenTTL   = 15 * time.Minute
+	DefaultRefreshTokenTTL  = 30 * 24 * time.Hour
+	DefaultAuthCodeTTL      = 5 * time.Minute
+	DefaultRefreshGrace     = 15 * time.Second
+	oauthCSRFCookieName     = "memtwig_oauth_csrf"
+	maxCIMDResponseBytes    = 64 * 1024
+	maxOAuthFormBodyBytes   = 32 * 1024
 )
 
+var DefaultAllowedRedirectHosts = []string{
+	"claude.ai",
+	"claude.com",
+	"chatgpt.com",
+	"chat.openai.com",
+	"localhost",
+	"127.0.0.1",
+	"::1",
+}
+
+var allowedOAuthScopes = map[string]bool{
+	"mcp:read":  true,
+	"mcp:write": true,
+}
+
 type OAuthConfig struct {
-	Store           ControlPlaneStore
-	Sessions        *SessionManager
-	Issuer          string // e.g. https://mcp.memtwig.com
-	ResourceURL     string // e.g. https://mcp.memtwig.com/mcp
-	LoginURL        string // optional e.g. https://app.memtwig.com/login
-	SigningKey      ed25519.PrivateKey
-	KeyID           string
-	AccessTokenTTL  time.Duration
-	RefreshTokenTTL time.Duration
-	AuthCodeTTL     time.Duration
-	SecureCookie    bool
-	CIMDClient      *http.Client // optional override for tests; default uses SSRF-safe dialer
-	Now             func() time.Time
+	Store                ControlPlaneStore
+	Sessions             *SessionManager
+	RateLimiter          *RateLimiter
+	Issuer               string // e.g. https://mcp.memtwig.com
+	ResourceURL          string // e.g. https://mcp.memtwig.com/mcp
+	LoginURL             string // optional e.g. https://mcp.memtwig.com/login
+	AllowedRedirectHosts []string
+	SigningKey           ed25519.PrivateKey
+	KeyID                string
+	AccessTokenTTL       time.Duration
+	RefreshTokenTTL      time.Duration
+	RefreshGraceWindow   time.Duration
+	AuthCodeTTL          time.Duration
+	SecureCookie         bool
+	CIMDClient           *http.Client // optional override for tests; default uses SSRF-safe dialer
+	Now                  func() time.Time
 }
 
 type OAuthServer struct {
-	store           ControlPlaneStore
-	sessions        *SessionManager
-	issuer          string
-	resourceURL     string
-	loginURL        string
-	privKey         ed25519.PrivateKey
-	pubKey          ed25519.PublicKey
-	keyID           string
-	accessTokenTTL  time.Duration
-	refreshTokenTTL time.Duration
-	authCodeTTL     time.Duration
-	secureCookie    bool
-	cimdClient      *http.Client
-	now             func() time.Time
+	store                ControlPlaneStore
+	sessions             *SessionManager
+	rateLimiter          *RateLimiter
+	issuer               string
+	resourceURL          string
+	loginURL             string
+	allowedRedirectHosts map[string]bool
+	privKey              ed25519.PrivateKey
+	pubKey               ed25519.PublicKey
+	keyID                string
+	accessTokenTTL       time.Duration
+	refreshTokenTTL      time.Duration
+	refreshGrace         time.Duration
+	authCodeTTL          time.Duration
+	secureCookie         bool
+	cimdClient           *http.Client
+	now                  func() time.Time
 }
 
 func NewOAuthServer(cfg OAuthConfig) (*OAuthServer, error) {
@@ -95,6 +118,10 @@ func NewOAuthServer(cfg OAuthConfig) (*OAuthServer, error) {
 	if refreshTTL <= 0 {
 		refreshTTL = DefaultRefreshTokenTTL
 	}
+	refreshGrace := cfg.RefreshGraceWindow
+	if refreshGrace <= 0 {
+		refreshGrace = DefaultRefreshGrace
+	}
 	codeTTL := cfg.AuthCodeTTL
 	if codeTTL <= 0 {
 		codeTTL = DefaultAuthCodeTTL
@@ -107,21 +134,35 @@ func NewOAuthServer(cfg OAuthConfig) (*OAuthServer, error) {
 	if cimdClient == nil {
 		cimdClient = newSSRFSafeHTTPClient(5 * time.Second)
 	}
+	hosts := cfg.AllowedRedirectHosts
+	if len(hosts) == 0 {
+		hosts = DefaultAllowedRedirectHosts
+	}
+	allowedHosts := make(map[string]bool, len(hosts))
+	for _, h := range hosts {
+		h = strings.ToLower(strings.TrimSpace(h))
+		if h != "" {
+			allowedHosts[h] = true
+		}
+	}
 	return &OAuthServer{
-		store:           cfg.Store,
-		sessions:        cfg.Sessions,
-		issuer:          issuer,
-		resourceURL:     resourceURL,
-		loginURL:        strings.TrimSpace(cfg.LoginURL),
-		privKey:         priv,
-		pubKey:          pub,
-		keyID:           kid,
-		accessTokenTTL:  accessTTL,
-		refreshTokenTTL: refreshTTL,
-		authCodeTTL:     codeTTL,
-		secureCookie:    cfg.SecureCookie,
-		cimdClient:      cimdClient,
-		now:             nowFn,
+		store:                cfg.Store,
+		sessions:             cfg.Sessions,
+		rateLimiter:          cfg.RateLimiter,
+		issuer:               issuer,
+		resourceURL:          resourceURL,
+		loginURL:             strings.TrimSpace(cfg.LoginURL),
+		allowedRedirectHosts: allowedHosts,
+		privKey:              priv,
+		pubKey:               pub,
+		keyID:                kid,
+		accessTokenTTL:       accessTTL,
+		refreshTokenTTL:      refreshTTL,
+		refreshGrace:         refreshGrace,
+		authCodeTTL:          codeTTL,
+		secureCookie:         cfg.SecureCookie,
+		cimdClient:           cimdClient,
+		now:                  nowFn,
 	}, nil
 }
 
@@ -254,7 +295,7 @@ func (s *OAuthServer) Authenticate(r *http.Request) (Principal, error) {
 	if err != nil {
 		return Principal{}, ErrUnauthorized
 	}
-	if tenant.Status == "suspended" || tenant.Status == "deleted" {
+	if tenant.IsSuspendedOrDeleted() {
 		return Principal{}, ErrUnauthorized
 	}
 
@@ -275,7 +316,7 @@ func (s *OAuthServer) Authenticate(r *http.Request) (Principal, error) {
 	}, nil
 }
 
-// HandleProtectedResourceMetadata handles GET /.well-known/oauth-protected-resource (RFC 9728).
+// HandleProtectedResourceMetadata handles GET /.well-known/oauth-protected-resource (and /mcp alias, RFC 9728).
 func (s *OAuthServer) HandleProtectedResourceMetadata(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
@@ -334,10 +375,33 @@ func (s *OAuthServer) HandleJWKS(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func validateOAuthScope(raw string) (string, error) {
+	fields := strings.Fields(strings.TrimSpace(raw))
+	if len(fields) == 0 {
+		return "mcp:read mcp:write", nil
+	}
+	seen := make(map[string]bool, len(fields))
+	var out []string
+	for _, sc := range fields {
+		if !allowedOAuthScopes[sc] {
+			return "", fmt.Errorf("unsupported scope %q", sc)
+		}
+		if !seen[sc] {
+			seen[sc] = true
+			out = append(out, sc)
+		}
+	}
+	return strings.Join(out, " "), nil
+}
+
 // HandleRegister handles POST /oauth/register (RFC 7591 Dynamic Client Registration).
 func (s *OAuthServer) HandleRegister(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	if !s.rateLimiter.Allow("oauth:dcr:"+clientIP(r), 10, 15*time.Minute) {
+		writeOAuthError(w, http.StatusTooManyRequests, "rate_limit_exceeded", "too many client registrations")
 		return
 	}
 	var req struct {
@@ -348,7 +412,7 @@ func (s *OAuthServer) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
 		Scope                   string   `json:"scope"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxOAuthFormBodyBytes)).Decode(&req); err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_client_metadata", "invalid JSON")
 		return
 	}
@@ -357,10 +421,16 @@ func (s *OAuthServer) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, ru := range req.RedirectURIs {
-		if err := ValidateRedirectURI(ru); err != nil {
+		if err := s.ValidateAllowedRedirectURI(ru); err != nil {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri", err.Error())
 			return
 		}
+	}
+
+	scope, err := validateOAuthScope(req.Scope)
+	if err != nil {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_scope", err.Error())
+		return
 	}
 
 	grantTypes := req.GrantTypes
@@ -374,10 +444,6 @@ func (s *OAuthServer) HandleRegister(w http.ResponseWriter, r *http.Request) {
 	authMethod := strings.TrimSpace(req.TokenEndpointAuthMethod)
 	if authMethod == "" {
 		authMethod = "none"
-	}
-	scope := strings.TrimSpace(req.Scope)
-	if scope == "" {
-		scope = "mcp:read mcp:write"
 	}
 
 	now := s.now().UTC()
@@ -408,6 +474,25 @@ func (s *OAuthServer) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		"scope":                      client.Scope,
 		"client_id_issued_at":        now.Unix(),
 	})
+}
+
+// ValidateAllowedRedirectURI checks scheme/fragment rules plus the configured beta redirect host allowlist.
+func (s *OAuthServer) ValidateAllowedRedirectURI(raw string) error {
+	if err := ValidateRedirectURI(raw); err != nil {
+		return err
+	}
+	if len(s.allowedRedirectHosts) == 0 || s.allowedRedirectHosts["*"] {
+		return nil
+	}
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return err
+	}
+	host := strings.ToLower(u.Hostname())
+	if s.allowedRedirectHosts[host] {
+		return nil
+	}
+	return fmt.Errorf("redirect_uri host %q is not in beta allowlist", host)
 }
 
 // ValidateRedirectURI enforces the OAuth 2.1 allowlist:
@@ -459,7 +544,6 @@ func (s *OAuthServer) ResolveClient(ctx context.Context, clientID string) (OAuth
 		return s.store.GetOAuthClient(ctx, clientID)
 	}
 
-	// Check cached CIMD client first if recently fetched (<15m).
 	if cached, err := s.store.GetOAuthClient(ctx, clientID); err == nil && cached.IsCIMD {
 		if s.now().UTC().Sub(cached.UpdatedAt) < 15*time.Minute {
 			return cached, nil
@@ -516,6 +600,11 @@ func (s *OAuthServer) ResolveClient(ctx context.Context, clientID string) (OAuth
 		}
 	}
 
+	scope, err := validateOAuthScope(doc.Scope)
+	if err != nil {
+		scope = "mcp:read mcp:write"
+	}
+
 	now := s.now().UTC()
 	grantTypes := doc.GrantTypes
 	if len(grantTypes) == 0 {
@@ -528,10 +617,6 @@ func (s *OAuthServer) ResolveClient(ctx context.Context, clientID string) (OAuth
 	authMethod := doc.TokenEndpointAuthMethod
 	if authMethod == "" {
 		authMethod = "none"
-	}
-	scope := doc.Scope
-	if scope == "" {
-		scope = "mcp:read mcp:write"
 	}
 	client := OAuthClient{
 		ClientID:                clientID,
@@ -575,6 +660,34 @@ func validateCIMDTargetURL(rawURL string) error {
 	return nil
 }
 
+var blockedIPPrefixes = []netip.Prefix{
+	// IPv4 non-global ranges (Ugo M6)
+	netip.MustParsePrefix("0.0.0.0/8"),       // "this" network
+	netip.MustParsePrefix("10.0.0.0/8"),      // RFC 1918
+	netip.MustParsePrefix("100.64.0.0/10"),   // CGNAT / Tailscale
+	netip.MustParsePrefix("127.0.0.0/8"),     // loopback
+	netip.MustParsePrefix("169.254.0.0/16"),  // link-local / cloud metadata
+	netip.MustParsePrefix("172.16.0.0/12"),   // RFC 1918
+	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments
+	netip.MustParsePrefix("192.0.2.0/24"),    // TEST-NET-1
+	netip.MustParsePrefix("192.168.0.0/16"),  // RFC 1918
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
+	netip.MustParsePrefix("198.51.100.0/24"), // TEST-NET-2
+	netip.MustParsePrefix("203.0.113.0/24"),  // TEST-NET-3
+	netip.MustParsePrefix("224.0.0.0/4"),     // multicast
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved / broadcast
+	// IPv6 non-global ranges
+	netip.MustParsePrefix("::/128"),          // unspecified
+	netip.MustParsePrefix("::1/128"),         // loopback
+	netip.MustParsePrefix("64:ff9b::/96"),    // NAT64
+	netip.MustParsePrefix("100::/64"),        // discard
+	netip.MustParsePrefix("2001:db8::/32"),   // documentation
+	netip.MustParsePrefix("2002::/16"),       // 6to4
+	netip.MustParsePrefix("fc00::/7"),        // unique local
+	netip.MustParsePrefix("fe80::/10"),       // link-local
+	netip.MustParsePrefix("ff00::/8"),        // multicast
+}
+
 func isBlockedIP(addr netip.Addr) bool {
 	addr = addr.Unmap()
 	if !addr.IsValid() {
@@ -584,10 +697,10 @@ func isBlockedIP(addr netip.Addr) bool {
 		addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
 		return true
 	}
-	// Carrier-grade NAT 100.64.0.0/10 (also Tailscale range)
-	cgnat := netip.MustParsePrefix("100.64.0.0/10")
-	if cgnat.Contains(addr) {
-		return true
+	for _, p := range blockedIPPrefixes {
+		if p.Contains(addr) {
+			return true
+		}
 	}
 	return false
 }
@@ -632,8 +745,9 @@ func newSSRFSafeHTTPClient(timeout time.Duration) *http.Client {
 var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize {{.ClientName}} — Memtwig Cloud</title></head>
-<body style="font-family:system-ui,sans-serif;max-width:460px;margin:48px auto;padding:0 16px;background:#0e0f12;color:#e6e8ec">
+<body style="font-family:system-ui,sans-serif;max-width:480px;margin:48px auto;padding:0 16px;background:#0e0f12;color:#e6e8ec">
   <h1>Connect {{.ClientName}}</h1>
+  <p style="color:#f5b74f"><strong>Unverified app</strong> — redirect destination: <code>{{.RedirectHost}}</code></p>
   <p>Signed in as <strong>{{.UserEmail}}</strong>.</p>
   <p>Requested permissions: <code>{{.Scope}}</code></p>
   <form method="POST" action="/oauth/authorize">
@@ -659,6 +773,7 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, maxOAuthFormBodyBytes)
 		if err := r.ParseForm(); err != nil {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "invalid form body")
 			return
@@ -675,7 +790,7 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 	responseType := param("response_type")
 	clientID := param("client_id")
 	redirectURI := param("redirect_uri")
-	scope := param("scope")
+	rawScope := param("scope")
 	state := param("state")
 	resource := param("resource")
 	codeChallenge := param("code_challenge")
@@ -696,6 +811,32 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Authenticate web session BEFORE resolving CIMD URLs so unauthenticated requests cannot trigger outbound fetches (Ugo M6).
+	if s.sessions == nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "session manager unavailable")
+		return
+	}
+	u, t, _, err := s.sessions.AuthenticateRequest(r)
+	if err != nil {
+		if s.loginURL != "" && r.Method == http.MethodGet {
+			next := ValidateSafeRedirect(r.URL.RequestURI())
+			if next == "" {
+				next = "/oauth/authorize"
+			}
+			http.Redirect(w, r, s.loginURL+"?next="+url.QueryEscape(next), http.StatusFound)
+			return
+		}
+		writeOAuthError(w, http.StatusUnauthorized, "login_required", "authenticate with passkey or magic link first")
+		return
+	}
+
+	if isCIMDClientID(clientID) {
+		if !s.rateLimiter.Allow("oauth:cimd:"+u.ID, 15, 15*time.Minute) {
+			writeOAuthError(w, http.StatusTooManyRequests, "rate_limit_exceeded", "too many CIMD fetches")
+			return
+		}
+	}
+
 	client, err := s.ResolveClient(r.Context(), clientID)
 	if err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_client", "unknown or invalid client_id")
@@ -705,22 +846,14 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri", "redirect_uri does not match registered client")
 		return
 	}
+
+	scope := rawScope
 	if scope == "" {
 		scope = client.Scope
 	}
-
-	if s.sessions == nil {
-		writeOAuthError(w, http.StatusInternalServerError, "server_error", "session manager unavailable")
-		return
-	}
-	u, t, _, err := s.sessions.AuthenticateRequest(r)
+	validatedScope, err := validateOAuthScope(scope)
 	if err != nil {
-		if s.loginURL != "" && r.Method == http.MethodGet {
-			next := s.issuer + r.URL.RequestURI()
-			http.Redirect(w, r, s.loginURL+"?next="+url.QueryEscape(next), http.StatusFound)
-			return
-		}
-		writeOAuthError(w, http.StatusUnauthorized, "login_required", "authenticate with passkey or magic link first")
+		writeOAuthError(w, http.StatusBadRequest, "invalid_scope", err.Error())
 		return
 	}
 
@@ -735,14 +868,19 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 			Secure:   s.secureCookie,
 			SameSite: http.SameSiteLaxMode,
 		})
+		redirHost := redirectURI
+		if ru, pErr := url.Parse(redirectURI); pErr == nil && ru.Host != "" {
+			redirHost = ru.Scheme + "://" + ru.Host
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
 		_ = consentTmpl.Execute(w, map[string]string{
 			"ClientName":    nonEmpty(client.ClientName, client.ClientID),
+			"RedirectHost":  redirHost,
 			"UserEmail":     u.Email,
-			"Scope":         scope,
+			"Scope":         validatedScope,
 			"CSRFToken":     csrfToken,
 			"ClientID":      client.ClientID,
 			"RedirectURI":   redirectURI,
@@ -753,7 +891,11 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// POST consent submission: verify CSRF token.
+	// POST consent submission: verify Origin + CSRF double-submit token.
+	if !s.sessions.CheckOrigin(r) {
+		writeOAuthError(w, http.StatusForbidden, "invalid_request", "origin not allowed")
+		return
+	}
 	csrfCookie, err := r.Cookie(oauthCSRFCookieName)
 	csrfForm := param("csrf_token")
 	if err != nil || csrfCookie.Value == "" || subtle.ConstantTimeCompare([]byte(csrfCookie.Value), []byte(csrfForm)) != 1 {
@@ -778,7 +920,7 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		UserID:              u.ID,
 		TenantID:            t.ID,
 		RedirectURI:         redirectURI,
-		Scope:               scope,
+		Scope:               validatedScope,
 		Resource:            resource,
 		CodeChallenge:       codeChallenge,
 		CodeChallengeMethod: "S256",
@@ -803,7 +945,11 @@ func (s *OAuthServer) HandleToken(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-	params, err := parseTokenRequest(r)
+	if !s.rateLimiter.Allow("oauth:token:"+clientIP(r), 60, 15*time.Minute) {
+		writeOAuthError(w, http.StatusTooManyRequests, "rate_limit_exceeded", "too many token requests")
+		return
+	}
+	params, err := parseTokenRequest(w, r)
 	if err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
@@ -854,6 +1000,9 @@ func (s *OAuthServer) handleAuthCodeGrant(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// Start the 14-day trial on first chat connect (OAuth token issuance).
+	_ = s.store.ActivateTrialIfPending(r.Context(), code.TenantID, now)
+
 	accessToken, err := s.MintAccessToken(code.UserID, code.TenantID, code.Scope, code.Resource)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to sign access token")
@@ -891,44 +1040,34 @@ func (s *OAuthServer) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Req
 	clientID := strings.TrimSpace(params.Get("client_id"))
 	resource := strings.TrimSpace(params.Get("resource"))
 
-	if rawRefresh == "" {
-		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "refresh_token is required")
+	if rawRefresh == "" || clientID == "" {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "refresh_token and client_id are required")
 		return
 	}
 
 	now := s.now().UTC()
 	nextRaw := randomToken(32)
-	nextHash := hashToken(nextRaw)
-
-	// We first create the candidate replacement token; RotateOAuthRefreshToken populates/validates atomically.
-	// To keep FamilyID/UserID/TenantID/Scope/Resource consistent in SQL, we read/rotate via store:
-	// Since RotateOAuthRefreshToken inserts `next`, we need old's metadata. Let's look up first or pass via rotate.
-	// Actually in MemStore and PGStore, RotateOAuthRefreshToken takes `next` directly; to avoid a stale insert,
-	// let's make sure we fill `next` fields properly by checking old first or copying inside Rotate.
-	// Wait: let's look up or update Rotate to copy from old if empty! Even better: let's check client_id after rotate,
-	// or have Rotate copy empty fields from old. Let's inspect: in PGStore/MemStore, next.FamilyID etc. are inserted directly.
-	// So we pass a minimal placeholder? No — let's make PGStore and MemStore copy FamilyID/ClientID/UserID/TenantID/Scope/Resource from `old` when empty on `next`!
 	nextTok := OAuthRefreshToken{
-		TokenHash: nextHash,
+		TokenHash: hashToken(nextRaw),
 		ExpiresAt: now.Add(s.refreshTokenTTL),
 		CreatedAt: now,
 	}
-	old, err := s.store.RotateOAuthRefreshToken(r.Context(), hashToken(rawRefresh), nextTok, now)
-	if errors.Is(err, ErrTokenReuseDetected) {
-		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "refresh token reuse detected; session family revoked")
-		return
-	}
-	if err != nil {
-		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "invalid or expired refresh token")
-		return
-	}
-	if clientID != "" && old.ClientID != clientID {
-		_ = s.store.RevokeOAuthRefreshFamily(r.Context(), old.FamilyID, now)
+	old, err := s.store.RotateOAuthRefreshToken(r.Context(), hashToken(rawRefresh), clientID, resource, nextTok, s.refreshGrace, now)
+	switch {
+	case errors.Is(err, ErrClientMismatch):
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "client_id mismatch")
 		return
-	}
-	if resource != "" && strings.TrimRight(resource, "/") != strings.TrimRight(old.Resource, "/") {
+	case errors.Is(err, ErrResourceMismatch):
 		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "resource mismatch")
+		return
+	case errors.Is(err, ErrConcurrentRefresh):
+		writeOAuthError(w, http.StatusConflict, "temporarily_unavailable", "concurrent refresh in progress; retry with latest token")
+		return
+	case errors.Is(err, ErrTokenReuseDetected):
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "refresh token reuse detected; session family revoked")
+		return
+	case err != nil:
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "invalid or expired refresh token")
 		return
 	}
 
@@ -953,7 +1092,7 @@ func (s *OAuthServer) HandleRevoke(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-	params, err := parseTokenRequest(r)
+	params, err := parseTokenRequest(w, r)
 	if err == nil {
 		if tok := strings.TrimSpace(params.Get("token")); tok != "" {
 			_ = s.store.RevokeOAuthRefreshToken(r.Context(), hashToken(tok), s.now().UTC())
@@ -971,11 +1110,12 @@ func verifyPKCES256(verifier, expectedChallenge string) bool {
 	return subtle.ConstantTimeCompare([]byte(computed), []byte(expectedChallenge)) == 1
 }
 
-func parseTokenRequest(r *http.Request) (url.Values, error) {
+func parseTokenRequest(w http.ResponseWriter, r *http.Request) (url.Values, error) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxOAuthFormBodyBytes)
 	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
 	if strings.HasPrefix(ct, "application/json") {
 		var m map[string]string
-		if err := json.NewDecoder(http.MaxBytesReader(wMaxNil(r), r.Body, 32*1024)).Decode(&m); err != nil {
+		if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
 			return nil, errors.New("invalid JSON body")
 		}
 		v := url.Values{}
@@ -989,8 +1129,6 @@ func parseTokenRequest(r *http.Request) (url.Values, error) {
 	}
 	return r.PostForm, nil
 }
-
-func wMaxNil(r *http.Request) http.ResponseWriter { return nil }
 
 func containsString(list []string, target string) bool {
 	for _, s := range list {

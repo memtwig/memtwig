@@ -10,12 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 var ErrNoCuratorCommit = errors.New("no curator commit found to revert")
 
-// ExportZIP streams all Markdown files from the tenant's vault into w as a ZIP archive.
-// Internal directories such as .git are excluded.
+// ExportZIP streams all regular Markdown files from the tenant's vault into w as a ZIP archive.
+// Dot-prefixed directories/files and symlinks are strictly excluded (O_NOFOLLOW).
 func (m *TenantManager) ExportZIP(ctx context.Context, tenantID string, w io.Writer) error {
 	return m.WithTenant(ctx, tenantID, TenantOptions{ReadOnly: true}, func(tc *TenantContext) error {
 		zw := zip.NewWriter(w)
@@ -33,21 +34,46 @@ func (m *TenantManager) ExportZIP(ctx context.Context, tenantID string, w io.Wri
 			if rel == "." {
 				return nil
 			}
-			if d.IsDir() {
-				if d.Name() == ".git" {
+			// Reject symlinks and dot-prefixed entries.
+			if d.Type()&os.ModeSymlink != 0 {
+				if d.IsDir() {
 					return filepath.SkipDir
 				}
+				return nil
+			}
+			if strings.HasPrefix(d.Name(), ".") {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
 				return nil
 			}
 			if !strings.EqualFold(filepath.Ext(d.Name()), ".md") {
 				return nil
 			}
-			info, err := d.Info()
+
+			f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 			if err != nil {
+				if errors.Is(err, syscall.ELOOP) {
+					return nil
+				}
 				return err
 			}
+			info, err := f.Stat()
+			if err != nil {
+				_ = f.Close()
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				_ = f.Close()
+				return nil
+			}
+
 			hdr, err := zip.FileInfoHeader(info)
 			if err != nil {
+				_ = f.Close()
 				return err
 			}
 			hdr.Name = filepath.ToSlash(rel)
@@ -55,10 +81,7 @@ func (m *TenantManager) ExportZIP(ctx context.Context, tenantID string, w io.Wri
 
 			entryWriter, err := zw.CreateHeader(hdr)
 			if err != nil {
-				return err
-			}
-			f, err := os.Open(path)
-			if err != nil {
+				_ = f.Close()
 				return err
 			}
 			_, copyErr := io.Copy(entryWriter, f)
@@ -77,27 +100,42 @@ func (m *TenantManager) ExportZIP(ctx context.Context, tenantID string, w io.Wri
 }
 
 // RevertLastCuratorCommit reverts the most recent curator commit (prefixed with "curator:")
-// in the tenant's local git repository and refreshes the tenant's SQLite index.
-// Returns the SHA of the revert commit.
+// in the tenant's isolated git repository and refreshes the tenant's SQLite index.
 func (m *TenantManager) RevertLastCuratorCommit(ctx context.Context, tenantID string) (string, error) {
+	return m.RevertCuratorCommit(ctx, tenantID, "")
+}
+
+// RevertCuratorCommit snapshots any pending user edits first (so user notes are never lost or
+// block git revert), reverts the specified curator commit SHA (or latest ^curator: if empty),
+// and refreshes the tenant's SQLite index.
+func (m *TenantManager) RevertCuratorCommit(ctx context.Context, tenantID, targetSHA string) (string, error) {
 	var revertSHA string
 	err := m.WithTenant(ctx, tenantID, TenantOptions{}, func(tc *TenantContext) error {
-		targetSHA, err := runGit(ctx, tc.VaultDir, "log", "-n", "1", "--grep=^curator:", "--format=%H")
-		if err != nil {
-			if strings.Contains(err.Error(), "does not have any commits yet") {
+		// Commit pending user changes before reverting so user notes survive and git working tree is clean.
+		if _, err := gitCommitAll(ctx, tc.GitDir, tc.VaultDir, "user: snapshot before revert"); err != nil {
+			return fmt.Errorf("snapshot before revert: %w", err)
+		}
+
+		shaToRevert := strings.TrimSpace(targetSHA)
+		if shaToRevert == "" {
+			out, err := runGit(ctx, tc.GitDir, tc.VaultDir, "log", "-n", "1", "--grep=^curator:", "--format=%H")
+			if err != nil {
+				if strings.Contains(err.Error(), "does not have any commits yet") {
+					return ErrNoCuratorCommit
+				}
+				return err
+			}
+			shaToRevert = strings.TrimSpace(out)
+			if shaToRevert == "" {
 				return ErrNoCuratorCommit
 			}
-			return err
 		}
-		targetSHA = strings.TrimSpace(targetSHA)
-		if targetSHA == "" {
-			return ErrNoCuratorCommit
+
+		if _, err := runGit(ctx, tc.GitDir, tc.VaultDir, "revert", "--no-edit", "--no-gpg-sign", shaToRevert); err != nil {
+			_, _ = runGit(ctx, tc.GitDir, tc.VaultDir, "revert", "--abort")
+			return fmt.Errorf("revert curator commit %s: %w", shaToRevert, err)
 		}
-		if _, err := runGit(ctx, tc.VaultDir, "revert", "--no-edit", "--no-gpg-sign", targetSHA); err != nil {
-			_, _ = runGit(ctx, tc.VaultDir, "revert", "--abort")
-			return fmt.Errorf("revert curator commit %s: %w", targetSHA, err)
-		}
-		sha, err := runGit(ctx, tc.VaultDir, "rev-parse", "HEAD")
+		sha, err := runGit(ctx, tc.GitDir, tc.VaultDir, "rev-parse", "HEAD")
 		if err != nil {
 			return err
 		}

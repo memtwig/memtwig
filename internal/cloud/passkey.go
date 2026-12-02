@@ -20,10 +20,10 @@ type PasskeyConfig struct {
 	Store         ControlPlaneStore
 	Sessions      *SessionManager
 	Tenants       *TenantManager
+	RateLimiter   *RateLimiter
 	RPID          string
 	RPDisplayName string
 	RPOrigins     []string
-	MaxTenants    int
 	ChallengeTTL  time.Duration
 	Now           func() time.Time
 }
@@ -32,8 +32,8 @@ type PasskeyService struct {
 	store        ControlPlaneStore
 	sessions     *SessionManager
 	tenants      *TenantManager
+	rateLimiter  *RateLimiter
 	wa           *webauthn.WebAuthn
-	maxTenants   int
 	challengeTTL time.Duration
 	now          func() time.Time
 }
@@ -55,7 +55,7 @@ func NewPasskeyService(cfg PasskeyConfig) (*PasskeyService, error) {
 	}
 	origins := cfg.RPOrigins
 	if len(origins) == 0 {
-		origins = []string{"https://app.memtwig.com", "https://mcp.memtwig.com"}
+		origins = []string{"https://mcp.memtwig.com"}
 	}
 	wa, err := webauthn.New(&webauthn.Config{
 		RPID:          rpID,
@@ -64,10 +64,6 @@ func NewPasskeyService(cfg PasskeyConfig) (*PasskeyService, error) {
 	})
 	if err != nil {
 		return nil, err
-	}
-	maxTenants := cfg.MaxTenants
-	if maxTenants <= 0 {
-		maxTenants = DefaultMaxTenants
 	}
 	chTTL := cfg.ChallengeTTL
 	if chTTL <= 0 {
@@ -81,8 +77,8 @@ func NewPasskeyService(cfg PasskeyConfig) (*PasskeyService, error) {
 		store:        cfg.Store,
 		sessions:     cfg.Sessions,
 		tenants:      cfg.Tenants,
+		rateLimiter:  cfg.RateLimiter,
 		wa:           wa,
-		maxTenants:   maxTenants,
 		challengeTTL: chTTL,
 		now:          nowFn,
 	}, nil
@@ -140,51 +136,29 @@ func (s *PasskeyService) loadWAUser(ctx context.Context, u User) (*waUserAdapter
 }
 
 // HandleRegisterBegin handles POST /api/v1/auth/passkey/register/begin.
+// Requires an authenticated web session (email verified via magic link). Never creates users/tenants (Ugo C2 + Vera #4).
 func (s *PasskeyService) HandleRegisterBegin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-
-	var req struct {
-		Email string `json:"email"`
-		Name  string `json:"name"`
+	if !s.sessions.CheckOrigin(r) {
+		writeJSONError(w, http.StatusForbidden, "origin_not_allowed")
+		return
 	}
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req)
+	if !s.rateLimiter.Allow("pk:reg:"+clientIP(r), 20, 15*time.Minute) {
+		writeJSONError(w, http.StatusTooManyRequests, "rate_limit_exceeded")
+		return
+	}
 
-	now := s.now().UTC()
-	var u User
-	var t Tenant
-
-	if sessUser, sessTenant, _, err := s.sessions.AuthenticateRequest(r); err == nil {
-		u = sessUser
-		t = sessTenant
-	} else {
-		email := normalizeEmail(req.Email)
-		if email == "" || !strings.Contains(email, "@") {
-			writeJSONError(w, http.StatusBadRequest, "email_or_session_required")
-			return
-		}
-		var err error
-		u, t, err = s.store.CreateUserWithTenant(r.Context(), email, req.Name, s.maxTenants, now)
-		if errors.Is(err, ErrBetaCapacityReached) {
-			writeJSONError(w, http.StatusServiceUnavailable, "beta_capacity_reached")
-			return
-		}
-		if errors.Is(err, ErrAlreadyExists) {
-			writeJSONError(w, http.StatusConflict, "account_exists_login_required")
-			return
-		}
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "store_error")
-			return
-		}
-		if s.tenants != nil {
-			if err := s.tenants.EnsureTenant(r.Context(), t.ID); err != nil {
-				writeJSONError(w, http.StatusInternalServerError, "tenant_init_failed")
-				return
-			}
-		}
+	u, _, _, err := s.sessions.AuthenticateRequest(r)
+	if err != nil {
+		writeJSONError(w, http.StatusUnauthorized, "session_required")
+		return
+	}
+	if u.EmailVerifiedAt == nil {
+		writeJSONError(w, http.StatusForbidden, "email_verification_required")
+		return
 	}
 
 	waUser, err := s.loadWAUser(r.Context(), u)
@@ -207,6 +181,7 @@ func (s *PasskeyService) HandleRegisterBegin(w http.ResponseWriter, r *http.Requ
 		writeJSONError(w, http.StatusInternalServerError, "marshal_session_failed")
 		return
 	}
+	now := s.now().UTC()
 	ch := WebAuthnChallenge{
 		ID:          randomID("wach"),
 		UserID:      u.ID,
@@ -233,6 +208,16 @@ func (s *PasskeyService) HandleRegisterFinish(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
+	if !s.sessions.CheckOrigin(r) {
+		writeJSONError(w, http.StatusForbidden, "origin_not_allowed")
+		return
+	}
+
+	sessUser, t, _, err := s.sessions.AuthenticateRequest(r)
+	if err != nil {
+		writeJSONError(w, http.StatusUnauthorized, "session_required")
+		return
+	}
 
 	challengeID, label, respBytes, err := extractWebAuthnFinishBody(r)
 	if err != nil || challengeID == "" || len(respBytes) == 0 {
@@ -242,22 +227,12 @@ func (s *PasskeyService) HandleRegisterFinish(w http.ResponseWriter, r *http.Req
 
 	now := s.now().UTC()
 	ch, err := s.store.ConsumeWebAuthnChallenge(r.Context(), challengeID, "registration", now)
-	if err != nil {
+	if err != nil || ch.UserID != sessUser.ID {
 		writeJSONError(w, http.StatusUnauthorized, "invalid_or_expired_challenge")
 		return
 	}
 
-	u, err := s.store.GetUserByID(r.Context(), ch.UserID)
-	if err != nil {
-		writeJSONError(w, http.StatusUnauthorized, "user_not_found")
-		return
-	}
-	t, err := s.store.GetTenantByOwner(r.Context(), u.ID)
-	if err != nil {
-		writeJSONError(w, http.StatusUnauthorized, "tenant_not_found")
-		return
-	}
-	waUser, err := s.loadWAUser(r.Context(), u)
+	waUser, err := s.loadWAUser(r.Context(), sessUser)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "store_error")
 		return
@@ -286,11 +261,11 @@ func (s *PasskeyService) HandleRegisterFinish(w http.ResponseWriter, r *http.Req
 	}
 	stored := WebAuthnCredential{
 		ID:              randomID("pk"),
-		UserID:          u.ID,
+		UserID:          sessUser.ID,
 		CredentialID:    cred.ID,
 		PublicKey:       cred.PublicKey,
 		AttestationType: cred.AttestationType,
-		AAGUID:          cred.Authenticator.AAGUID,
+		AAGUID:          nonNilBytes(cred.Authenticator.AAGUID),
 		SignCount:       cred.Authenticator.SignCount,
 		CloneWarning:    cred.Authenticator.CloneWarning,
 		Transports:      transports,
@@ -308,18 +283,13 @@ func (s *PasskeyService) HandleRegisterFinish(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	if _, _, err := s.sessions.CreateSession(r.Context(), w, u.ID, t.ID); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "session_create_failed")
-		return
-	}
-
 	writeJSON(w, http.StatusOK, map[string]any{
 		"credential": map[string]any{
 			"id":         stored.ID,
 			"label":      stored.Label,
 			"created_at": stored.CreatedAt,
 		},
-		"user":   u,
+		"user":   sessUser,
 		"tenant": t,
 	})
 }
@@ -329,6 +299,10 @@ func (s *PasskeyService) HandleRegisterFinish(w http.ResponseWriter, r *http.Req
 func (s *PasskeyService) HandleLoginBegin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	if !s.rateLimiter.Allow("pk:login:"+clientIP(r), 30, 15*time.Minute) {
+		writeJSONError(w, http.StatusTooManyRequests, "rate_limit_exceeded")
 		return
 	}
 
@@ -347,12 +321,13 @@ func (s *PasskeyService) HandleLoginBegin(w http.ResponseWriter, r *http.Request
 	if email != "" {
 		u, uErr := s.store.GetUserByEmail(r.Context(), email)
 		if uErr != nil {
+			// Uniform error to avoid email enumeration (Ugo M8).
 			writeJSONError(w, http.StatusUnauthorized, "invalid_credentials")
 			return
 		}
 		waUser, lErr := s.loadWAUser(r.Context(), u)
 		if lErr != nil || len(waUser.creds) == 0 {
-			writeJSONError(w, http.StatusUnauthorized, "no_passkeys_registered")
+			writeJSONError(w, http.StatusUnauthorized, "invalid_credentials")
 			return
 		}
 		userID = u.ID
@@ -391,10 +366,14 @@ func (s *PasskeyService) HandleLoginBegin(w http.ResponseWriter, r *http.Request
 }
 
 // HandleLoginFinish handles POST /api/v1/auth/passkey/login/finish.
-// Updates sign_count and blocks logins when WebAuthn detects a cloned authenticator (CloneWarning).
+// Updates sign_count, blocks CloneWarning with 403, and blocks suspended/deleted tenants.
 func (s *PasskeyService) HandleLoginFinish(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	if !s.rateLimiter.Allow("pk:loginfin:"+clientIP(r), 30, 15*time.Minute) {
+		writeJSONError(w, http.StatusTooManyRequests, "rate_limit_exceeded")
 		return
 	}
 
@@ -429,7 +408,7 @@ func (s *PasskeyService) HandleLoginFinish(w http.ResponseWriter, r *http.Reques
 	if ch.UserID != "" {
 		u, err = s.store.GetUserByID(r.Context(), ch.UserID)
 		if err != nil {
-			writeJSONError(w, http.StatusUnauthorized, "user_not_found")
+			writeJSONError(w, http.StatusUnauthorized, "invalid_credentials")
 			return
 		}
 		waUser, lErr := s.loadWAUser(r.Context(), u)
@@ -473,7 +452,6 @@ func (s *PasskeyService) HandleLoginFinish(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Enforce clone warning check (either newly flagged by authenticator counter rollback or previously flagged).
 	if verifiedCred.Authenticator.CloneWarning || storedCred.CloneWarning {
 		_ = s.store.UpdateWebAuthnCredentialUsage(
 			r.Context(),
@@ -488,6 +466,16 @@ func (s *PasskeyService) HandleLoginFinish(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	t, err := s.store.GetTenantByOwner(r.Context(), u.ID)
+	if err != nil {
+		writeJSONError(w, http.StatusUnauthorized, "tenant_not_found")
+		return
+	}
+	if t.IsSuspendedOrDeleted() {
+		writeJSONError(w, http.StatusForbidden, "tenant_suspended")
+		return
+	}
+
 	if err := s.store.UpdateWebAuthnCredentialUsage(
 		r.Context(),
 		storedCred.ID,
@@ -498,12 +486,6 @@ func (s *PasskeyService) HandleLoginFinish(w http.ResponseWriter, r *http.Reques
 		now,
 	); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "store_error")
-		return
-	}
-
-	t, err := s.store.GetTenantByOwner(r.Context(), u.ID)
-	if err != nil {
-		writeJSONError(w, http.StatusUnauthorized, "tenant_not_found")
 		return
 	}
 
@@ -552,7 +534,7 @@ func (s *PasskeyService) HandleListPasskeys(w http.ResponseWriter, r *http.Reque
 		items = append(items, passkeyView{
 			ID:             c.ID,
 			Label:          c.Label,
-			Transports:     c.Transports,
+			Transports:     nonNilStrings(c.Transports),
 			SignCount:      c.SignCount,
 			CloneWarning:   c.CloneWarning,
 			BackupEligible: c.BackupEligible,
@@ -568,6 +550,10 @@ func (s *PasskeyService) HandleListPasskeys(w http.ResponseWriter, r *http.Reque
 func (s *PasskeyService) HandleDeletePasskey(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodDelete {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	if !s.sessions.CheckOrigin(r) {
+		writeJSONError(w, http.StatusForbidden, "origin_not_allowed")
 		return
 	}
 	u, _, _, err := s.sessions.AuthenticateRequest(r)

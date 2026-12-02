@@ -14,12 +14,18 @@ import (
 	"github.com/memtwig/memtwig/internal/index"
 )
 
+const (
+	DefaultJobLeaseTimeout = 10 * time.Minute
+	jobCleanupTimeout      = 5 * time.Second
+)
+
 type WorkerPoolConfig struct {
 	Store        ControlPlaneStore
 	Tenants      *TenantManager
-	Embedder     embed.Provider // optional; falls back to embed.New(tc.Cfg.Embeddings)
+	Embedder     embed.Provider // optional; falls back to embed.New(tenants.EmbeddingsConfig())
 	Workers      int
 	PollInterval time.Duration
+	LeaseTimeout time.Duration
 	BaseBackoff  time.Duration
 	MaxBackoff   time.Duration
 	WorkerID     string
@@ -32,6 +38,7 @@ type WorkerPool struct {
 	embedder     embed.Provider
 	workers      int
 	pollInterval time.Duration
+	leaseTimeout time.Duration
 	baseBackoff  time.Duration
 	maxBackoff   time.Duration
 	workerID     string
@@ -55,6 +62,10 @@ func NewWorkerPool(cfg WorkerPoolConfig) (*WorkerPool, error) {
 	if poll <= 0 {
 		poll = 2 * time.Second
 	}
+	lease := cfg.LeaseTimeout
+	if lease <= 0 {
+		lease = DefaultJobLeaseTimeout
+	}
 	baseBackoff := cfg.BaseBackoff
 	if baseBackoff <= 0 {
 		baseBackoff = 30 * time.Second
@@ -77,6 +88,7 @@ func NewWorkerPool(cfg WorkerPoolConfig) (*WorkerPool, error) {
 		embedder:     cfg.Embedder,
 		workers:      workers,
 		pollInterval: poll,
+		leaseTimeout: lease,
 		baseBackoff:  baseBackoff,
 		maxBackoff:   maxBackoff,
 		workerID:     workerID,
@@ -176,13 +188,14 @@ func (p *WorkerPool) loop(ctx context.Context, wid string) {
 	}
 }
 
-// ProcessOnce claims and executes at most one queued job. Returns true if a job was claimed.
+// ProcessOnce claims and executes at most one queued (or stale running) job.
+// Finalization uses context.WithoutCancel with a 5s timeout so SIGTERM never leaves jobs stuck in running (Vera #2).
 func (p *WorkerPool) ProcessOnce(ctx context.Context, workerID string) (bool, error) {
 	if workerID == "" {
 		workerID = p.workerID
 	}
 	now := p.now().UTC()
-	job, ok, err := p.store.ClaimNextJob(ctx, workerID, []string{"embed", "curate"}, now)
+	job, ok, err := p.store.ClaimNextJob(ctx, workerID, []string{"embed", "curate"}, p.leaseTimeout, now)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -197,14 +210,17 @@ func (p *WorkerPool) ProcessOnce(ctx context.Context, workerID string) (bool, er
 		runErr = fmt.Errorf("unsupported job kind %q", job.Kind)
 	}
 
+	finCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobCleanupTimeout)
+	defer cancel()
+
 	doneAt := p.now().UTC()
 	if runErr != nil {
 		backoff := p.backoffForAttempt(job.Attempts)
 		permanent := job.Attempts >= job.MaxAttempts
-		_ = p.store.FailJob(ctx, job.ID, runErr.Error(), doneAt.Add(backoff), permanent, doneAt)
+		_ = p.store.FailJob(finCtx, job.ID, runErr.Error(), doneAt.Add(backoff), permanent, doneAt)
 		return true, runErr
 	}
-	if err := p.store.CompleteJob(ctx, job.ID, doneAt); err != nil {
+	if err := p.store.CompleteJob(finCtx, job.ID, doneAt); err != nil {
 		return true, err
 	}
 	return true, nil
@@ -221,38 +237,30 @@ func (p *WorkerPool) backoffForAttempt(attempt int) time.Duration {
 	return d
 }
 
+// runEmbedJob refreshes FTS5 chunks under lock, runs external embedding HTTP calls OUTSIDE the tenant lock,
+// and writes resulting vectors back under lock (Vera #8).
 func (p *WorkerPool) runEmbedJob(ctx context.Context, job Job) error {
-	return p.tenants.WithTenant(ctx, job.TenantID, TenantOptions{}, func(tc *TenantContext) error {
-		// 1. Refresh FTS5 + document chunks incrementally.
+	type pendingChunk struct {
+		id   int64
+		text string
+	}
+	var pending []pendingChunk
+
+	// 1. Refresh FTS5 index (Embeddings.Provider="none") and collect unembedded chunks under lock.
+	err := p.tenants.WithTenant(ctx, job.TenantID, TenantOptions{}, func(tc *TenantContext) error {
 		if _, err := tc.Store.EnsureFresh(ctx, tc.Cfg); err != nil {
 			return fmt.Errorf("ensure fresh index: %w", err)
-		}
-
-		// 2. Resolve embedder (injected for tests or configured provider).
-		prov := p.embedder
-		if prov == nil {
-			prov = embed.New(tc.Cfg.Embeddings)
-		}
-		if prov == nil || prov.Name() == "none" {
-			return nil
-		}
-
-		// 3. Backfill embeddings for any chunks missing a vector.
-		type pendingChunk struct {
-			id   int64
-			text string
 		}
 		rows, err := tc.Store.DB.QueryContext(ctx,
 			`SELECT id, heading, content FROM chunks WHERE embedding IS NULL ORDER BY id ASC`)
 		if err != nil {
 			return err
 		}
-		var pending []pendingChunk
+		defer rows.Close()
 		for rows.Next() {
 			var id int64
 			var heading, content string
 			if err := rows.Scan(&id, &heading, &content); err != nil {
-				rows.Close()
 				return err
 			}
 			pending = append(pending, pendingChunk{
@@ -260,106 +268,135 @@ func (p *WorkerPool) runEmbedJob(ctx context.Context, job Job) error {
 				text: strings.TrimSpace(heading + "\n" + content),
 			})
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
+		return rows.Err()
+	})
+	if err != nil || len(pending) == 0 {
+		return err
+	}
+
+	prov := p.embedder
+	if prov == nil {
+		prov = embed.New(p.tenants.EmbeddingsConfig())
+	}
+	if prov == nil || prov.Name() == "none" {
+		return nil
+	}
+
+	// 2. Call external embedding provider OUTSIDE tenant lock.
+	type embeddedChunk struct {
+		id   int64
+		blob []byte
+	}
+	const batchSize = 32
+	for i := 0; i < len(pending); i += batchSize {
+		end := i + batchSize
+		if end > len(pending) {
+			end = len(pending)
+		}
+		batch := pending[i:end]
+		texts := make([]string, len(batch))
+		for j, ch := range batch {
+			texts[j] = ch.text
+		}
+		vecs, err := prov.Embed(ctx, texts)
+		if err != nil {
+			return fmt.Errorf("embed batch (%s): %w", prov.Name(), err)
+		}
+		if len(vecs) != len(batch) {
+			return fmt.Errorf("embed batch count mismatch: got %d want %d", len(vecs), len(batch))
+		}
+		updates := make([]embeddedChunk, len(batch))
+		for j, ch := range batch {
+			updates[j] = embeddedChunk{id: ch.id, blob: index.EncodeFloat32s(vecs[j])}
 		}
 
-		const batchSize = 32
-		for i := 0; i < len(pending); i += batchSize {
-			end := i + batchSize
-			if end > len(pending) {
-				end = len(pending)
-			}
-			batch := pending[i:end]
-			texts := make([]string, len(batch))
-			for j, ch := range batch {
-				texts[j] = ch.text
-			}
-			vecs, err := prov.Embed(ctx, texts)
-			if err != nil {
-				return fmt.Errorf("embed batch (%s): %w", prov.Name(), err)
-			}
-			if len(vecs) != len(batch) {
-				return fmt.Errorf("embed batch count mismatch: got %d want %d", len(vecs), len(batch))
-			}
+		// 3. Persist vectors under tenant lock.
+		if err := p.tenants.WithTenant(ctx, job.TenantID, TenantOptions{}, func(tc *TenantContext) error {
 			tx, err := tc.Store.DB.BeginTx(ctx, nil)
 			if err != nil {
 				return err
 			}
-			for j, ch := range batch {
-				blob := index.EncodeFloat32s(vecs[j])
-				if _, err := tx.ExecContext(ctx, `UPDATE chunks SET embedding = ? WHERE id = ?`, blob, ch.id); err != nil {
+			for _, u := range updates {
+				if _, err := tx.ExecContext(ctx, `UPDATE chunks SET embedding = ? WHERE id = ?`, u.blob, u.id); err != nil {
 					_ = tx.Rollback()
 					return err
 				}
 			}
-			if err := tx.Commit(); err != nil {
-				return err
-			}
+			return tx.Commit()
+		}); err != nil {
+			return err
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
+// runCurateJob commits pending user edits BEFORE curating (inside a single per-tenant lock)
+// so curator revert only undoes curator changes and never deletes user notes (Vera #1 + #9).
 func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 	tenant, err := p.store.GetTenantByID(ctx, job.TenantID)
 	if err != nil {
 		return err
 	}
-	// Selective curation: only active tenants with dirty_since set.
 	if tenant.Status != "active" || tenant.DirtySince == nil {
 		return nil
 	}
 
-	now := p.now().UTC()
+	startedAt := p.now().UTC()
 	run := CuratorRun{
 		ID:        randomID("cur"),
 		TenantID:  tenant.ID,
 		Status:    "running",
-		StartedAt: now,
-		CreatedAt: now,
+		StartedAt: startedAt,
+		CreatedAt: startedAt,
 	}
 	if err := p.store.CreateCuratorRun(ctx, run); err != nil {
 		return err
 	}
 
 	var report curator.CurateReport
+	var commitSHA string
+	var summary string
+
 	curErr := p.tenants.WithTenant(ctx, tenant.ID, TenantOptions{}, func(tc *TenantContext) error {
+		// 1. Snapshot pending user changes under a non-curator commit first.
+		if _, err := gitCommitAll(ctx, tc.GitDir, tc.VaultDir, "user: snapshot before curate"); err != nil {
+			return fmt.Errorf("snapshot user changes: %w", err)
+		}
+
+		// 2. Run deterministic curator pass.
 		var err error
 		report, err = curator.CurateWithOptions(DefaultVaultName, tc.VaultDir, curator.CurateOptions{
 			MaxNoteBytes:       8192,
 			StaleDays:          60,
 			ProposalMaxAgeDays: 14,
-			Now:                now,
+			Now:                startedAt,
 		})
 		if err != nil {
 			return err
 		}
+
+		// 3. Refresh SQLite index.
 		if _, err := tc.Store.EnsureFresh(ctx, tc.Cfg); err != nil {
 			return err
 		}
-		return nil
+
+		// 4. Commit ONLY the curator delta under a curator:-prefixed commit.
+		summary = fmt.Sprintf("indexed %d notes, %d proposals created, %d stale, %d oversize",
+			report.IndexNotes, report.ProposalsCreated, report.StaleNotes, report.OversizeNotes)
+		commitSHA, err = gitCommitAll(ctx, tc.GitDir, tc.VaultDir, formatCuratorCommitMsg(summary))
+		return err
 	})
+
+	finCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobCleanupTimeout)
+	defer cancel()
+
 	if curErr != nil {
 		fin := p.now().UTC()
 		run.Status = "failed"
 		run.FinishedAt = &fin
 		run.ErrorMessage = curErr.Error()
-		_ = p.store.FinishCuratorRun(ctx, run)
+		_ = p.store.FinishCuratorRun(finCtx, run)
 		return curErr
-	}
-
-	summary := fmt.Sprintf("indexed %d notes, %d proposals created, %d stale, %d oversize",
-		report.IndexNotes, report.ProposalsCreated, report.StaleNotes, report.OversizeNotes)
-	commitSHA, commitErr := p.tenants.CommitCurator(ctx, tenant.ID, summary)
-	if commitErr != nil {
-		fin := p.now().UTC()
-		run.Status = "failed"
-		run.FinishedAt = &fin
-		run.ErrorMessage = commitErr.Error()
-		_ = p.store.FinishCuratorRun(ctx, run)
-		return commitErr
 	}
 
 	fin := p.now().UTC()
@@ -369,8 +406,8 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 	run.NotesTouched = report.IndexNotes
 	run.ProposalsOpened = report.ProposalsCreated
 	run.SummaryMD = summary
-	if err := p.store.FinishCuratorRun(ctx, run); err != nil {
+	if err := p.store.FinishCuratorRun(finCtx, run); err != nil {
 		return err
 	}
-	return p.store.ClearTenantDirty(ctx, tenant.ID, fin)
+	return p.store.ClearTenantDirty(finCtx, tenant.ID, startedAt, fin)
 }
