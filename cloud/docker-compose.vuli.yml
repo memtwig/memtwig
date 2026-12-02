@@ -1,0 +1,63 @@
+# Memtwig Cloud closed-beta compose template for vuli (max 40 tenants).
+# Secrets must be injected via environment / Coolify secrets (never committed here).
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-memtwig_cloud}
+      POSTGRES_USER: ${POSTGRES_USER:-memtwig}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - memtwig_pg_data:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-memtwig} -d ${POSTGRES_DB:-memtwig_cloud}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  memtwig-cloud:
+    build:
+      context: ..
+      dockerfile: cloud/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MEMTWIG_CLOUD_ADDR: ":8080"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-memtwig}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-memtwig_cloud}?sslmode=disable"
+      MEMTWIG_CLOUD_DATA_ROOT: "/data/tenants"
+      MEMTWIG_CLOUD_MAX_TENANTS: "${MEMTWIG_CLOUD_MAX_TENANTS:-40}"
+      MEMTWIG_CLOUD_MAX_OPEN_TENANTS: "${MEMTWIG_CLOUD_MAX_OPEN_TENANTS:-64}"
+      MEMTWIG_CLOUD_WORKERS: "${MEMTWIG_CLOUD_WORKERS:-2}"
+      MEMTWIG_CLOUD_ISSUER: "${MEMTWIG_CLOUD_ISSUER:-https://mcp.memtwig.com}"
+      MEMTWIG_CLOUD_RESOURCE_URL: "${MEMTWIG_CLOUD_RESOURCE_URL:-https://mcp.memtwig.com/mcp}"
+      MEMTWIG_CLOUD_APP_URL: "${MEMTWIG_CLOUD_APP_URL:-https://app.memtwig.com}"
+      MEMTWIG_CLOUD_RP_ID: "${MEMTWIG_CLOUD_RP_ID:-memtwig.com}"
+      MEMTWIG_CLOUD_RP_ORIGINS: "${MEMTWIG_CLOUD_RP_ORIGINS:-https://app.memtwig.com,https://mcp.memtwig.com}"
+      MEMTWIG_CLOUD_SECURE_COOKIE: "${MEMTWIG_CLOUD_SECURE_COOKIE:-true}"
+      MEMTWIG_CLOUD_SIGNING_KEY: "${MEMTWIG_CLOUD_SIGNING_KEY:?set base64 Ed25519 key}"
+      STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY:-}"
+      STRIPE_WEBHOOK_SECRET: "${STRIPE_WEBHOOK_SECRET:-}"
+      STRIPE_PRICE_PERSONAL: "${STRIPE_PRICE_PERSONAL:-}"
+      STRIPE_PRICE_PERSONAL_ANNUAL: "${STRIPE_PRICE_PERSONAL_ANNUAL:-}"
+      STRIPE_PRICE_PRO: "${STRIPE_PRICE_PRO:-}"
+      MEMTWIG_CLOUD_EMBED_PROVIDER: "${MEMTWIG_CLOUD_EMBED_PROVIDER:-cloudflare}"
+      CLOUDFLARE_ACCOUNT_ID: "${CLOUDFLARE_ACCOUNT_ID:-}"
+      CLOUDFLARE_API_TOKEN: "${CLOUDFLARE_API_TOKEN:-}"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - memtwig_tenants_data:/data/tenants
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/readyz >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  memtwig_pg_data:
+  memtwig_tenants_data:

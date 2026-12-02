@@ -1,0 +1,238 @@
+package cloud
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+)
+
+type ServerConfig struct {
+	Store    ControlPlaneStore
+	Tenants  *TenantManager
+	Sessions *SessionManager
+	Passkeys *PasskeyService
+	OAuth    *OAuthServer
+	Billing  *BillingService
+	Workers  *WorkerPool
+	Version  string
+}
+
+// CloudServer wires all Memtwig Cloud HTTP routes: MCP Streamable HTTP, OAuth 2.1,
+// Passkey WebAuthn + Magic Links, Stripe Billing, Export ZIP, Curator runs/revert, and health probes.
+type CloudServer struct {
+	store    ControlPlaneStore
+	tenants  *TenantManager
+	sessions *SessionManager
+	passkeys *PasskeyService
+	oauth    *OAuthServer
+	billing  *BillingService
+	workers  *WorkerPool
+	mcp      *MCPHandler
+	mux      *http.ServeMux
+}
+
+func NewCloudServer(cfg ServerConfig) (*CloudServer, error) {
+	if cfg.Store == nil {
+		return nil, errors.New("Store is required")
+	}
+	if cfg.Tenants == nil {
+		return nil, errors.New("Tenants is required")
+	}
+	if cfg.OAuth == nil {
+		return nil, errors.New("OAuth is required")
+	}
+
+	mcpCfg := MCPHandlerConfig{
+		Tenants:                      cfg.Tenants,
+		Auth:                         cfg.OAuth,
+		Version:                      cfg.Version,
+		ProtectedResourceMetadataURL: cfg.OAuth.issuer + "/.well-known/oauth-protected-resource",
+	}
+	if cfg.Workers != nil {
+		mcpCfg.OnTenantMutated = cfg.Workers.OnTenantMutated
+	}
+	mcpHandler, err := NewMCPHandler(mcpCfg)
+	if err != nil {
+		return nil, err
+	}
+
+	s := &CloudServer{
+		store:    cfg.Store,
+		tenants:  cfg.Tenants,
+		sessions: cfg.Sessions,
+		passkeys: cfg.Passkeys,
+		oauth:    cfg.OAuth,
+		billing:  cfg.Billing,
+		workers:  cfg.Workers,
+		mcp:      mcpHandler,
+		mux:      http.NewServeMux(),
+	}
+	s.registerRoutes()
+	return s, nil
+}
+
+func (s *CloudServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *CloudServer) registerRoutes() {
+	// Health probes
+	s.mux.HandleFunc("/healthz", s.handleHealthz)
+	s.mux.HandleFunc("/readyz", s.handleReadyz)
+
+	// Remote MCP Streamable HTTP
+	s.mux.Handle("/mcp", s.mcp)
+
+	// OAuth 2.1 discovery, DCR, authorize, token, revoke
+	s.mux.HandleFunc("/.well-known/oauth-protected-resource", s.oauth.HandleProtectedResourceMetadata)
+	s.mux.HandleFunc("/.well-known/oauth-authorization-server", s.oauth.HandleAuthServerMetadata)
+	s.mux.HandleFunc("/.well-known/jwks.json", s.oauth.HandleJWKS)
+	s.mux.HandleFunc("/oauth/register", s.oauth.HandleRegister)
+	s.mux.HandleFunc("/oauth/authorize", s.oauth.HandleAuthorize)
+	s.mux.HandleFunc("/oauth/token", s.oauth.HandleToken)
+	s.mux.HandleFunc("/oauth/revoke", s.oauth.HandleRevoke)
+
+	// Web sessions + magic links
+	if s.sessions != nil {
+		s.mux.HandleFunc("/api/v1/auth/magic-link/request", s.sessions.HandleMagicLinkRequest)
+		s.mux.HandleFunc("/api/v1/auth/magic-link/verify", s.sessions.HandleMagicLinkVerify)
+		s.mux.HandleFunc("/api/v1/auth/logout", s.sessions.HandleLogout)
+		s.mux.HandleFunc("/api/v1/auth/me", s.sessions.HandleMe)
+	}
+
+	// Passkey WebAuthn
+	if s.passkeys != nil {
+		s.mux.HandleFunc("/api/v1/auth/passkey/register/begin", s.passkeys.HandleRegisterBegin)
+		s.mux.HandleFunc("/api/v1/auth/passkey/register/finish", s.passkeys.HandleRegisterFinish)
+		s.mux.HandleFunc("/api/v1/auth/passkey/login/begin", s.passkeys.HandleLoginBegin)
+		s.mux.HandleFunc("/api/v1/auth/passkey/login/finish", s.passkeys.HandleLoginFinish)
+		s.mux.HandleFunc("/api/v1/auth/passkeys", s.passkeys.HandleListPasskeys)
+		s.mux.HandleFunc("/api/v1/auth/passkeys/", s.passkeys.HandleDeletePasskey)
+	}
+
+	// Stripe Billing
+	if s.billing != nil {
+		s.mux.HandleFunc("/api/v1/billing/checkout", s.billing.HandleCreateCheckout)
+		s.mux.HandleFunc("/api/v1/billing/portal", s.billing.HandleCreatePortal)
+		s.mux.HandleFunc("/webhooks/stripe", s.billing.HandleWebhook)
+	}
+
+	// Vault export & curator controls
+	s.mux.HandleFunc("/api/v1/export.zip", s.handleExportZIP)
+	s.mux.HandleFunc("/api/v1/curator/revert", s.handleCuratorRevert)
+	s.mux.HandleFunc("/api/v1/curator/runs", s.handleCuratorRuns)
+}
+
+func (s *CloudServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *CloudServer) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	if err := s.store.Ping(r.Context()); err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "database_unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+}
+
+func (s *CloudServer) authenticateTenant(r *http.Request) (Tenant, error) {
+	if s.sessions != nil {
+		if _, t, _, err := s.sessions.AuthenticateRequest(r); err == nil {
+			return t, nil
+		}
+	}
+	if strings.HasPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ") {
+		p, err := s.oauth.Authenticate(r)
+		if err != nil {
+			return Tenant{}, err
+		}
+		return s.store.GetTenantByID(r.Context(), p.TenantID)
+	}
+	return Tenant{}, ErrUnauthorized
+}
+
+// handleExportZIP serves GET /api/v1/export.zip. Allowed even in readonly mode.
+func (s *CloudServer) handleExportZIP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	t, err := s.authenticateTenant(r)
+	if err != nil {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="memtwig-%s.zip"`, t.Slug))
+	w.Header().Set("Cache-Control", "no-store")
+	if err := s.tenants.ExportZIP(r.Context(), t.ID, w); err != nil {
+		// Headers may already be sent once streaming begins.
+		return
+	}
+}
+
+// handleCuratorRevert serves POST /api/v1/curator/revert.
+func (s *CloudServer) handleCuratorRevert(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	t, err := s.authenticateTenant(r)
+	if err != nil {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if t.IsReadOnly() {
+		writeJSONError(w, http.StatusForbidden, "tenant_readonly")
+		return
+	}
+	revertSHA, err := s.tenants.RevertLastCuratorCommit(r.Context(), t.ID)
+	if errors.Is(err, ErrNoCuratorCommit) {
+		writeJSONError(w, http.StatusNotFound, "no_curator_commit")
+		return
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "revert_failed")
+		return
+	}
+	_ = s.store.MarkCuratorRunReverted(r.Context(), t.ID, "", revertSHA)
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":          "reverted",
+		"reverted_by_sha": revertSHA,
+	})
+}
+
+// handleCuratorRuns serves GET /api/v1/curator/runs.
+func (s *CloudServer) handleCuratorRuns(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	t, err := s.authenticateTenant(r)
+	if err != nil {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	limit := 20
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 100 {
+			limit = n
+		}
+	}
+	runs, err := s.store.ListCuratorRuns(r.Context(), t.ID, limit)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "store_error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+}

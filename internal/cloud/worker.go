@@ -1,0 +1,376 @@
+package cloud
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/memtwig/memtwig/internal/curator"
+	"github.com/memtwig/memtwig/internal/embed"
+	"github.com/memtwig/memtwig/internal/index"
+)
+
+type WorkerPoolConfig struct {
+	Store        ControlPlaneStore
+	Tenants      *TenantManager
+	Embedder     embed.Provider // optional; falls back to embed.New(tc.Cfg.Embeddings)
+	Workers      int
+	PollInterval time.Duration
+	BaseBackoff  time.Duration
+	MaxBackoff   time.Duration
+	WorkerID     string
+	Now          func() time.Time
+}
+
+type WorkerPool struct {
+	store        ControlPlaneStore
+	tenants      *TenantManager
+	embedder     embed.Provider
+	workers      int
+	pollInterval time.Duration
+	baseBackoff  time.Duration
+	maxBackoff   time.Duration
+	workerID     string
+	now          func() time.Time
+
+	wg sync.WaitGroup
+}
+
+func NewWorkerPool(cfg WorkerPoolConfig) (*WorkerPool, error) {
+	if cfg.Store == nil {
+		return nil, errors.New("Store is required")
+	}
+	if cfg.Tenants == nil {
+		return nil, errors.New("Tenants is required")
+	}
+	workers := cfg.Workers
+	if workers <= 0 {
+		workers = 2
+	}
+	poll := cfg.PollInterval
+	if poll <= 0 {
+		poll = 2 * time.Second
+	}
+	baseBackoff := cfg.BaseBackoff
+	if baseBackoff <= 0 {
+		baseBackoff = 30 * time.Second
+	}
+	maxBackoff := cfg.MaxBackoff
+	if maxBackoff <= 0 {
+		maxBackoff = time.Hour
+	}
+	workerID := strings.TrimSpace(cfg.WorkerID)
+	if workerID == "" {
+		workerID = randomID("wrk")
+	}
+	nowFn := cfg.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	return &WorkerPool{
+		store:        cfg.Store,
+		tenants:      cfg.Tenants,
+		embedder:     cfg.Embedder,
+		workers:      workers,
+		pollInterval: poll,
+		baseBackoff:  baseBackoff,
+		maxBackoff:   maxBackoff,
+		workerID:     workerID,
+		now:          nowFn,
+	}, nil
+}
+
+// OnTenantMutated marks the tenant dirty in the control plane and enqueues a deduplicated embed job.
+func (p *WorkerPool) OnTenantMutated(ctx context.Context, tenantID string) {
+	now := p.now().UTC()
+	if err := p.store.MarkTenantDirty(ctx, tenantID, now); err != nil {
+		log.Printf("[cloud-worker] mark dirty failed tenant=%s: %v", tenantID, err)
+	}
+	_, err := p.store.EnqueueJob(ctx, Job{
+		ID:          randomID("job"),
+		TenantID:    tenantID,
+		Kind:        "embed",
+		Status:      "queued",
+		MaxAttempts: 3,
+		RunAfter:    now,
+		DedupeKey:   "embed:" + tenantID,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	})
+	if err != nil {
+		log.Printf("[cloud-worker] enqueue embed failed tenant=%s: %v", tenantID, err)
+	}
+}
+
+// EnqueueDirtyCurateJobs enqueues deduplicated curate jobs only for active tenants with dirty_since set.
+func (p *WorkerPool) EnqueueDirtyCurateJobs(ctx context.Context) (int, error) {
+	tenants, err := p.store.ListDirtyActiveTenants(ctx)
+	if err != nil {
+		return 0, err
+	}
+	now := p.now().UTC()
+	enqueued := 0
+	for _, t := range tenants {
+		ok, err := p.store.EnqueueJob(ctx, Job{
+			ID:          randomID("job"),
+			TenantID:    t.ID,
+			Kind:        "curate",
+			Status:      "queued",
+			MaxAttempts: 3,
+			RunAfter:    now,
+			DedupeKey:   "curate:" + t.ID,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		})
+		if err != nil {
+			return enqueued, err
+		}
+		if ok {
+			enqueued++
+		}
+	}
+	return enqueued, nil
+}
+
+// Start launches the worker goroutines. Cancel ctx and call Wait() for clean shutdown.
+func (p *WorkerPool) Start(ctx context.Context) {
+	for i := 0; i < p.workers; i++ {
+		id := fmt.Sprintf("%s-%d", p.workerID, i+1)
+		p.wg.Add(1)
+		go func(wid string) {
+			defer p.wg.Done()
+			p.loop(ctx, wid)
+		}(id)
+	}
+}
+
+// Wait blocks until all worker goroutines have exited.
+func (p *WorkerPool) Wait() {
+	p.wg.Wait()
+}
+
+func (p *WorkerPool) loop(ctx context.Context, wid string) {
+	ticker := time.NewTicker(p.pollInterval)
+	defer ticker.Stop()
+
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		processed, err := p.ProcessOnce(ctx, wid)
+		if err != nil && ctx.Err() == nil {
+			log.Printf("[cloud-worker] worker=%s err=%v", wid, err)
+		}
+		if processed {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// ProcessOnce claims and executes at most one queued job. Returns true if a job was claimed.
+func (p *WorkerPool) ProcessOnce(ctx context.Context, workerID string) (bool, error) {
+	if workerID == "" {
+		workerID = p.workerID
+	}
+	now := p.now().UTC()
+	job, ok, err := p.store.ClaimNextJob(ctx, workerID, []string{"embed", "curate"}, now)
+	if err != nil || !ok {
+		return false, err
+	}
+
+	var runErr error
+	switch job.Kind {
+	case "embed":
+		runErr = p.runEmbedJob(ctx, job)
+	case "curate":
+		runErr = p.runCurateJob(ctx, job)
+	default:
+		runErr = fmt.Errorf("unsupported job kind %q", job.Kind)
+	}
+
+	doneAt := p.now().UTC()
+	if runErr != nil {
+		backoff := p.backoffForAttempt(job.Attempts)
+		permanent := job.Attempts >= job.MaxAttempts
+		_ = p.store.FailJob(ctx, job.ID, runErr.Error(), doneAt.Add(backoff), permanent, doneAt)
+		return true, runErr
+	}
+	if err := p.store.CompleteJob(ctx, job.ID, doneAt); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+func (p *WorkerPool) backoffForAttempt(attempt int) time.Duration {
+	if attempt <= 1 {
+		return p.baseBackoff
+	}
+	d := p.baseBackoff << (attempt - 1)
+	if d > p.maxBackoff || d <= 0 {
+		return p.maxBackoff
+	}
+	return d
+}
+
+func (p *WorkerPool) runEmbedJob(ctx context.Context, job Job) error {
+	return p.tenants.WithTenant(ctx, job.TenantID, TenantOptions{}, func(tc *TenantContext) error {
+		// 1. Refresh FTS5 + document chunks incrementally.
+		if _, err := tc.Store.EnsureFresh(ctx, tc.Cfg); err != nil {
+			return fmt.Errorf("ensure fresh index: %w", err)
+		}
+
+		// 2. Resolve embedder (injected for tests or configured provider).
+		prov := p.embedder
+		if prov == nil {
+			prov = embed.New(tc.Cfg.Embeddings)
+		}
+		if prov == nil || prov.Name() == "none" {
+			return nil
+		}
+
+		// 3. Backfill embeddings for any chunks missing a vector.
+		type pendingChunk struct {
+			id   int64
+			text string
+		}
+		rows, err := tc.Store.DB.QueryContext(ctx,
+			`SELECT id, heading, content FROM chunks WHERE embedding IS NULL ORDER BY id ASC`)
+		if err != nil {
+			return err
+		}
+		var pending []pendingChunk
+		for rows.Next() {
+			var id int64
+			var heading, content string
+			if err := rows.Scan(&id, &heading, &content); err != nil {
+				rows.Close()
+				return err
+			}
+			pending = append(pending, pendingChunk{
+				id:   id,
+				text: strings.TrimSpace(heading + "\n" + content),
+			})
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+
+		const batchSize = 32
+		for i := 0; i < len(pending); i += batchSize {
+			end := i + batchSize
+			if end > len(pending) {
+				end = len(pending)
+			}
+			batch := pending[i:end]
+			texts := make([]string, len(batch))
+			for j, ch := range batch {
+				texts[j] = ch.text
+			}
+			vecs, err := prov.Embed(ctx, texts)
+			if err != nil {
+				return fmt.Errorf("embed batch (%s): %w", prov.Name(), err)
+			}
+			if len(vecs) != len(batch) {
+				return fmt.Errorf("embed batch count mismatch: got %d want %d", len(vecs), len(batch))
+			}
+			tx, err := tc.Store.DB.BeginTx(ctx, nil)
+			if err != nil {
+				return err
+			}
+			for j, ch := range batch {
+				blob := index.EncodeFloat32s(vecs[j])
+				if _, err := tx.ExecContext(ctx, `UPDATE chunks SET embedding = ? WHERE id = ?`, blob, ch.id); err != nil {
+					_ = tx.Rollback()
+					return err
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
+	tenant, err := p.store.GetTenantByID(ctx, job.TenantID)
+	if err != nil {
+		return err
+	}
+	// Selective curation: only active tenants with dirty_since set.
+	if tenant.Status != "active" || tenant.DirtySince == nil {
+		return nil
+	}
+
+	now := p.now().UTC()
+	run := CuratorRun{
+		ID:        randomID("cur"),
+		TenantID:  tenant.ID,
+		Status:    "running",
+		StartedAt: now,
+		CreatedAt: now,
+	}
+	if err := p.store.CreateCuratorRun(ctx, run); err != nil {
+		return err
+	}
+
+	var report curator.CurateReport
+	curErr := p.tenants.WithTenant(ctx, tenant.ID, TenantOptions{}, func(tc *TenantContext) error {
+		var err error
+		report, err = curator.CurateWithOptions(DefaultVaultName, tc.VaultDir, curator.CurateOptions{
+			MaxNoteBytes:       8192,
+			StaleDays:          60,
+			ProposalMaxAgeDays: 14,
+			Now:                now,
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := tc.Store.EnsureFresh(ctx, tc.Cfg); err != nil {
+			return err
+		}
+		return nil
+	})
+	if curErr != nil {
+		fin := p.now().UTC()
+		run.Status = "failed"
+		run.FinishedAt = &fin
+		run.ErrorMessage = curErr.Error()
+		_ = p.store.FinishCuratorRun(ctx, run)
+		return curErr
+	}
+
+	summary := fmt.Sprintf("indexed %d notes, %d proposals created, %d stale, %d oversize",
+		report.IndexNotes, report.ProposalsCreated, report.StaleNotes, report.OversizeNotes)
+	commitSHA, commitErr := p.tenants.CommitCurator(ctx, tenant.ID, summary)
+	if commitErr != nil {
+		fin := p.now().UTC()
+		run.Status = "failed"
+		run.FinishedAt = &fin
+		run.ErrorMessage = commitErr.Error()
+		_ = p.store.FinishCuratorRun(ctx, run)
+		return commitErr
+	}
+
+	fin := p.now().UTC()
+	run.Status = "completed"
+	run.FinishedAt = &fin
+	run.CommitSHA = commitSHA
+	run.NotesTouched = report.IndexNotes
+	run.ProposalsOpened = report.ProposalsCreated
+	run.SummaryMD = summary
+	if err := p.store.FinishCuratorRun(ctx, run); err != nil {
+		return err
+	}
+	return p.store.ClearTenantDirty(ctx, tenant.ID, fin)
+}
