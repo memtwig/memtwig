@@ -23,6 +23,12 @@ const (
 )
 
 // StripeSubscriptionSnapshot represents the authoritative subscription state fetched from Stripe.
+// StripeAPIVersion pins the shape of every Stripe API response this service reads
+// (sent as Stripe-Version on all calls), independent of the account default.
+// Webhook payloads follow the endpoint's own version, so their parsing stays tolerant
+// of both the pre-basil and basil shapes (stripeInvoiceRef, periodBounds).
+const StripeAPIVersion = "2025-03-31.basil"
+
 type StripeSubscriptionSnapshot struct {
 	ID                 string            `json:"id"`
 	Customer           string            `json:"customer"`
@@ -36,8 +42,26 @@ type StripeSubscriptionSnapshot struct {
 			Price struct {
 				ID string `json:"id"`
 			} `json:"price"`
+			// Since 2025-03-31.basil the billing period lives on the subscription item.
+			CurrentPeriodStart int64 `json:"current_period_start"`
+			CurrentPeriodEnd   int64 `json:"current_period_end"`
 		} `json:"data"`
 	} `json:"items"`
+}
+
+// periodBounds returns the current billing period from the top level (pre-basil) or
+// from the first item (basil and later).
+func (s StripeSubscriptionSnapshot) periodBounds() (start, end int64) {
+	start, end = s.CurrentPeriodStart, s.CurrentPeriodEnd
+	if len(s.Items.Data) > 0 {
+		if start == 0 {
+			start = s.Items.Data[0].CurrentPeriodStart
+		}
+		if end == 0 {
+			end = s.Items.Data[0].CurrentPeriodEnd
+		}
+	}
+	return start, end
 }
 
 func (s StripeSubscriptionSnapshot) PriceID() string {
@@ -284,6 +308,7 @@ func (b *BillingService) stripePostForm(ctx context.Context, path string, form u
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+b.secretKey)
+	req.Header.Set("Stripe-Version", StripeAPIVersion)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if idempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", idempotencyKey)
@@ -315,6 +340,7 @@ func (b *BillingService) getStripeSubscription(ctx context.Context, subID string
 		return StripeSubscriptionSnapshot{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+b.secretKey)
+	req.Header.Set("Stripe-Version", StripeAPIVersion)
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
 		return StripeSubscriptionSnapshot{}, err
@@ -468,12 +494,13 @@ func (b *BillingService) applySubscriptionSnapshot(ctx context.Context, tenantID
 	status := normalizeSubscriptionStatus(snap.Status)
 	priceID := snap.PriceID()
 	var periodStart, periodEnd *time.Time
-	if snap.CurrentPeriodStart > 0 {
-		ts := time.Unix(snap.CurrentPeriodStart, 0).UTC()
+	periodStartUnix, periodEndUnix := snap.periodBounds()
+	if periodStartUnix > 0 {
+		ts := time.Unix(periodStartUnix, 0).UTC()
 		periodStart = &ts
 	}
-	if snap.CurrentPeriodEnd > 0 {
-		ts := time.Unix(snap.CurrentPeriodEnd, 0).UTC()
+	if periodEndUnix > 0 {
+		ts := time.Unix(periodEndUnix, 0).UTC()
 		periodEnd = &ts
 	}
 

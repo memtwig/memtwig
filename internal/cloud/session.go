@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"strings"
 	"time"
@@ -30,7 +31,9 @@ type SessionManagerConfig struct {
 	SessionTTL     time.Duration
 	MagicLinkTTL   time.Duration
 	MaxTenants     int
-	Now            func() time.Time
+	// MaxLoginMailsPerHour caps magic-link emails across all clients (0 = default, <0 = off).
+	MaxLoginMailsPerHour int
+	Now                  func() time.Time
 }
 
 type SessionManager struct {
@@ -45,6 +48,7 @@ type SessionManager struct {
 	sessionTTL     time.Duration
 	magicLinkTTL   time.Duration
 	maxTenants     int
+	mailCap        *GlobalCap
 	now            func() time.Time
 }
 
@@ -88,7 +92,12 @@ func NewSessionManager(cfg SessionManagerConfig) (*SessionManager, error) {
 			allowedOrigins[strings.ToLower(u.Scheme+"://"+u.Host)] = true
 		}
 	}
+	mailLimit := cfg.MaxLoginMailsPerHour
+	if mailLimit == 0 {
+		mailLimit = DefaultMaxLoginMailsPerHour
+	}
 	return &SessionManager{
+		mailCap:        NewGlobalCap("login_mails", mailLimit, time.Hour, nowFn),
 		store:          cfg.Store,
 		tenants:        cfg.Tenants,
 		mailer:         cfg.Mailer,
@@ -267,7 +276,7 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		return
 	}
 	email := normalizeEmail(req.Email)
-	if email == "" || !strings.Contains(email, "@") || len(email) > 254 {
+	if !validLoginEmail(email) {
 		fail(http.StatusBadRequest, "invalid_email")
 		return
 	}
@@ -297,6 +306,12 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		purpose = "signup"
 	} else {
 		fail(http.StatusInternalServerError, "store_error")
+		return
+	}
+
+	// Global cap last, so only requests that would really send a mail count.
+	if !m.mailCap.Allow() {
+		fail(http.StatusServiceUnavailable, "login_mail_capacity")
 		return
 	}
 
@@ -339,6 +354,21 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 	})
 }
 
+// validLoginEmail accepts a bare RFC 5322 addr-spec (no display name, no quotes or
+// angle brackets) with a dotted domain, so junk like `"><script>@x` never reaches the mailer.
+func validLoginEmail(email string) bool {
+	if email == "" || len(email) > 254 || strings.ContainsAny(email, "\"<>()[],;: \t") {
+		return false
+	}
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email || addr.Name != "" {
+		return false
+	}
+	at := strings.LastIndexByte(email, '@')
+	domain := email[at+1:]
+	return at > 0 && strings.Contains(domain, ".") && !strings.HasPrefix(domain, ".") && !strings.HasSuffix(domain, ".")
+}
+
 type loginPageData struct {
 	Redirect string
 	Sent     bool
@@ -355,6 +385,8 @@ func loginErrorMessage(code string) string {
 		return "The beta is full right now, so new accounts cannot be created."
 	case "mail_delivery_failed":
 		return "We could not send the email. Try again in a few minutes."
+	case "login_mail_capacity":
+		return "Sign-in emails are paused for a moment because of high demand. Try again later."
 	case "mailer_not_configured":
 		return "Sign-in by email is not available right now."
 	case "origin_not_allowed":

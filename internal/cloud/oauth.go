@@ -21,13 +21,13 @@ import (
 )
 
 const (
-	DefaultAccessTokenTTL   = 15 * time.Minute
-	DefaultRefreshTokenTTL  = 30 * 24 * time.Hour
-	DefaultAuthCodeTTL      = 5 * time.Minute
-	DefaultRefreshGrace     = 15 * time.Second
-	oauthCSRFCookieName     = "memtwig_oauth_csrf"
-	maxCIMDResponseBytes    = 64 * 1024
-	maxOAuthFormBodyBytes   = 32 * 1024
+	DefaultAccessTokenTTL  = 15 * time.Minute
+	DefaultRefreshTokenTTL = 30 * 24 * time.Hour
+	DefaultAuthCodeTTL     = 5 * time.Minute
+	DefaultRefreshGrace    = 15 * time.Second
+	oauthCSRFCookieName    = "memtwig_oauth_csrf"
+	maxCIMDResponseBytes   = 64 * 1024
+	maxOAuthFormBodyBytes  = 32 * 1024
 )
 
 var DefaultAllowedRedirectHosts = []string{
@@ -61,6 +61,7 @@ type OAuthConfig struct {
 	AuthCodeTTL          time.Duration
 	SecureCookie         bool
 	CIMDClient           *http.Client // optional override for tests; default uses SSRF-safe dialer
+	MaxDCRPerHour        int          // global cap on POST /oauth/register (0 = default, <0 = off)
 	Now                  func() time.Time
 }
 
@@ -68,6 +69,7 @@ type OAuthServer struct {
 	store                ControlPlaneStore
 	sessions             *SessionManager
 	rateLimiter          *RateLimiter
+	dcrCap               *GlobalCap
 	issuer               string
 	resourceURL          string
 	loginURL             string
@@ -145,10 +147,15 @@ func NewOAuthServer(cfg OAuthConfig) (*OAuthServer, error) {
 			allowedHosts[h] = true
 		}
 	}
+	dcrLimit := cfg.MaxDCRPerHour
+	if dcrLimit == 0 {
+		dcrLimit = DefaultMaxDCRPerHour
+	}
 	return &OAuthServer{
 		store:                cfg.Store,
 		sessions:             cfg.Sessions,
 		rateLimiter:          cfg.RateLimiter,
+		dcrCap:               NewGlobalCap("oauth_dcr", dcrLimit, time.Hour, nowFn),
 		issuer:               issuer,
 		resourceURL:          resourceURL,
 		loginURL:             strings.TrimSpace(cfg.LoginURL),
@@ -459,6 +466,11 @@ func (s *OAuthServer) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:               now,
 		UpdatedAt:               now,
 	}
+	// Global cap after validation, so only registrations that would create a row count.
+	if !s.dcrCap.Allow() {
+		writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "client registration capacity reached, retry later")
+		return
+	}
 	if err := s.store.UpsertOAuthClient(r.Context(), client); err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to save client")
 		return
@@ -677,15 +689,15 @@ var blockedIPPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("224.0.0.0/4"),     // multicast
 	netip.MustParsePrefix("240.0.0.0/4"),     // reserved / broadcast
 	// IPv6 non-global ranges
-	netip.MustParsePrefix("::/128"),          // unspecified
-	netip.MustParsePrefix("::1/128"),         // loopback
-	netip.MustParsePrefix("64:ff9b::/96"),    // NAT64
-	netip.MustParsePrefix("100::/64"),        // discard
-	netip.MustParsePrefix("2001:db8::/32"),   // documentation
-	netip.MustParsePrefix("2002::/16"),       // 6to4
-	netip.MustParsePrefix("fc00::/7"),        // unique local
-	netip.MustParsePrefix("fe80::/10"),       // link-local
-	netip.MustParsePrefix("ff00::/8"),        // multicast
+	netip.MustParsePrefix("::/128"),        // unspecified
+	netip.MustParsePrefix("::1/128"),       // loopback
+	netip.MustParsePrefix("64:ff9b::/96"),  // NAT64
+	netip.MustParsePrefix("100::/64"),      // discard
+	netip.MustParsePrefix("2001:db8::/32"), // documentation
+	netip.MustParsePrefix("2002::/16"),     // 6to4
+	netip.MustParsePrefix("fc00::/7"),      // unique local
+	netip.MustParsePrefix("fe80::/10"),     // link-local
+	netip.MustParsePrefix("ff00::/8"),      // multicast
 }
 
 func isBlockedIP(addr netip.Addr) bool {

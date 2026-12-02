@@ -446,3 +446,124 @@ func TestRegression_UgoR3_BasilInvoiceShape(t *testing.T) {
 		t.Fatalf("basil invoice must reconcile against live sub (unpaid -> readonly), got %s", got.Status)
 	}
 }
+
+// Ugo re-review-3 #2 (PoC ugo_r6_login_poc_test.go): the /login error page keeps the
+// OAuth redirect and never reflects the submitted email.
+func TestRegression_UgoR6_LoginErrorKeepsRedirect(t *testing.T) {
+	st := newTestStack(t, 10)
+	next := "/oauth/authorize?client_id=cli_x&response_type=code"
+	for _, email := range []string{"non-una-email", `"><script>alert(1)</script>@x`} {
+		form := url.Values{"email": {email}, "redirect": {next}}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/magic-link/request", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "https://mcp.memtwig.com")
+		rec := httptest.NewRecorder()
+		st.server.ServeHTTP(rec, req)
+		body := rec.Body.String()
+		if strings.Contains(body, "<script>") {
+			t.Fatalf("email reflected (XSS) for %q", email)
+		}
+		if !strings.Contains(body, "/oauth/authorize?client_id=cli_x") {
+			t.Fatalf("redirect lost on error page for %q: %d %s", email, rec.Code, body)
+		}
+	}
+}
+
+// Ugo re-review-3 #1: global hourly caps on login mails and DCR, independent of per-IP keys.
+func TestRegression_UgoGlobalMailAndDCRCaps(t *testing.T) {
+	st := newTestStack(t, 100)
+	nowFn := func() time.Time { return st.now }
+	st.sessions.mailCap = NewGlobalCap("login_mails", 2, time.Hour, nowFn)
+	st.oauth.dcrCap = NewGlobalCap("oauth_dcr", 2, time.Hour, nowFn)
+
+	mail := func(i int) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/magic-link/request",
+			strings.NewReader(fmt.Sprintf(`{"email":"cap%d@example.com"}`, i)))
+		req.RemoteAddr = fmt.Sprintf("198.51.100.%d:1", 20+i) // distinct peers: per-IP limit not involved
+		rec := httptest.NewRecorder()
+		st.server.ServeHTTP(rec, req)
+		return rec
+	}
+	sentBefore := len(st.mailer.links)
+	for i := 0; i < 2; i++ {
+		if rec := mail(i); rec.Code != http.StatusOK {
+			t.Fatalf("mail %d: %d %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := mail(2); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "login_mail_capacity") {
+		t.Fatalf("mail over global cap: want 503 login_mail_capacity, got %d %s", rec.Code, rec.Body.String())
+	}
+	if got := len(st.mailer.links) - sentBefore; got != 2 {
+		t.Fatalf("mails sent past cap: %d", got)
+	}
+	// Invalid requests do not consume the cap.
+	bad := httptest.NewRequest(http.MethodPost, "/api/v1/auth/magic-link/request", strings.NewReader(`{"email":"x"}`))
+	bad.RemoteAddr = "198.51.100.99:1"
+	rec := httptest.NewRecorder()
+	st.server.ServeHTTP(rec, bad)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid email: %d", rec.Code)
+	}
+	st.now = st.now.Add(time.Hour + time.Second)
+	if rec := mail(3); rec.Code != http.StatusOK {
+		t.Fatalf("mail after window reset: %d %s", rec.Code, rec.Body.String())
+	}
+
+	dcr := func(i int) int {
+		req := httptest.NewRequest(http.MethodPost, "/oauth/register",
+			strings.NewReader(`{"client_name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"]}`))
+		req.RemoteAddr = fmt.Sprintf("198.51.100.%d:1", 120+i)
+		rec := httptest.NewRecorder()
+		st.server.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if c1, c2 := dcr(0), dcr(1); c1 != http.StatusCreated || c2 != http.StatusCreated {
+		t.Fatalf("dcr under cap: %d %d", c1, c2)
+	}
+	if c := dcr(2); c != http.StatusServiceUnavailable {
+		t.Fatalf("dcr over global cap: want 503, got %d", c)
+	}
+}
+
+// Ugo re-review-3 #3: every Stripe API call pins Stripe-Version; basil subscriptions
+// keep their billing period (read from the item).
+func TestRegression_UgoStripeVersionPinned(t *testing.T) {
+	st := newTestStack(t, 10)
+	var versions []string
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		versions = append(versions, r.Header.Get("Stripe-Version"))
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"id":"sub_v","customer":"cus_v","status":"active",
+				"items":{"data":[{"price":{"id":"price_personal_mo"},"current_period_start":1764633600,"current_period_end":1767312000}]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"cs_v","url":"https://checkout.stripe.com/c/cs_v"}`))
+	}))
+	defer fake.Close()
+	st.billing.apiBase = fake.URL
+	st.billing.httpClient = fake.Client()
+	st.billing.fetchSubscription = nil
+
+	cookie := st.signInViaMagicLink(t, "ver@example.com")
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/billing/checkout", strings.NewReader(`{"plan":"personal"}`))
+	req.AddCookie(cookie)
+	req.Header.Set("Origin", "https://mcp.memtwig.com")
+	rec := httptest.NewRecorder()
+	st.server.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("checkout: %d %s", rec.Code, rec.Body.String())
+	}
+	u, _ := st.store.GetUserByEmail(context.Background(), "ver@example.com")
+	tn, _ := st.store.GetTenantByOwner(context.Background(), u.ID)
+	if c := sendStripeEvent(t, st, "evt_v1", "checkout.session.completed",
+		fmt.Sprintf(`{"client_reference_id":%q,"customer":"cus_v","subscription":"sub_v","payment_status":"paid"}`, tn.ID)); c != 200 {
+		t.Fatalf("webhook: %d", c)
+	}
+	if len(versions) != 2 || versions[0] != StripeAPIVersion || versions[1] != StripeAPIVersion {
+		t.Fatalf("Stripe-Version not pinned on every call: %q", versions)
+	}
+	sub, err := st.store.GetSubscriptionByTenant(context.Background(), tn.ID)
+	if err != nil || sub.CurrentPeriodEnd == nil || sub.CurrentPeriodEnd.Unix() != 1767312000 {
+		t.Fatalf("basil period not stored: %+v err=%v", sub, err)
+	}
+}

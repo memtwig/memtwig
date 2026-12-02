@@ -3,6 +3,7 @@ package cloud
 import (
 	"container/list"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -207,4 +208,56 @@ func remoteHost(remoteAddr string) string {
 		return host
 	}
 	return remoteAddr
+}
+
+// Global caps on outward-facing side effects, independent of any per-IP key (Ugo re-review-3 #1).
+const (
+	DefaultMaxLoginMailsPerHour = 200
+	DefaultMaxDCRPerHour        = 100
+)
+
+// GlobalCap is a fixed-window counter shared by every caller: once limit hits are
+// recorded in the window, Allow refuses until the window resets. It lives outside the
+// per-key bucket map so eviction can never reset it.
+type GlobalCap struct {
+	mu      sync.Mutex
+	name    string
+	limit   int
+	window  time.Duration
+	now     func() time.Time
+	count   int
+	resetAt time.Time
+	alerted bool
+}
+
+// NewGlobalCap returns a cap of limit hits per window; limit <= 0 disables it.
+func NewGlobalCap(name string, limit int, window time.Duration, nowFn func() time.Time) *GlobalCap {
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	return &GlobalCap{name: name, limit: limit, window: window, now: nowFn}
+}
+
+// Allow records one hit and reports whether it is within the cap. The first refusal in
+// a window is logged at alert level so the operator sees floods (mail quota, DCR rows).
+func (g *GlobalCap) Allow() bool {
+	if g == nil || g.limit <= 0 || g.window <= 0 {
+		return true
+	}
+	now := g.now().UTC()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.resetAt.After(now) {
+		g.count, g.resetAt, g.alerted = 0, now.Add(g.window), false
+	}
+	if g.count >= g.limit {
+		if !g.alerted {
+			g.alerted = true
+			log.Printf("[cloud-alert] global cap %s reached: %d per %s, refusing until %s",
+				g.name, g.limit, g.window, g.resetAt.Format(time.RFC3339))
+		}
+		return false
+	}
+	g.count++
+	return true
 }
