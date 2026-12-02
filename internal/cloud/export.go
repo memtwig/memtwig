@@ -115,10 +115,12 @@ func (m *TenantManager) RevertLastCuratorCommit(ctx context.Context, tenantID st
 func (m *TenantManager) RevertCuratorCommit(ctx context.Context, tenantID, targetSHA string) (string, error) {
 	var revertSHA string
 	err := m.WithTenant(ctx, tenantID, TenantOptions{}, func(tc *TenantContext) error {
-		// A revert interrupted by a process crash leaves sequencer state behind; clear it first.
+		// A crash mid-revert is rolled back when the tenant is opened (recoverInterruptedRevert),
+		// before any write. State still here means an abort failed in this process and notes may
+		// have been written since: forget the sequencer state, never reset the working tree.
 		if _, err := os.Stat(filepath.Join(tc.GitDir, "REVERT_HEAD")); err == nil {
 			_ = clearStaleGitLocks(tc.GitDir)
-			_, _ = runGit(ctx, tc.GitDir, tc.VaultDir, "revert", "--abort")
+			_, _ = runGit(ctx, tc.GitDir, tc.VaultDir, "revert", "--quit")
 		}
 		// Commit pending user changes before reverting so user notes survive and git working tree is clean.
 		if _, err := gitCommitAll(ctx, tc.GitDir, tc.VaultDir, "user: snapshot before revert"); err != nil {
@@ -141,7 +143,9 @@ func (m *TenantManager) RevertCuratorCommit(ctx context.Context, tenantID, targe
 		}
 
 		if _, err := runGit(ctx, tc.GitDir, tc.VaultDir, "revert", "--no-edit", "--no-gpg-sign", shaToRevert); err != nil {
-			_, _ = runGit(ctx, tc.GitDir, tc.VaultDir, "revert", "--abort")
+			if _, aErr := runGit(ctx, tc.GitDir, tc.VaultDir, "revert", "--abort"); aErr != nil {
+				_, _ = runGit(ctx, tc.GitDir, tc.VaultDir, "revert", "--quit")
+			}
 			return fmt.Errorf("%w: %s: %v", ErrRevertConflict, shaToRevert, err)
 		}
 		sha, err := runGit(ctx, tc.GitDir, tc.VaultDir, "rev-parse", "HEAD")

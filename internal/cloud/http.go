@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/memtwig/memtwig/internal/config"
+	"github.com/memtwig/memtwig/internal/embed"
 	"github.com/memtwig/memtwig/internal/mcp"
 )
 
@@ -189,13 +191,17 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 	}
 	_ = json.Unmarshal(body, &envelope)
 
-	var toolName string
+	var toolName, searchQuery string
 	if envelope.Method == "tools/call" {
 		var toolParams struct {
-			Name string `json:"name"`
+			Name      string `json:"name"`
+			Arguments struct {
+				Query string `json:"query"`
+			} `json:"arguments"`
 		}
 		if json.Unmarshal(envelope.Params, &toolParams) == nil {
 			toolName = toolParams.Name
+			searchQuery = toolParams.Arguments.Query
 		}
 	}
 
@@ -217,12 +223,31 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 	var usedBytes int64
 	var quotaExceeded bool
 
+	// Embed the memory_search query before taking the tenant lock: a slow provider must not
+	// hold the lock (Vera V3). Short timeout, BM25 fallback on failure.
+	queryEmb := h.tenants.EmbeddingsConfig()
+	var queryVec []float32
+	var queryEmbedFailed bool
+	if toolName == "memory_search" && strings.TrimSpace(searchQuery) != "" && queryEmb.Provider != "" && queryEmb.Provider != "none" {
+		queryVec, queryEmbedFailed = h.embedQuery(r.Context(), p.TenantID, queryEmb, searchQuery)
+	}
+
 	err = h.tenants.WithTenant(r.Context(), p.TenantID, TenantOptions{ReadOnly: p.ReadOnly}, func(tc *TenantContext) error {
 		if !p.ReadOnly && isWriteMCPTool(toolName) && h.maxTenantBytes > 0 {
 			curBytes, bErr := TenantStorageBytes(tc.RootDir)
 			if bErr != nil {
 				// Fail closed: an unmeasurable tenant must not bypass the quota.
 				return fmt.Errorf("measure tenant storage: %w", bErr)
+			}
+			if curBytes+int64(len(body)) > h.maxTenantBytes {
+				// Pack loose git objects before refusing: history is part of the quota (R4).
+				if ran, gcErr := compactTenantGit(r.Context(), tc.GitDir, tc.VaultDir); gcErr != nil {
+					log.Printf("[cloud-mcp] tenant=%s git gc: %v", p.TenantID, gcErr)
+				} else if ran {
+					if curBytes, bErr = TenantStorageBytes(tc.RootDir); bErr != nil {
+						return fmt.Errorf("measure tenant storage: %w", bErr)
+					}
+				}
 			}
 			if curBytes+int64(len(body)) > h.maxTenantBytes {
 				quotaExceeded = true
@@ -237,8 +262,10 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 			Version: h.version,
 			Profile: mcp.ProfileCloud,
 		}
-		if qe := h.tenants.EmbeddingsConfig(); qe.Provider != "" && qe.Provider != "none" {
-			srv.QueryEmbeddings = &qe
+		if queryEmb.Provider != "" && queryEmb.Provider != "none" {
+			srv.QueryEmbeddings = &queryEmb
+			srv.QueryVector = queryVec
+			srv.QueryEmbedFailed = queryEmbedFailed
 		}
 		var hErr error
 		respBytes, isNotif, hErr = srv.HandleMessage(r.Context(), body)
@@ -411,4 +438,19 @@ func (h *MCPHandler) writeJSONError(w http.ResponseWriter, status int, msg strin
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+const queryEmbedTimeout = 3 * time.Second
+
+// embedQuery embeds one search query with the cloud provider, bounded by queryEmbedTimeout.
+// Provider errors are logged server-side only.
+func (h *MCPHandler) embedQuery(ctx context.Context, tenantID string, cfg config.EmbeddingsConfig, query string) ([]float32, bool) {
+	ctx, cancel := context.WithTimeout(ctx, queryEmbedTimeout)
+	defer cancel()
+	vecs, err := embed.New(cfg).Embed(ctx, []string{query})
+	if err != nil || len(vecs) != 1 || len(vecs[0]) == 0 {
+		log.Printf("[cloud-mcp] tenant=%s query embedding failed: %v", tenantID, err)
+		return nil, true
+	}
+	return vecs[0], false
 }

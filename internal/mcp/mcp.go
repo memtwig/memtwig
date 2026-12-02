@@ -42,6 +42,10 @@ type Server struct {
 	// Cfg keeps Provider="none" for request-path indexing (cloud: vectors come from the
 	// async embed worker, the query still needs the same model to use them).
 	QueryEmbeddings *config.EmbeddingsConfig
+	// QueryVector is the memory_search query embedding computed by the caller outside any
+	// tenant lock; QueryEmbedFailed means that call failed and search must stay on BM25.
+	QueryVector      []float32
+	QueryEmbedFailed bool
 }
 
 type rpcRequest struct {
@@ -289,10 +293,17 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			searchCfg = &cp
 		}
 		results, warn, err := search.Query(ctx, s.Store, searchCfg, active, q, search.Options{
-			TopK: intArg("limit", s.Cfg.Retrieval.DefaultTopK),
+			TopK:        intArg("limit", s.Cfg.Retrieval.DefaultTopK),
+			QueryVector: s.QueryVector,
+			// With QueryEmbeddings the vector must come precomputed: never call the provider here.
+			NoVectors: s.QueryEmbedFailed || (s.QueryEmbeddings != nil && len(s.QueryVector) == 0),
 		})
 		if err != nil {
 			return err.Error(), true
+		}
+		if s.Profile == ProfileCloud && (warn != "" || s.QueryEmbedFailed) {
+			// Never pass raw provider errors (endpoint URL, account id) to the client.
+			warn = "semantic search unavailable, falling back to keyword search"
 		}
 		payload := map[string]any{"results": results}
 		if warn != "" {

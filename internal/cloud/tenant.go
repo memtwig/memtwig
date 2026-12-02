@@ -249,6 +249,9 @@ func (m *TenantManager) acquireEntry(ctx context.Context, tenantID, rootDir, vau
 	if err := ensureGitRepo(ctx, gitDir, vaultDir); err != nil {
 		return nil, fmt.Errorf("init tenant git: %w", err)
 	}
+	if err := recoverInterruptedRevert(ctx, gitDir, vaultDir); err != nil {
+		return nil, err
+	}
 	st, err := index.Open(dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("open tenant index: %w", err)
@@ -517,10 +520,73 @@ func gitCommitAll(ctx context.Context, gitDir, vaultDir, message string) (string
 	return strings.TrimSpace(sha), nil
 }
 
+// compactTenantGit runs gitGCPrune only when the repository holds loose or garbage objects,
+// so a tenant that stays over quota does not pay a full gc on every rejected write.
+func compactTenantGit(ctx context.Context, gitDir, vaultDir string) (bool, error) {
+	out, err := runGit(ctx, gitDir, vaultDir, "count-objects", "-v")
+	if err != nil {
+		return false, err
+	}
+	dirty := false
+	for _, line := range strings.Split(out, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), ": ")
+		if !ok || v == "0" {
+			continue
+		}
+		switch k {
+		case "count", "prune-packable", "garbage":
+			dirty = true
+		}
+	}
+	if !dirty {
+		return false, nil
+	}
+	return true, gitGCPrune(ctx, gitDir, vaultDir)
+}
+
+// gitGCPrune repacks the tenant repository and drops unreachable objects now, so deleted
+// notes stop counting against the quota once nothing references them. Caller holds the
+// tenant lock; runs synchronously.
+func gitGCPrune(ctx context.Context, gitDir, vaultDir string) error {
+	if err := clearStaleGitLocks(gitDir); err != nil {
+		return err
+	}
+	if _, err := runGit(ctx, gitDir, vaultDir, "reflog", "expire", "--expire=now", "--all"); err != nil {
+		return err
+	}
+	_, err := runGit(ctx, gitDir, vaultDir, "gc", "--prune=now", "--quiet")
+	return err
+}
+
+// recoverInterruptedRevert clears revert state left by a process that died mid-revert. It
+// runs when a tenant is first opened in this process, before any write can touch the vault,
+// so aborting cannot roll back notes written after the crash (Ugo, export.go revert).
+func recoverInterruptedRevert(ctx context.Context, gitDir, vaultDir string) error {
+	if _, err := os.Stat(filepath.Join(gitDir, "REVERT_HEAD")); err != nil {
+		if _, sErr := os.Stat(filepath.Join(gitDir, "sequencer")); sErr != nil {
+			return nil
+		}
+	}
+	if err := clearStaleGitLocks(gitDir); err != nil {
+		return err
+	}
+	if _, err := runGit(ctx, gitDir, vaultDir, "revert", "--abort"); err != nil {
+		// Never leave the tenant stuck: forget the sequencer state, keep the working tree.
+		if _, qErr := runGit(ctx, gitDir, vaultDir, "revert", "--quit"); qErr != nil {
+			return fmt.Errorf("recover interrupted revert: %v; %w", err, qErr)
+		}
+	}
+	return nil
+}
+
 func runGit(ctx context.Context, gitDir, vaultDir string, args ...string) (string, error) {
 	fullArgs := append([]string{
 		"-c", "core.fsmonitor=false",
 		"-c", "core.hooksPath=/dev/null",
+		// No detached auto gc/maintenance: it would outlive runGit, run outside the tenant
+		// lock and hold ref locks that clearStaleGitLocks then deletes (Vera V2).
+		"-c", "gc.autoDetach=false",
+		"-c", "maintenance.autoDetach=false",
 		"--git-dir=" + gitDir,
 		"--work-tree=" + vaultDir,
 	}, args...)

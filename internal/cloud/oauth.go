@@ -928,7 +928,7 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", consentCSP(redirectURI))
 		_ = consentTmpl.Execute(w, map[string]string{
 			"ClientName":    nonEmpty(client.ClientName, client.ClientID),
 			"RedirectHost":  redirHost,
@@ -1215,4 +1215,17 @@ func writeOAuthError(w http.ResponseWriter, status int, code, desc string) {
 		"error":             code,
 		"error_description": desc,
 	})
+}
+
+// consentCSP builds the consent page CSP. Approve/Deny POST to /oauth/authorize and the
+// server answers 302 to the (already allowlisted) redirect_uri; Chrome applies form-action
+// to that redirect too, so the redirect origin must be listed or the chat connector never
+// reaches its callback (Vera V1).
+func consentCSP(redirectURI string) string {
+	formAction := "'self'"
+	if ru, err := url.Parse(redirectURI); err == nil && (ru.Scheme == "https" || ru.Scheme == "http") && ru.Host != "" &&
+		!strings.ContainsAny(ru.Host, " ;,'\"\t\r\n") {
+		formAction += " " + ru.Scheme + "://" + ru.Host
+	}
+	return "default-src 'none'; style-src 'unsafe-inline'; form-action " + formAction + "; frame-ancestors 'none'"
 }
