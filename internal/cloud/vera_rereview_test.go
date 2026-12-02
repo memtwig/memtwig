@@ -251,6 +251,25 @@ func TestRegression_VeraLoginPageResumesOAuth(t *testing.T) {
 		!strings.Contains(rec.Body.String(), "Enter a valid email address.") {
 		t.Fatalf("form invalid email: %d %q %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 	}
+	// The error page keeps a safe redirect and drops an unsafe one.
+	for _, c := range []struct {
+		redirect string
+		want     string
+	}{
+		{next, `value="/oauth/authorize?client_id=cli_x&amp;response_type=code"`},
+		{"https://evil.example/cb", `name="redirect" value=""`},
+		{"//evil.example/cb", `name="redirect" value=""`},
+	} {
+		badR := url.Values{"email": {"not-an-email"}, "redirect": {c.redirect}}
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/auth/magic-link/request", strings.NewReader(badR.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "https://mcp.memtwig.com")
+		rec = httptest.NewRecorder()
+		st.server.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), c.want) || strings.Contains(rec.Body.String(), "evil.example") {
+			t.Fatalf("error page redirect for %q: %d %s", c.redirect, rec.Code, rec.Body.String())
+		}
+	}
 	for i := 0; i < 3; i++ { // same email: 1 already sent above, limit is 3 per 15 min
 		req = httptest.NewRequest(http.MethodPost, "/api/v1/auth/magic-link/request", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

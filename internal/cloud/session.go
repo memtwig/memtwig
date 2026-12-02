@@ -228,9 +228,15 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 	// The /login page posts a plain HTML form; API clients post JSON. Form users get an
 	// HTML page with a readable message instead of a raw JSON error.
 	isForm := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
+	var req struct {
+		Email    string `json:"email"`
+		Purpose  string `json:"purpose"`
+		Redirect string `json:"redirect"`
+	}
 	fail := func(status int, code string) {
 		if isForm {
-			writeLoginPage(w, status, loginPageData{Error: loginErrorMessage(code)})
+			// Keep the OAuth resume path so a retry from the error page still returns to authorize.
+			writeLoginPage(w, status, loginPageData{Error: loginErrorMessage(code), Redirect: ValidateSafeRedirect(req.Redirect)})
 			return
 		}
 		writeJSONError(w, status, code)
@@ -244,11 +250,6 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	var req struct {
-		Email    string `json:"email"`
-		Purpose  string `json:"purpose"`
-		Redirect string `json:"redirect"`
-	}
 	if isForm {
 		if !m.CheckOrigin(r) {
 			fail(http.StatusForbidden, "origin_not_allowed")
