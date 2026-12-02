@@ -118,26 +118,32 @@ func (p *WorkerPool) OnTenantMutated(ctx context.Context, tenantID string) {
 	}
 }
 
+// EnqueueCurateJob enqueues a deduplicated curate job for a single tenant.
+// Returns true if a new job was enqueued, false if one is already queued.
+func (p *WorkerPool) EnqueueCurateJob(ctx context.Context, tenantID string) (bool, error) {
+	now := p.now().UTC()
+	return p.store.EnqueueJob(ctx, Job{
+		ID:          randomID("job"),
+		TenantID:    tenantID,
+		Kind:        "curate",
+		Status:      "queued",
+		MaxAttempts: 3,
+		RunAfter:    now,
+		DedupeKey:   "curate:" + tenantID,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	})
+}
+
 // EnqueueDirtyCurateJobs enqueues deduplicated curate jobs only for active tenants with dirty_since set.
 func (p *WorkerPool) EnqueueDirtyCurateJobs(ctx context.Context) (int, error) {
 	tenants, err := p.store.ListDirtyActiveTenants(ctx)
 	if err != nil {
 		return 0, err
 	}
-	now := p.now().UTC()
 	enqueued := 0
 	for _, t := range tenants {
-		ok, err := p.store.EnqueueJob(ctx, Job{
-			ID:          randomID("job"),
-			TenantID:    t.ID,
-			Kind:        "curate",
-			Status:      "queued",
-			MaxAttempts: 3,
-			RunAfter:    now,
-			DedupeKey:   "curate:" + t.ID,
-			CreatedAt:   now,
-			UpdatedAt:   now,
-		})
+		ok, err := p.EnqueueCurateJob(ctx, t.ID)
 		if err != nil {
 			return enqueued, err
 		}

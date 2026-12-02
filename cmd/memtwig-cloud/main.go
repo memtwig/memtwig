@@ -219,7 +219,9 @@ func main() {
 		OAuth:          oauthSrv,
 		Billing:        billing,
 		Workers:        workers,
+		RateLimiter:    rl,
 		MaxTenantBytes: maxTenantBytes,
+		ActiveStubs:    stubFlags.Active(),
 		Version:        version,
 	})
 	if err != nil {

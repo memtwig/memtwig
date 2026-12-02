@@ -17,23 +17,29 @@ type ServerConfig struct {
 	OAuth          *OAuthServer
 	Billing        *BillingService
 	Workers        *WorkerPool
+	RateLimiter    *RateLimiter
 	MaxTenantBytes int64
+	ActiveStubs    []string
 	Version        string
 	Now            func() time.Time
 }
 
 // CloudServer wires all Memtwig Cloud HTTP routes: MCP Streamable HTTP, OAuth 2.1,
-// Passkey WebAuthn + Magic Links, Stripe Billing, Export ZIP, Curator runs/revert, and health probes.
+// Passkey WebAuthn + Magic Links, Stripe Billing, Panel REST API, Export ZIP, Curator runs/revert, SPA UI, and health probes.
 type CloudServer struct {
-	store    ControlPlaneStore
-	tenants  *TenantManager
-	sessions *SessionManager
-	passkeys *PasskeyService
-	oauth    *OAuthServer
-	billing  *BillingService
-	workers  *WorkerPool
-	mcp      *MCPHandler
-	mux      *http.ServeMux
+	store          ControlPlaneStore
+	tenants        *TenantManager
+	sessions       *SessionManager
+	passkeys       *PasskeyService
+	oauth          *OAuthServer
+	billing        *BillingService
+	workers        *WorkerPool
+	rl             *RateLimiter
+	maxTenantBytes int64
+	activeStubs    []string
+	now            func() time.Time
+	mcp            *MCPHandler
+	mux            *http.ServeMux
 }
 
 func NewCloudServer(cfg ServerConfig) (*CloudServer, error) {
@@ -64,16 +70,30 @@ func NewCloudServer(cfg ServerConfig) (*CloudServer, error) {
 		return nil, err
 	}
 
+	nowFn := cfg.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	rl := cfg.RateLimiter
+	if rl == nil {
+		rl = NewRateLimiter(nowFn)
+	}
+	activeStubs := append([]string(nil), cfg.ActiveStubs...)
+
 	s := &CloudServer{
-		store:    cfg.Store,
-		tenants:  cfg.Tenants,
-		sessions: cfg.Sessions,
-		passkeys: cfg.Passkeys,
-		oauth:    cfg.OAuth,
-		billing:  cfg.Billing,
-		workers:  cfg.Workers,
-		mcp:      mcpHandler,
-		mux:      http.NewServeMux(),
+		store:          cfg.Store,
+		tenants:        cfg.Tenants,
+		sessions:       cfg.Sessions,
+		passkeys:       cfg.Passkeys,
+		oauth:          cfg.OAuth,
+		billing:        cfg.Billing,
+		workers:        cfg.Workers,
+		rl:             rl,
+		maxTenantBytes: cfg.MaxTenantBytes,
+		activeStubs:    activeStubs,
+		now:            nowFn,
+		mcp:            mcpHandler,
+		mux:            http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s, nil
@@ -107,7 +127,7 @@ func (s *CloudServer) registerRoutes() {
 		s.mux.HandleFunc("/api/v1/auth/magic-link/verify", s.sessions.HandleMagicLinkVerify)
 		s.mux.HandleFunc("/api/v1/auth/logout", s.sessions.HandleLogout)
 		s.mux.HandleFunc("/api/v1/auth/revoke-all", s.sessions.HandleRevokeAll)
-		s.mux.HandleFunc("/api/v1/auth/me", s.sessions.HandleMe)
+		s.mux.HandleFunc("/api/v1/auth/me", s.handleAuthMe)
 		s.mux.HandleFunc("/login", s.sessions.HandleLoginPage)
 	}
 
@@ -132,10 +152,20 @@ func (s *CloudServer) registerRoutes() {
 		}
 	}
 
+	// Panel REST API (notes, search, graph)
+	s.mux.HandleFunc("/api/v1/notes", s.handleNotes)
+	s.mux.HandleFunc("/api/v1/note", s.handleNote)
+	s.mux.HandleFunc("/api/v1/search", s.handleSearch)
+	s.mux.HandleFunc("/api/v1/graph", s.handleGraph)
+
 	// Vault export & curator controls
 	s.mux.HandleFunc("/api/v1/export.zip", s.handleExportZIP)
 	s.mux.HandleFunc("/api/v1/curator/revert", s.handleCuratorRevert)
 	s.mux.HandleFunc("/api/v1/curator/runs", s.handleCuratorRuns)
+	s.mux.HandleFunc("/api/v1/curator/run", s.handleCuratorRun)
+
+	// Embedded Cloud Panel SPA (catch-all for GET/HEAD app routes; JSON 404 for unknown /api/*)
+	s.mux.HandleFunc("/", s.handleWebUI)
 }
 
 func (s *CloudServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
