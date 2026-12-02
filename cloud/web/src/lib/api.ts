@@ -1,0 +1,215 @@
+// Typed client for the Memtwig Cloud panel API (contract: OpenBot/Shared/memtwig/cloud-panel-api-contract.md).
+// Same-origin only: the session cookie travels automatically and the browser sets Origin on mutations.
+
+export type User = {
+  id: string;
+  email: string;
+  display_name?: string;
+  email_verified_at?: string | null;
+  created_at?: string;
+};
+
+export type Tenant = {
+  id: string;
+  slug: string;
+  plan: string;
+  status: string;
+  trial_started_at?: string | null;
+  trial_ends_at?: string | null;
+  storage_bytes?: number;
+};
+
+export type Me = {
+  user: User;
+  tenant: Tenant;
+  passkeys_count: number;
+  mcp_url: string;
+  is_read_only: boolean;
+  subscription: {
+    plan: string;
+    status: string;
+    current_period_end: string | null;
+    has_customer: boolean;
+  };
+  storage: { used_bytes: number; max_bytes: number };
+  billing_stub: boolean;
+  stub_mode: boolean;
+  active_stubs: string[];
+};
+
+export type NoteSummary = {
+  path: string;
+  title: string;
+  status: string;
+  updated: string;
+  folder: string;
+  size_bytes: number;
+  excerpt: string;
+};
+
+export type Note = {
+  path: string;
+  title: string;
+  content: string;
+  status: string;
+  updated: string;
+  size_bytes: number;
+};
+
+export type SearchResult = {
+  vault: string;
+  path: string;
+  title: string;
+  status: string;
+  updated: string;
+  score: number;
+  snippet: string;
+};
+
+export type SearchResponse = { query: string; results: SearchResult[]; warning?: string };
+
+export type GraphNode = {
+  id: string;
+  kind: "note";
+  label: string;
+  path: string;
+  folder: string;
+  status: string;
+  size_bytes: number;
+};
+
+export type GraphEdge = { source: string; target: string; kind: "link" | "decision" };
+
+export type Graph = { nodes: GraphNode[]; edges: GraphEdge[] };
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string) {
+    super(code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+type Listener = () => void;
+const unauthorizedListeners = new Set<Listener>();
+
+/** Fired when any call returns 401, so the app can drop back to the sign-in screen. */
+export function onUnauthorized(fn: Listener) {
+  unauthorizedListeners.add(fn);
+  return () => {
+    unauthorizedListeners.delete(fn);
+  };
+}
+
+async function request<T>(
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  url: string,
+  body?: unknown,
+  opts: { quiet401?: boolean; headers?: Record<string, string>; rawBody?: string } = {},
+): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json", ...opts.headers };
+  let payload: string | undefined;
+  if (opts.rawBody !== undefined) {
+    payload = opts.rawBody;
+    headers["Content-Type"] = "application/json";
+  } else if (body !== undefined) {
+    payload = JSON.stringify(body);
+    headers["Content-Type"] = "application/json";
+  }
+  let res: Response;
+  try {
+    res = await fetch(url, { method, headers, body: payload, credentials: "same-origin" });
+  } catch {
+    throw new ApiError(0, "network_error");
+  }
+  if (res.status === 401 && !opts.quiet401) {
+    unauthorizedListeners.forEach((fn) => fn());
+  }
+  const text = await res.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  if (!res.ok) {
+    const code =
+      data && typeof data === "object" && "error" in data && typeof (data as { error: unknown }).error === "string"
+        ? (data as { error: string }).error
+        : `http_${res.status}`;
+    throw new ApiError(res.status, code);
+  }
+  return data as T;
+}
+
+export const api = {
+  me: () => request<Me>("GET", "/api/v1/auth/me", undefined, { quiet401: true }),
+  logout: () => request<{ status: string }>("POST", "/api/v1/auth/logout"),
+  requestMagicLink: (email: string) =>
+    request<{ status: string }>("POST", "/api/v1/auth/magic-link/request", { email, purpose: "login", redirect: "/" }, { quiet401: true }),
+  passkeyLoginBegin: (email?: string) =>
+    request<{ challenge_id: string; options: unknown }>(
+      "POST",
+      "/api/v1/auth/passkey/login/begin",
+      email ? { email } : {},
+      { quiet401: true },
+    ),
+  // The server reads the challenge id from this header and the raw assertion JSON from the body.
+  passkeyLoginFinish: (challengeId: string, credentialJSON: string) =>
+    request<{ user: User; tenant: Tenant }>("POST", "/api/v1/auth/passkey/login/finish", undefined, {
+      quiet401: true,
+      headers: { "X-WebAuthn-Challenge-Id": challengeId },
+      rawBody: credentialJSON,
+    }),
+
+  notes: () => request<{ notes: NoteSummary[] }>("GET", "/api/v1/notes"),
+  note: (path: string) => request<Note>("GET", `/api/v1/note?path=${encodeURIComponent(path)}`),
+  saveNote: (path: string, content: string) => request<Note>("PUT", "/api/v1/note", { path, content }),
+  deleteNote: (path: string) =>
+    request<{ status: string; path: string }>("DELETE", `/api/v1/note?path=${encodeURIComponent(path)}`),
+  search: (q: string, n = 20) =>
+    request<SearchResponse>("GET", `/api/v1/search?q=${encodeURIComponent(q)}&n=${n}`),
+  graph: () => request<Graph>("GET", "/api/v1/graph"),
+};
+
+/** Human copy for API error codes. Dry and short, no raw provider text. */
+export function errorMessage(err: unknown): string {
+  const code = err instanceof ApiError ? err.code : "unknown";
+  switch (code) {
+    case "network_error":
+      return "Can't reach Memtwig Cloud. Check your connection and try again.";
+    case "invalid_email":
+      return "Enter a valid email address.";
+    case "rate_limited":
+    case "rate_limit_exceeded":
+      return "Too many attempts. Wait a few minutes and try again.";
+    case "mail_delivery_failed":
+      return "We couldn't send the email. Try again in a moment.";
+    case "beta_capacity_reached":
+      return "The closed beta is full right now.";
+    case "origin_not_allowed":
+      return "Request blocked. Reload the page and try again.";
+    case "write_permission_required":
+      return "Your workspace is read-only. Notes can be read and exported, not changed.";
+    case "quota_exceeded":
+      return "Storage is full. Delete notes or upgrade to save this change.";
+    case "invalid_path":
+      return "That note path isn't valid. Use letters, numbers, dashes and folders, ending in .md.";
+    case "not_found":
+      return "This note no longer exists.";
+    case "invalid_credentials":
+      return "No passkey found for this account. Use an email link instead.";
+    case "invalid_or_expired_challenge":
+      return "The passkey request expired. Try again.";
+    case "tenant_suspended":
+      return "This workspace is suspended.";
+    case "query_required":
+      return "Type something to search.";
+    default:
+      return "Something went wrong. Try again.";
+  }
+}

@@ -1,0 +1,239 @@
+@import "@fontsource-variable/google-sans-flex";
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Same family and palette roots as Memtwig Studio (web/src/index.css), tuned for the Cloud panel:
+   obsidian surfaces, tonal layers instead of hairlines, radii 6-12 px. */
+@theme inline {
+  --font-sans: "Google Sans Flex Variable", "Google Sans Flex", ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  --radius-xs: 5px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-sidebar: var(--sidebar);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-subtle: var(--subtle);
+  --color-faint: var(--faint);
+  --color-brand: var(--brand);
+  --color-brand-soft: var(--brand-soft);
+}
+
+:root {
+  --background: #0a0a0c;
+  --foreground: #ededef;
+  --sidebar: #0d0d10;
+  --surface: #111114;
+  --raised: #17171b;
+  --card: #111114;
+  --card-foreground: #ededef;
+  --popover: #141418;
+  --popover-foreground: #ededef;
+  --primary: #ededef;
+  --primary-foreground: #0a0a0c;
+  --secondary: #1b1b20;
+  --secondary-foreground: #ededef;
+  --muted: #17171b;
+  --muted-foreground: #8b8b94;
+  --subtle: #a6a6ae;
+  --faint: #5f5f68;
+  --accent: #1d1d22;
+  --accent-foreground: #ededef;
+  --destructive: #f0604f;
+  --border: rgb(255 255 255 / 0.07);
+  --input: rgb(255 255 255 / 0.09);
+  --ring: rgb(88 204 125 / 0.55);
+  --brand: #58cc7d;
+  --brand-soft: rgb(88 204 125 / 0.12);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+  ::selection {
+    background: rgb(88 204 125 / 0.28);
+  }
+}
+
+/* Page transition (View Transitions API): only the content pane moves, sidebar stays still. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+::view-transition-old(panel-content) {
+  animation: vt-out 120ms cubic-bezier(0.3, 0, 0.8, 0.15) both;
+}
+::view-transition-new(panel-content) {
+  animation: vt-in 240ms cubic-bezier(0.05, 0.7, 0.1, 1) both;
+}
+@keyframes vt-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes vt-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(panel-content),
+  ::view-transition-new(panel-content) {
+    animation: none;
+  }
+}
+
+/* Note reader typography */
+.prose-note {
+  color: #d6d6da;
+  font-size: 0.96875rem;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.prose-note > * + * {
+  margin-top: 0.9em;
+}
+.prose-note h1,
+.prose-note h2,
+.prose-note h3,
+.prose-note h4 {
+  color: var(--foreground);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+.prose-note h1 {
+  font-size: 1.5rem;
+  margin-top: 1.6em;
+}
+.prose-note h2 {
+  font-size: 1.25rem;
+  margin-top: 1.7em;
+}
+.prose-note h3 {
+  font-size: 1.0625rem;
+  margin-top: 1.5em;
+}
+.prose-note h4 {
+  font-size: 1rem;
+  margin-top: 1.4em;
+}
+.prose-note > :first-child {
+  margin-top: 0;
+}
+.prose-note ul,
+.prose-note ol {
+  padding-left: 1.35em;
+}
+.prose-note ul {
+  list-style: disc;
+}
+.prose-note ol {
+  list-style: decimal;
+}
+.prose-note li + li {
+  margin-top: 0.3em;
+}
+.prose-note li::marker {
+  color: var(--faint);
+}
+.prose-note a {
+  color: #7ee09e;
+  text-decoration: underline;
+  text-decoration-color: rgb(88 204 125 / 0.35);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.prose-note a:hover {
+  text-decoration-color: rgb(88 204 125 / 0.8);
+}
+.prose-note strong {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.prose-note code {
+  background: var(--raised);
+  border-radius: 5px;
+  padding: 0.1em 0.38em;
+  font-size: 0.88em;
+  color: #ebc27e;
+}
+.prose-note pre {
+  background: var(--surface);
+  border-radius: 8px;
+  padding: 0.9rem 1rem;
+  overflow-x: auto;
+  font-size: 0.85rem;
+  line-height: 1.65;
+}
+.prose-note pre code {
+  background: none;
+  padding: 0;
+  color: #d4d4d8;
+}
+.prose-note blockquote {
+  border-left: 2px solid rgb(88 204 125 / 0.45);
+  padding-left: 1rem;
+  color: var(--subtle);
+}
+.prose-note hr {
+  border: 0;
+  height: 1px;
+  background: var(--border);
+  margin: 2em 0;
+}
+.prose-note table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  display: block;
+  overflow-x: auto;
+}
+.prose-note th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.prose-note th,
+.prose-note td {
+  padding: 0.45rem 0.75rem 0.45rem 0;
+}
+.prose-note input[type="checkbox"] {
+  accent-color: var(--brand);
+  margin-right: 0.4em;
+}
