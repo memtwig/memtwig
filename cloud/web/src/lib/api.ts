@@ -82,6 +82,30 @@ export type GraphEdge = { source: string; target: string; kind: "link" | "decisi
 
 export type Graph = { nodes: GraphNode[]; edges: GraphEdge[] };
 
+export type CuratorRun = {
+  id: string;
+  status: "running" | "completed" | "failed" | "reverted" | string;
+  started_at: string;
+  finished_at?: string | null;
+  commit_sha?: string;
+  reverted_by_sha?: string;
+  notes_touched: number;
+  proposals_opened: number;
+  summary_md?: string;
+  error_message?: string;
+  created_at: string;
+};
+
+export type Passkey = {
+  id: string;
+  label: string;
+  created_at: string;
+  last_used_at?: string | null;
+  backup_eligible?: boolean;
+};
+
+export type BillingPlan = "personal" | "personal_annual";
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -174,6 +198,35 @@ export const api = {
   search: (q: string, n = 20) =>
     request<SearchResponse>("GET", `/api/v1/search?q=${encodeURIComponent(q)}&n=${n}`),
   graph: () => request<Graph>("GET", "/api/v1/graph"),
+
+  curatorRuns: (limit = 20) => request<{ runs: CuratorRun[] }>("GET", `/api/v1/curator/runs?limit=${limit}`),
+  curatorRun: () => request<{ status: "queued" | "already_queued" }>("POST", "/api/v1/curator/run"),
+  curatorRevert: () =>
+    request<{ status: string; run_id: string; reverted_by_sha: string }>("POST", "/api/v1/curator/revert"),
+
+  checkout: (plan: BillingPlan) =>
+    request<{ session_id: string; url: string }>("POST", "/api/v1/billing/checkout", {
+      plan,
+      annual: plan === "personal_annual",
+    }),
+  portal: () => request<{ session_id: string; url: string }>("POST", "/api/v1/billing/portal"),
+
+  passkeys: () => request<{ passkeys: Passkey[] | null }>("GET", "/api/v1/auth/passkeys"),
+  passkeyRegisterBegin: () =>
+    request<{ challenge_id: string; options: unknown }>("POST", "/api/v1/auth/passkey/register/begin"),
+  // Same wire format as login/finish: challenge id and label in headers, raw attestation JSON as body.
+  passkeyRegisterFinish: (challengeId: string, label: string, credentialJSON: string) =>
+    request<{ credential: { id: string; label: string; created_at: string } }>(
+      "POST",
+      "/api/v1/auth/passkey/register/finish",
+      undefined,
+      {
+        headers: { "X-WebAuthn-Challenge-Id": challengeId, "X-WebAuthn-Label": label },
+        rawBody: credentialJSON,
+      },
+    ),
+  deletePasskey: (id: string) => request<{ deleted: string }>("DELETE", `/api/v1/auth/passkeys/${encodeURIComponent(id)}`),
+  revokeAll: () => request<{ status: string }>("POST", "/api/v1/auth/revoke-all"),
 };
 
 /** Human copy for API error codes. Dry and short, no raw provider text. */
@@ -186,7 +239,7 @@ export function errorMessage(err: unknown): string {
       return "Enter a valid email address.";
     case "rate_limited":
     case "rate_limit_exceeded":
-      return "Too many attempts. Wait a few minutes and try again.";
+      return "Too many requests. Wait a minute and try again.";
     case "mail_delivery_failed":
       return "We couldn't send the email. Try again in a moment.";
     case "beta_capacity_reached":
@@ -209,6 +262,26 @@ export function errorMessage(err: unknown): string {
       return "This workspace is suspended.";
     case "query_required":
       return "Type something to search.";
+    case "curator_unavailable":
+      return "The curator is unavailable right now. Try again later.";
+    case "no_curator_commit":
+      return "There is no curator run left to undo.";
+    case "revert_conflict":
+      return "This run can't be undone automatically because later edits touch the same notes.";
+    case "subscription_already_active":
+      return "You already have an active subscription. Use Manage billing to change it.";
+    case "billing_not_configured":
+      return "Billing isn't available yet. Try again later.";
+    case "no_stripe_customer":
+      return "No billing account yet. Subscribe first.";
+    case "reauth_required":
+      return "Adding a passkey needs a sign-in from the last 15 minutes. Sign out, sign in again, then retry.";
+    case "credential_already_registered":
+      return "This passkey is already registered.";
+    case "email_verification_required":
+      return "Confirm your email before adding a passkey.";
+    case "passkey_not_found":
+      return "This passkey no longer exists.";
     default:
       return "Something went wrong. Try again.";
   }

@@ -11,7 +11,6 @@ import {
 } from "@phosphor-icons/react";
 import { navigate, useLocation, type Section } from "@/lib/router";
 import { useWorkspace } from "@/lib/workspace";
-import { daysLeft } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { BrandMark } from "@/components/BrandMark";
 import { Button } from "@/components/ui/button";
@@ -25,8 +24,25 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { NotesView } from "@/views/NotesView";
-import { GraphPage } from "@/views/GraphPage";
-import { ConnectPage, CuratorPage, AccountPage } from "@/views/Placeholders";
+import { ConnectPage } from "@/views/ConnectPage";
+import { CuratorPage } from "@/views/CuratorPage";
+import { AccountPage } from "@/views/AccountPage";
+import { planLine } from "@/lib/plan";
+import { Skeleton } from "@/components/ui/skeleton";
+
+// The graph pulls in d3-force and the layout code: load it only when the Graph section opens.
+const GraphPage = React.lazy(() => import("@/views/GraphPage").then((m) => ({ default: m.GraphPage })));
+
+function GraphFallback() {
+  return (
+    <div className="flex h-full min-h-0 md:py-2 md:pr-2">
+      <div className="flex flex-1 flex-col bg-background p-5 pb-28 md:rounded-xl md:bg-surface md:pb-5">
+        <Skeleton className="h-7 w-32 bg-raised" />
+        <Skeleton className="mt-5 flex-1 rounded-lg bg-raised/50" />
+      </div>
+    </div>
+  );
+}
 import { useShortcut } from "@/lib/shortcuts";
 
 const NAV: Array<{ id: Section; label: string; icon: Icon }> = [
@@ -58,7 +74,11 @@ export function Shell() {
           style={{ viewTransitionName: "panel-content" }}
         >
           {loc.section === "notes" && <NotesView />}
-          {loc.section === "graph" && <GraphPage />}
+          {loc.section === "graph" && (
+            <React.Suspense fallback={<GraphFallback />}>
+              <GraphPage />
+            </React.Suspense>
+          )}
           {loc.section === "connect" && <ConnectPage />}
           {loc.section === "curator" && <CuratorPage />}
           {loc.section === "account" && <AccountPage />}
@@ -126,16 +146,6 @@ function Sidebar({ active }: { active: Section }) {
       </div>
     </aside>
   );
-}
-
-function planLine(me: ReturnType<typeof useWorkspace>["me"]): string {
-  if (me.is_read_only) return "Read-only";
-  const plan = me.subscription?.plan || me.tenant.plan;
-  if (plan === "trial") {
-    const d = daysLeft(me.tenant.trial_ends_at);
-    return d === null ? "Trial" : `Trial, ${d} ${d === 1 ? "day" : "days"} left`;
-  }
-  return plan ? plan[0].toUpperCase() + plan.slice(1) : "";
 }
 
 function StatusFlags({ compact }: { compact?: boolean }) {
@@ -236,4 +246,4 @@ function MobileNav({ active }: { active: Section }) {
   );
 }
 
-export { StatusFlags, planLine };
+export { StatusFlags };

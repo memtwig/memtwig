@@ -7,7 +7,10 @@ import { useWorkspace } from "@/lib/workspace";
 import { useShortcut } from "@/lib/shortcuts";
 import { formatBytes, formatDay, isMac, slugify } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { Markdown, splitTitle } from "@/components/Markdown";
+import { splitTitle } from "@/lib/notes";
+
+// react-markdown + remark-gfm are the heaviest part of the bundle: load them with the first note.
+const Markdown = React.lazy(() => import("@/components/Markdown").then((m) => ({ default: m.Markdown })));
 import { useShellUI } from "@/components/Shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -144,12 +147,14 @@ function Reader({ note }: { note: Note }) {
         <span className="tabular-nums">{formatBytes(note.size_bytes)}</span>
       </p>
       <div className="mt-8">
+        <React.Suspense fallback={<BodySkeleton />}>
         <Markdown
           raw={note.content}
           notes={list}
           fromPath={note.path}
           onOpenNote={(p) => navigate(`/notes?note=${encodeURIComponent(p)}`)}
         />
+        </React.Suspense>
       </div>
     </>
   );
@@ -237,6 +242,16 @@ function ReaderActions({ note, onEdit }: { note: Note; onEdit: () => void }) {
   );
 }
 
+function BodySkeleton() {
+  return (
+    <div className="space-y-3" aria-busy="true">
+      {[100, 94, 97, 60].map((w, i) => (
+        <Skeleton key={i} className="h-3.5 bg-raised/70" style={{ width: `${w}%` }} />
+      ))}
+    </div>
+  );
+}
+
 function ReaderSkeleton() {
   return (
     <div aria-busy="true" aria-label="Loading note">
@@ -293,10 +308,14 @@ function NoteEditor({ note, onDone }: { note: Note | null; onDone: (saved: Note 
     else bodyRef.current?.focus({ preventScroll: true });
   }, [isNew]);
 
-  // Unsaved edits: block in-app navigation and tab close.
+  // Unsaved edits: in-app navigation waits for the discard dialog, tab close gets the browser prompt.
+  const [pendingLeave, setPendingLeave] = React.useState<(() => void) | null>(null);
   React.useEffect(() => {
     if (!dirty) return;
-    setNavGuard(() => window.confirm("Discard unsaved changes?"));
+    setNavGuard((proceed) => {
+      setPendingLeave(() => proceed);
+      return false;
+    });
     const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => {
@@ -344,9 +363,19 @@ function NoteEditor({ note, onDone }: { note: Note | null; onDone: (saved: Note 
   }
 
   function cancel() {
-    if (dirty && !window.confirm("Discard unsaved changes?")) return;
+    if (dirty) {
+      setPendingLeave(() => () => onDone(null));
+      return;
+    }
     setNavGuard(null);
     onDone(null);
+  }
+
+  function discard() {
+    const proceed = pendingLeave;
+    setPendingLeave(null);
+    setNavGuard(null);
+    proceed?.();
   }
 
   useShortcut("mod+s", () => void save());
@@ -434,6 +463,20 @@ function NoteEditor({ note, onDone }: { note: Note | null; onDone: (saved: Note 
           />
         </div>
       </div>
+      <AlertDialog open={pendingLeave !== null} onOpenChange={(o) => !o && setPendingLeave(null)}>
+        <AlertDialogContent className="sm:max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
+            <AlertDialogDescription className="break-all">{isNew ? newPath : note!.path}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={discard}>
+              Discard
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

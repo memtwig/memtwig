@@ -11,7 +11,7 @@ type Workspace = {
   readOnly: boolean;
   notes: NotesState;
   reloadNotes: () => Promise<void>;
-  refreshMe: () => Promise<void>;
+  refreshMe: () => Promise<Me | null>;
   signOut: () => Promise<void>;
 };
 
@@ -40,18 +40,22 @@ export function WorkspaceProvider({
 
   const refreshMe = React.useCallback(async () => {
     try {
-      setMe(await api.me());
+      const next = await api.me();
+      setMe(next);
+      return next;
     } catch {
       /* 401 is handled globally */
+      return null;
     }
   }, []);
 
   const signOut = React.useCallback(async () => {
     try {
       await api.logout();
-    } finally {
-      onSignedOut();
+    } catch {
+      /* the session may already be gone (revoke-all); signing out locally is enough */
     }
+    onSignedOut();
   }, [onSignedOut]);
 
   React.useEffect(() => {

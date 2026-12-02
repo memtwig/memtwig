@@ -9,10 +9,21 @@ export const SECTIONS: Section[] = ["notes", "graph", "connect", "curator", "acc
 
 export type Location = { section: Section; params: URLSearchParams };
 
+// /billing is the Stripe (or stub) return URL: it renders the Account section.
+const ALIASES: Record<string, Section> = { billing: "account" };
+
+function sectionOf(pathname: string): Section {
+  const seg = pathname.replace(/^\/+/, "").split("/")[0];
+  if (SECTIONS.includes(seg as Section)) return seg as Section;
+  return ALIASES[seg] ?? "notes";
+}
+
 function parse(): Location {
-  const seg = window.location.pathname.replace(/^\/+/, "").split("/")[0] as Section;
-  const section = SECTIONS.includes(seg) ? seg : "notes";
-  return { section, params: new URLSearchParams(window.location.search) };
+  return { section: sectionOf(window.location.pathname), params: new URLSearchParams(window.location.search) };
+}
+
+export function currentPath(): string {
+  return window.location.pathname.replace(/^\/+/, "").split("/")[0];
 }
 
 const listeners = new Set<() => void>();
@@ -25,22 +36,29 @@ function emit() {
 
 window.addEventListener("popstate", emit);
 
-export type NavGuard = () => boolean;
+/**
+ * A guard returns true to let navigation through. Returning false holds it; the guard keeps
+ * `proceed` and calls it later (for example after a "Discard changes?" dialog).
+ */
+export type NavGuard = (proceed: () => void) => boolean;
 let guard: NavGuard | null = null;
-/** A guard returns false to cancel navigation (unsaved edits). */
 export function setNavGuard(fn: NavGuard | null) {
   guard = fn;
 }
 
 export function navigate(to: string, opts: { replace?: boolean } = {}) {
-  if (guard && !guard()) return;
+  if (guard && !guard(() => go(to, opts))) return;
+  go(to, opts);
+}
+
+function go(to: string, opts: { replace?: boolean }) {
   const prevSection = current.section;
   const apply = () => {
     if (opts.replace) window.history.replaceState(null, "", to);
     else window.history.pushState(null, "", to);
     emit();
   };
-  const nextSection = new URL(to, window.location.origin).pathname.replace(/^\/+/, "").split("/")[0];
+  const nextSection = sectionOf(new URL(to, window.location.origin).pathname);
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
   if (nextSection !== prevSection && doc.startViewTransition && !reduced) {
@@ -62,8 +80,8 @@ export function useLocation(): Location {
 
 /** Normalises "/" to "/notes" once at boot. */
 export function normaliseRoot() {
-  const seg = window.location.pathname.replace(/^\/+/, "").split("/")[0];
-  if (!SECTIONS.includes(seg as Section)) {
+  const seg = currentPath();
+  if (!SECTIONS.includes(seg as Section) && !(seg in ALIASES)) {
     window.history.replaceState(null, "", "/notes" + window.location.search);
     emit();
   }

@@ -63,3 +63,47 @@ export async function getAssertion(options: unknown): Promise<string> {
     },
   });
 }
+
+type CreationOptionsJSON = {
+  rp: PublicKeyCredentialRpEntity;
+  user: { id: string; name: string; displayName: string };
+  challenge: string;
+  pubKeyCredParams: PublicKeyCredentialParameters[];
+  timeout?: number;
+  excludeCredentials?: Array<{ type: "public-key"; id: string; transports?: AuthenticatorTransport[] }>;
+  authenticatorSelection?: AuthenticatorSelectionCriteria;
+  attestation?: AttestationConveyancePreference;
+  extensions?: AuthenticationExtensionsClientInputs;
+};
+
+/** Runs navigator.credentials.create with server options and returns the attestation as JSON text. */
+export async function createCredential(options: unknown): Promise<string> {
+  const wrapper = options as { publicKey?: CreationOptionsJSON };
+  const pk = wrapper.publicKey ?? (options as CreationOptionsJSON);
+  const publicKey: PublicKeyCredentialCreationOptions = {
+    rp: pk.rp,
+    user: { id: b64urlToBuf(pk.user.id), name: pk.user.name, displayName: pk.user.displayName },
+    challenge: b64urlToBuf(pk.challenge),
+    pubKeyCredParams: pk.pubKeyCredParams,
+    timeout: pk.timeout,
+    excludeCredentials: pk.excludeCredentials?.map((c) => ({ type: c.type, id: b64urlToBuf(c.id), transports: c.transports })),
+    authenticatorSelection: pk.authenticatorSelection,
+    attestation: pk.attestation,
+    extensions: pk.extensions,
+  };
+  const cred = (await navigator.credentials.create({ publicKey })) as PublicKeyCredential | null;
+  if (!cred) throw new DOMException("No credential", "NotAllowedError");
+  const resp = cred.response as AuthenticatorAttestationResponse;
+  return JSON.stringify({
+    id: cred.id,
+    rawId: bufToB64url(cred.rawId),
+    type: cred.type,
+    authenticatorAttachment: cred.authenticatorAttachment ?? undefined,
+    clientExtensionResults: cred.getClientExtensionResults(),
+    response: {
+      clientDataJSON: bufToB64url(resp.clientDataJSON),
+      attestationObject: bufToB64url(resp.attestationObject),
+      transports: typeof resp.getTransports === "function" ? resp.getTransports() : undefined,
+    },
+  });
+}

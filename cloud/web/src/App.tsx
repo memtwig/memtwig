@@ -63,7 +63,7 @@ export function App() {
           <Shell />
         </WorkspaceProvider>
       )}
-      <Toaster position="top-right" offset={{ top: 64, right: 16 }} mobileOffset={{ top: 72, right: 12, left: 12 }} />
+      <Toaster position="bottom-right" offset={{ bottom: 20, right: 20 }} mobileOffset={{ bottom: 92, left: 12, right: 12 }} />
     </TooltipProvider>
   );
 }
