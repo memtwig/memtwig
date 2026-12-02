@@ -94,6 +94,12 @@ func main() {
 	defer func() { _ = tenants.Close() }()
 
 	rl := cloud.NewRateLimiter(nil)
+	// Forwarding headers (CF-Connecting-IP, X-Forwarded-For) are honoured only from these
+	// CIDRs, e.g. the Traefik Docker network. Empty = key on RemoteAddr only.
+	if err := rl.SetTrustedProxies(splitCSV(os.Getenv("MEMTWIG_CLOUD_TRUSTED_PROXIES"))); err != nil {
+		log.Fatalf("invalid MEMTWIG_CLOUD_TRUSTED_PROXIES: %v", err)
+	}
+	rl.SetMaxBuckets(envInt("MEMTWIG_CLOUD_RATE_MAX_BUCKETS", cloud.DefaultMaxRateBuckets))
 
 	sessions, err := cloud.NewSessionManager(cloud.SessionManagerConfig{
 		Store:          store,

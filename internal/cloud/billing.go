@@ -189,6 +189,13 @@ func (b *BillingService) HandleCreateCheckout(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	existing, subErr := b.store.GetSubscriptionByTenant(r.Context(), t.ID)
+	if subErr == nil && existing.StripeSubscriptionID != "" && subscriptionBlocksCheckout(existing.Status) {
+		// Plan changes go through the billing portal; a second checkout would bill twice.
+		writeJSONError(w, http.StatusConflict, "subscription_already_active")
+		return
+	}
+
 	form := url.Values{}
 	form.Set("mode", "subscription")
 	form.Set("success_url", b.successURL)
@@ -201,8 +208,8 @@ func (b *BillingService) HandleCreateCheckout(w http.ResponseWriter, r *http.Req
 	form.Set("line_items[0][price]", priceID)
 	form.Set("line_items[0][quantity]", "1")
 
-	if sub, err := b.store.GetSubscriptionByTenant(r.Context(), t.ID); err == nil && sub.StripeCustomerID != "" {
-		form.Set("customer", sub.StripeCustomerID)
+	if subErr == nil && existing.StripeCustomerID != "" {
+		form.Set("customer", existing.StripeCustomerID)
 	} else {
 		form.Set("customer_email", u.Email)
 	}
@@ -211,7 +218,10 @@ func (b *BillingService) HandleCreateCheckout(w http.ResponseWriter, r *http.Req
 		ID  string `json:"id"`
 		URL string `json:"url"`
 	}
-	if err := b.stripePostForm(r.Context(), "/v1/checkout/sessions", form, &resp); err != nil {
+	// Same tenant + price within a 10-minute window reuses one Checkout Session
+	// (double click, two tabs), so it can be paid only once.
+	idemKey := fmt.Sprintf("memtwig-checkout-%s-%s-%d", t.ID, priceID, b.now().UTC().Unix()/600)
+	if err := b.stripePostForm(r.Context(), "/v1/checkout/sessions", form, &resp, idemKey); err != nil {
 		writeJSONError(w, http.StatusBadGateway, "stripe_checkout_failed")
 		return
 	}
@@ -258,7 +268,7 @@ func (b *BillingService) HandleCreatePortal(w http.ResponseWriter, r *http.Reque
 		ID  string `json:"id"`
 		URL string `json:"url"`
 	}
-	if err := b.stripePostForm(r.Context(), "/v1/billing_portal/sessions", form, &resp); err != nil {
+	if err := b.stripePostForm(r.Context(), "/v1/billing_portal/sessions", form, &resp, ""); err != nil {
 		writeJSONError(w, http.StatusBadGateway, "stripe_portal_failed")
 		return
 	}
@@ -268,13 +278,16 @@ func (b *BillingService) HandleCreatePortal(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-func (b *BillingService) stripePostForm(ctx context.Context, path string, form url.Values, out any) error {
+func (b *BillingService) stripePostForm(ctx context.Context, path string, form url.Values, out any, idempotencyKey string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.apiBase+path, strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+b.secretKey)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if idempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", idempotencyKey)
+	}
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
 		return err
@@ -430,6 +443,16 @@ func (b *BillingService) planForPrice(priceID string) string {
 	return "personal"
 }
 
+// subscriptionBlocksCheckout reports whether a stored subscription is live enough
+// that a new Checkout Session would create a second paid subscription.
+func subscriptionBlocksCheckout(status string) bool {
+	switch status {
+	case "active", "trialing", "past_due":
+		return true
+	}
+	return false
+}
+
 func normalizeSubscriptionStatus(status string) string {
 	switch status {
 	case "trialing", "active", "past_due", "canceled", "unpaid", "incomplete":
@@ -533,10 +556,13 @@ func (b *BillingService) processStripeEvent(ctx context.Context, eventType strin
 			obj.Status = "canceled"
 		}
 		// Re-read authoritative state from Stripe to guard against out-of-order delivery (Ugo A2).
+		// If the live read fails, error out so Stripe retries instead of trusting a possibly stale payload (Ugo R3).
 		if obj.ID != "" {
-			if live, err := b.getStripeSubscription(ctx, obj.ID); err == nil {
-				obj = live
+			live, err := b.getStripeSubscription(ctx, obj.ID)
+			if err != nil {
+				return fmt.Errorf("fetch live subscription on %s: %w", eventType, err)
 			}
+			obj = live
 		}
 
 		tenantID := strings.TrimSpace(obj.Metadata["tenant_id"])
@@ -591,7 +617,6 @@ func (b *BillingService) processStripeEvent(ctx context.Context, eventType strin
 		var obj struct {
 			Customer     string `json:"customer"`
 			Subscription string `json:"subscription"`
-			AttemptCount int    `json:"attempt_count"`
 		}
 		if err := json.Unmarshal(rawObj, &obj); err != nil {
 			return err
@@ -600,26 +625,23 @@ func (b *BillingService) processStripeEvent(ctx context.Context, eventType strin
 		if err != nil {
 			return errors.New("subscription not yet resolvable for invoice.payment_failed")
 		}
+		// Decide only from the live subscription: a late or retried payment_failed must not
+		// downgrade a tenant that Stripe now reports active. Stripe itself moves the
+		// subscription to unpaid/canceled when dunning is exhausted (Ugo R3).
 		if obj.Subscription != "" {
-			if live, err := b.getStripeSubscription(ctx, obj.Subscription); err == nil {
-				if err := b.applySubscriptionSnapshot(ctx, sub.TenantID, live, now); err != nil {
-					return err
-				}
-				if obj.AttemptCount >= 3 {
-					return b.store.UpdateTenantPlanStatus(ctx, sub.TenantID, "readonly", "readonly", nil, now)
-				}
-				return nil
+			live, err := b.getStripeSubscription(ctx, obj.Subscription)
+			if err != nil {
+				return fmt.Errorf("fetch live subscription on invoice.payment_failed: %w", err)
 			}
+			return b.applySubscriptionSnapshot(ctx, sub.TenantID, live, now)
+		}
+		// No subscription id on the invoice: record past_due only, never downgrade on attempt_count.
+		if sub.Status == "canceled" || sub.Status == "unpaid" {
+			return nil
 		}
 		sub.Status = "past_due"
 		sub.UpdatedAt = now
-		if err := b.store.UpsertSubscription(ctx, sub); err != nil {
-			return err
-		}
-		if obj.AttemptCount >= 3 {
-			return b.store.UpdateTenantPlanStatus(ctx, sub.TenantID, "readonly", "readonly", nil, now)
-		}
-		return nil
+		return b.store.UpsertSubscription(ctx, sub)
 
 	default:
 		return nil

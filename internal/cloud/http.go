@@ -219,7 +219,7 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 
 	err = h.tenants.WithTenant(r.Context(), p.TenantID, TenantOptions{ReadOnly: p.ReadOnly}, func(tc *TenantContext) error {
 		if !p.ReadOnly && isWriteMCPTool(toolName) && h.maxTenantBytes > 0 {
-			curBytes, bErr := TenantVaultBytes(tc.VaultDir)
+			curBytes, bErr := TenantStorageBytes(tc.RootDir)
 			if bErr == nil && curBytes+int64(len(body)) > h.maxTenantBytes {
 				quotaExceeded = true
 				return nil
@@ -240,7 +240,7 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 		}
 		if !isNotif && !p.ReadOnly && isMutatingMCPTool(toolName) {
 			mutated = true
-			if sz, bErr := TenantVaultBytes(tc.VaultDir); bErr == nil {
+			if sz, bErr := TenantStorageBytes(tc.RootDir); bErr == nil {
 				usedBytes = sz
 			}
 		}

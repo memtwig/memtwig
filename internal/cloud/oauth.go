@@ -400,7 +400,7 @@ func (s *OAuthServer) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-	if !s.rateLimiter.Allow("oauth:dcr:"+clientIP(r), 10, 15*time.Minute) {
+	if !s.rateLimiter.Allow("oauth:dcr:"+s.rateLimiter.ClientIP(r), 10, 15*time.Minute) {
 		writeOAuthError(w, http.StatusTooManyRequests, "rate_limit_exceeded", "too many client registrations")
 		return
 	}
@@ -595,7 +595,7 @@ func (s *OAuthServer) ResolveClient(ctx context.Context, clientID string) (OAuth
 		return OAuthClient{}, errors.New("CIMD missing redirect_uris")
 	}
 	for _, ru := range doc.RedirectURIs {
-		if err := ValidateRedirectURI(ru); err != nil {
+		if err := s.ValidateAllowedRedirectURI(ru); err != nil {
 			return OAuthClient{}, fmt.Errorf("CIMD invalid redirect_uri: %w", err)
 		}
 	}
@@ -846,6 +846,12 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri", "redirect_uri does not match registered client")
 		return
 	}
+	// Re-check the beta allowlist on every authorize: stored DCR rows and cached CIMD
+	// documents may predate the allowlist or a tightened MEMTWIG_CLOUD config (Ugo R1).
+	if err := s.ValidateAllowedRedirectURI(redirectURI); err != nil {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri", err.Error())
+		return
+	}
 
 	scope := rawScope
 	if scope == "" {
@@ -945,7 +951,7 @@ func (s *OAuthServer) HandleToken(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-	if !s.rateLimiter.Allow("oauth:token:"+clientIP(r), 60, 15*time.Minute) {
+	if !s.rateLimiter.Allow("oauth:token:"+s.rateLimiter.ClientIP(r), 60, 15*time.Minute) {
 		writeOAuthError(w, http.StatusTooManyRequests, "rate_limit_exceeded", "too many token requests")
 		return
 	}

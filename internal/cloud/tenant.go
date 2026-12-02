@@ -407,10 +407,12 @@ func formatCuratorCommitMsg(summary string) string {
 	return msg
 }
 
-// TenantVaultBytes calculates the total size in bytes of regular files in a tenant vault.
-func TenantVaultBytes(vaultDir string) (int64, error) {
+// TenantStorageBytes returns the size of all regular files under a tenant root
+// (vault/, git/, index.db and its WAL). Counting the whole root keeps git history
+// and the index inside the quota, whatever path produced the commits (Ugo R4).
+func TenantStorageBytes(rootDir string) (int64, error) {
 	var total int64
-	err := filepath.WalkDir(vaultDir, func(_ string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(rootDir, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if os.IsNotExist(err) {
 				return nil

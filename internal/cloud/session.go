@@ -229,7 +229,7 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		writeJSONError(w, http.StatusServiceUnavailable, "mailer_not_configured")
 		return
 	}
-	if !m.rateLimiter.Allow("ml:ip:"+clientIP(r), 10, 15*time.Minute) {
+	if !m.rateLimiter.Allow("ml:ip:"+m.rateLimiter.ClientIP(r), 10, 15*time.Minute) {
 		writeJSONError(w, http.StatusTooManyRequests, "rate_limit_exceeded")
 		return
 	}
@@ -463,6 +463,11 @@ func (m *SessionManager) HandleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleRevokeAll handles POST /api/v1/auth/revoke-all ("sign out everywhere", Ugo M3).
+// It revokes every web session and OAuth token of the user. Passkeys are kept on purpose:
+// they are device credentials the user enrolled, removed one by one via
+// DELETE /api/v1/auth/passkeys/{id}; wiping them here would turn a precautionary
+// sign-out into a forced re-enrolment. New passkeys need a fresh session
+// (PasskeyRegisterMaxSessionAge), so a stolen old cookie cannot add one.
 func (m *SessionManager) HandleRevokeAll(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
@@ -482,7 +487,7 @@ func (m *SessionManager) HandleRevokeAll(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	m.ClearSession(r.Context(), w, r)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "all_sessions_revoked"})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "all_sessions_revoked", "passkeys": "kept"})
 }
 
 // HandleMe handles GET /api/v1/auth/me.

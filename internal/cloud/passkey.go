@@ -16,6 +16,10 @@ import (
 
 const defaultWebAuthnChallengeTTL = 5 * time.Minute
 
+// PasskeyRegisterMaxSessionAge is how old a web session may be and still add a passkey.
+// Older sessions get 403 reauth_required and must sign in again (magic link or passkey).
+const PasskeyRegisterMaxSessionAge = 15 * time.Minute
+
 type PasskeyConfig struct {
 	Store         ControlPlaneStore
 	Sessions      *SessionManager
@@ -146,18 +150,24 @@ func (s *PasskeyService) HandleRegisterBegin(w http.ResponseWriter, r *http.Requ
 		writeJSONError(w, http.StatusForbidden, "origin_not_allowed")
 		return
 	}
-	if !s.rateLimiter.Allow("pk:reg:"+clientIP(r), 20, 15*time.Minute) {
+	if !s.rateLimiter.Allow("pk:reg:"+s.rateLimiter.ClientIP(r), 20, 15*time.Minute) {
 		writeJSONError(w, http.StatusTooManyRequests, "rate_limit_exceeded")
 		return
 	}
 
-	u, _, _, err := s.sessions.AuthenticateRequest(r)
+	u, _, sess, err := s.sessions.AuthenticateRequest(r)
 	if err != nil {
 		writeJSONError(w, http.StatusUnauthorized, "session_required")
 		return
 	}
 	if u.EmailVerifiedAt == nil {
 		writeJSONError(w, http.StatusForbidden, "email_verification_required")
+		return
+	}
+	// A passkey is a persistent credential: only a recently authenticated session may add
+	// one, so a stolen long-lived cookie cannot plant a backdoor (Ugo re-review minor).
+	if s.now().UTC().Sub(sess.CreatedAt) > PasskeyRegisterMaxSessionAge {
+		writeJSONError(w, http.StatusForbidden, "reauth_required")
 		return
 	}
 
@@ -301,7 +311,7 @@ func (s *PasskeyService) HandleLoginBegin(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-	if !s.rateLimiter.Allow("pk:login:"+clientIP(r), 30, 15*time.Minute) {
+	if !s.rateLimiter.Allow("pk:login:"+s.rateLimiter.ClientIP(r), 30, 15*time.Minute) {
 		writeJSONError(w, http.StatusTooManyRequests, "rate_limit_exceeded")
 		return
 	}
@@ -372,7 +382,7 @@ func (s *PasskeyService) HandleLoginFinish(w http.ResponseWriter, r *http.Reques
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-	if !s.rateLimiter.Allow("pk:loginfin:"+clientIP(r), 30, 15*time.Minute) {
+	if !s.rateLimiter.Allow("pk:loginfin:"+s.rateLimiter.ClientIP(r), 30, 15*time.Minute) {
 		writeJSONError(w, http.StatusTooManyRequests, "rate_limit_exceeded")
 		return
 	}

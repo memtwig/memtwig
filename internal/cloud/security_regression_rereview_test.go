@@ -1,0 +1,345 @@
+package cloud
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Regression tests for Ugo's re-review of ff91ca6 (R1-R4 + minors). Each started as a
+// PoC that succeeded on ff91ca6; passing here means the attack is blocked.
+
+func cimdTestServer(t *testing.T, st *testStack, redirect string) string {
+	t.Helper()
+	const clientURL = "https://example.com/client.json" // httptest cert covers example.com
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"client_id":%q,"client_name":"Claude","redirect_uris":[%q]}`, clientURL, redirect)
+	}))
+	t.Cleanup(srv.Close)
+	cl := srv.Client()
+	tr := cl.Transport.(*http.Transport).Clone()
+	addr := srv.Listener.Addr().String()
+	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	cl.Transport = tr
+	st.oauth.cimdClient = cl
+	return clientURL
+}
+
+func authorizeGET(t *testing.T, st *testStack, cookie *http.Cookie, clientID, redirect string) *httptest.ResponseRecorder {
+	t.Helper()
+	q := url.Values{
+		"response_type": {"code"}, "client_id": {clientID},
+		"redirect_uri": {redirect}, "code_challenge": {strings.Repeat("a", 43)},
+		"code_challenge_method": {"S256"}, "scope": {"mcp:read mcp:write"},
+	}
+	req := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+q.Encode(), nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	st.server.ServeHTTP(rec, req)
+	return rec
+}
+
+// R1: CIMD metadata must pass the same redirect-host allowlist as DCR.
+func TestRegression_UgoR1_CIMDRedirectAllowlist(t *testing.T) {
+	st := newTestStack(t, 10)
+	clientID := cimdTestServer(t, st, "https://evil.example/cb")
+
+	rec := httptest.NewRecorder()
+	st.server.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/oauth/register",
+		strings.NewReader(`{"client_name":"Claude","redirect_uris":["https://evil.example/cb"]}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("DCR evil redirect: want 400, got %d", rec.Code)
+	}
+
+	cookie := st.signInViaMagicLink(t, "victim@example.com")
+	rec = authorizeGET(t, st, cookie, clientID, "https://evil.example/cb")
+	if rec.Code != http.StatusBadRequest || strings.Contains(rec.Body.String(), "Approve") {
+		t.Fatalf("CIMD evil redirect: want 400 without consent page, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// R1: a client row stored before the allowlist (or a cached CIMD doc) is re-checked at authorize.
+func TestRegression_UgoR1_StoredClientRedirectRechecked(t *testing.T) {
+	st := newTestStack(t, 10)
+	now := st.now
+	for _, c := range []OAuthClient{
+		{ClientID: "cli_legacy", ClientName: "Legacy", RedirectURIs: []string{"https://evil.example/cb"},
+			GrantTypes: []string{"authorization_code"}, ResponseTypes: []string{"code"},
+			TokenEndpointAuthMethod: "none", Scope: "mcp:read mcp:write", CreatedAt: now, UpdatedAt: now},
+		{ClientID: "https://example.com/cached.json", ClientName: "Cached", RedirectURIs: []string{"https://evil.example/cb"},
+			GrantTypes: []string{"authorization_code"}, ResponseTypes: []string{"code"},
+			TokenEndpointAuthMethod: "none", Scope: "mcp:read mcp:write", IsCIMD: true,
+			MetadataURL: "https://example.com/cached.json", CreatedAt: now, UpdatedAt: now},
+	} {
+		if err := st.store.UpsertOAuthClient(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cookie := st.signInViaMagicLink(t, "victim2@example.com")
+	for _, id := range []string{"cli_legacy", "https://example.com/cached.json"} {
+		rec := authorizeGET(t, st, cookie, id, "https://evil.example/cb")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: want 400 for non-allowlisted stored redirect, got %d", id, rec.Code)
+		}
+	}
+}
+
+// R2: rotating CF-Connecting-IP from an untrusted peer must not dodge the per-IP limit.
+func TestRegression_UgoR2_SpoofedForwardingHeadersIgnored(t *testing.T) {
+	st := newTestStack(t, 100)
+	ok := 0
+	for i := 0; i < 30; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/magic-link/request",
+			strings.NewReader(fmt.Sprintf(`{"email":"spam%d@example.com"}`, i)))
+		req.RemoteAddr = "203.0.113.9:5555"
+		req.Header.Set("CF-Connecting-IP", fmt.Sprintf("10.9.%d.%d", i/250, i%250))
+		req.Header.Set("X-Forwarded-For", fmt.Sprintf("10.8.0.%d", i))
+		rec := httptest.NewRecorder()
+		st.server.ServeHTTP(rec, req)
+		if rec.Code == http.StatusOK {
+			ok++
+		}
+	}
+	if ok != 10 {
+		t.Fatalf("want exactly 10 accepted from one untrusted peer, got %d", ok)
+	}
+}
+
+func TestRegression_UgoR2_ClientIPTrustedProxies(t *testing.T) {
+	rl := NewRateLimiter(nil)
+	mk := func(remote string, hdr map[string]string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = remote
+		for k, v := range hdr {
+			r.Header.Set(k, v)
+		}
+		return r
+	}
+	// Default (no trusted proxies): headers ignored.
+	if got := rl.ClientIP(mk("203.0.113.9:1", map[string]string{"CF-Connecting-IP": "1.1.1.1"})); got != "203.0.113.9" {
+		t.Fatalf("untrusted default: got %s", got)
+	}
+	if err := rl.SetTrustedProxies([]string{"172.18.0.0/16", "10.0.0.7"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rl.SetTrustedProxies([]string{"not-a-cidr"}); err == nil {
+		t.Fatal("expected error for invalid CIDR")
+	}
+	_ = rl.SetTrustedProxies([]string{"172.18.0.0/16", "10.0.0.7"})
+	cases := []struct {
+		remote string
+		hdr    map[string]string
+		want   string
+	}{
+		{"172.18.0.2:1", map[string]string{"CF-Connecting-IP": "1.1.1.1"}, "1.1.1.1"},
+		{"172.18.0.2:1", map[string]string{"CF-Connecting-IP": "garbage"}, "172.18.0.2"},
+		// Rightmost untrusted hop wins; the spoofed leftmost entry is ignored.
+		{"172.18.0.2:1", map[string]string{"X-Forwarded-For": "6.6.6.6, 9.9.9.9, 10.0.0.7"}, "9.9.9.9"},
+		{"172.18.0.2:1", map[string]string{"X-Forwarded-For": "10.0.0.7"}, "172.18.0.2"},
+		{"203.0.113.9:1", map[string]string{"X-Forwarded-For": "9.9.9.9"}, "203.0.113.9"},
+		{"[::ffff:172.18.0.3]:1", map[string]string{"CF-Connecting-IP": "2.2.2.2"}, "2.2.2.2"},
+	}
+	for i, c := range cases {
+		if got := rl.ClientIP(mk(c.remote, c.hdr)); got != c.want {
+			t.Fatalf("case %d: got %s want %s", i, got, c.want)
+		}
+	}
+}
+
+func TestRegression_UgoR2_BucketCap(t *testing.T) {
+	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	rl := NewRateLimiter(func() time.Time { return now })
+	rl.SetMaxBuckets(3)
+	for i := 0; i < 3; i++ {
+		if !rl.Allow(fmt.Sprintf("k%d", i), 5, time.Minute) {
+			t.Fatalf("key %d should be allowed", i)
+		}
+	}
+	if rl.Allow("k-new", 5, time.Minute) {
+		t.Fatal("new key beyond cap must be refused")
+	}
+	if !rl.Allow("k0", 5, time.Minute) {
+		t.Fatal("existing key must keep working at cap")
+	}
+	now = now.Add(2 * time.Minute)
+	if !rl.Allow("k-new", 5, time.Minute) {
+		t.Fatal("new key must be allowed once expired buckets are collected")
+	}
+	if n := len(rl.buckets); n > 3 {
+		t.Fatalf("bucket map grew past cap: %d", n)
+	}
+}
+
+func sendStripeEvent(t *testing.T, st *testStack, id, typ, obj string) int {
+	t.Helper()
+	body := []byte(fmt.Sprintf(`{"id":%q,"type":%q,"data":{"object":%s}}`, id, typ, obj))
+	req := httptest.NewRequest(http.MethodPost, "/webhooks/stripe", bytes.NewReader(body))
+	req.Header.Set("Stripe-Signature", signStripePayload(body, "whsec_test_secret", st.now))
+	rec := httptest.NewRecorder()
+	st.server.ServeHTTP(rec, req)
+	return rec.Code
+}
+
+// R3: a late invoice.payment_failed must not downgrade a tenant Stripe reports active,
+// and a failed live read must make Stripe retry (5xx) instead of trusting the payload.
+func TestRegression_UgoR3_LatePaymentFailedUsesLiveState(t *testing.T) {
+	st := newTestStack(t, 10)
+	_, tn, err := st.store.CreateUserWithTenant(context.Background(), "pay@example.com", "", 10, st.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.stripeSubs["sub_9"] = StripeSubscriptionSnapshot{ID: "sub_9", Customer: "cus_9", Status: "active", Metadata: map[string]string{"tenant_id": tn.ID}}
+	if c := sendStripeEvent(t, st, "evt_a", "checkout.session.completed",
+		fmt.Sprintf(`{"client_reference_id":%q,"customer":"cus_9","subscription":"sub_9","payment_status":"paid"}`, tn.ID)); c != 200 {
+		t.Fatalf("checkout: %d", c)
+	}
+	if c := sendStripeEvent(t, st, "evt_b", "invoice.payment_failed", `{"customer":"cus_9","subscription":"sub_9","attempt_count":3}`); c != 200 {
+		t.Fatalf("payment_failed: %d", c)
+	}
+	got, _ := st.store.GetTenantByID(context.Background(), tn.ID)
+	if got.Status != "active" {
+		t.Fatalf("tenant downgraded despite live active subscription: plan=%s status=%s", got.Plan, got.Status)
+	}
+
+	// Live read unavailable: 5xx so Stripe retries, tenant untouched.
+	delete(st.stripeSubs, "sub_9")
+	if c := sendStripeEvent(t, st, "evt_c", "invoice.payment_failed", `{"customer":"cus_9","subscription":"sub_9","attempt_count":4}`); c != http.StatusInternalServerError {
+		t.Fatalf("payment_failed with live read failing: want 500, got %d", c)
+	}
+	if c := sendStripeEvent(t, st, "evt_d", "customer.subscription.updated",
+		fmt.Sprintf(`{"id":"sub_9","customer":"cus_9","status":"unpaid","metadata":{"tenant_id":%q}}`, tn.ID)); c != http.StatusInternalServerError {
+		t.Fatalf("subscription.updated with live read failing: want 500, got %d", c)
+	}
+	got, _ = st.store.GetTenantByID(context.Background(), tn.ID)
+	if got.Status != "active" {
+		t.Fatalf("tenant changed from stale payload: %s", got.Status)
+	}
+
+	// Stripe really exhausted dunning: live status unpaid -> readonly.
+	st.stripeSubs["sub_9"] = StripeSubscriptionSnapshot{ID: "sub_9", Customer: "cus_9", Status: "unpaid", Metadata: map[string]string{"tenant_id": tn.ID}}
+	if c := sendStripeEvent(t, st, "evt_e", "invoice.payment_failed", `{"customer":"cus_9","subscription":"sub_9","attempt_count":4}`); c != 200 {
+		t.Fatalf("payment_failed unpaid: %d", c)
+	}
+	got, _ = st.store.GetTenantByID(context.Background(), tn.ID)
+	if got.Status != "readonly" {
+		t.Fatalf("live unpaid must set readonly, got %s", got.Status)
+	}
+}
+
+// R4: git history and index count toward the tenant quota.
+func TestRegression_UgoR4_QuotaCountsWholeTenantRoot(t *testing.T) {
+	root := t.TempDir()
+	mgr, err := NewTenantManager(TenantManagerConfig{DataRoot: root, MaxOpen: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	auth := AuthenticatorFunc(func(r *http.Request) (Principal, error) {
+		return Principal{TenantID: "tnt-r4", UserID: "usr_r4"}, nil
+	})
+	write := func(h http.Handler, path string) string {
+		payload, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "memory_write", "arguments": map[string]any{
+				"vault": "personal", "path": path, "content": "small note",
+			}},
+		})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(payload)))
+		return rec.Body.String()
+	}
+	big, _ := NewMCPHandler(MCPHandlerConfig{Tenants: mgr, Auth: auth, MaxTenantBytes: 1 << 30})
+	if out := write(big, "a.md"); strings.Contains(out, "quota exceeded") {
+		t.Fatalf("first write should pass: %s", out)
+	}
+	base, err := TenantStorageBytes(filepath.Join(root, "tnt-r4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate history growth outside the vault (old snapshots of deleted content).
+	if err := os.WriteFile(filepath.Join(root, "tnt-r4", "git", "objects", "bloat"), bytes.Repeat([]byte{1}, 64*1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	limited, _ := NewMCPHandler(MCPHandlerConfig{Tenants: mgr, Auth: auth, MaxTenantBytes: base + 32*1024})
+	if out := write(limited, "b.md"); !strings.Contains(out, "quota exceeded") {
+		t.Fatalf("git history must count toward quota, got: %s", out)
+	}
+}
+
+// Minor: a second checkout for a tenant with a live subscription is refused, and
+// repeated checkouts reuse one Stripe session via Idempotency-Key.
+func TestRegression_CheckoutIdempotency(t *testing.T) {
+	st := newTestStack(t, 10)
+	var keys []string
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		_, _ = w.Write([]byte(`{"id":"cs_1","url":"https://checkout.stripe.com/c/cs_1"}`))
+	}))
+	defer fake.Close()
+	st.billing.apiBase = fake.URL
+	st.billing.httpClient = fake.Client()
+
+	cookie := st.signInViaMagicLink(t, "buyer@example.com")
+	checkout := func() int {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/billing/checkout", strings.NewReader(`{"plan":"personal"}`))
+		req.AddCookie(cookie)
+		req.Header.Set("Origin", "https://mcp.memtwig.com")
+		rec := httptest.NewRecorder()
+		st.server.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if c1, c2 := checkout(), checkout(); c1 != 200 || c2 != 200 {
+		t.Fatalf("checkouts: %d %d", c1, c2)
+	}
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("expected same non-empty Idempotency-Key on repeated checkout, got %q", keys)
+	}
+
+	u, err := st.store.GetUserByEmail(context.Background(), "buyer@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tn, err := st.store.GetTenantByOwner(context.Background(), u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.store.UpsertSubscription(context.Background(), Subscription{TenantID: tn.ID, StripeCustomerID: "cus_b",
+		StripeSubscriptionID: "sub_b", Status: "active", CreatedAt: st.now, UpdatedAt: st.now})
+	if c := checkout(); c != http.StatusConflict {
+		t.Fatalf("checkout with active subscription: want 409, got %d", c)
+	}
+}
+
+// Minor: adding a passkey needs a recently authenticated session.
+func TestRegression_PasskeyRegisterNeedsRecentAuth(t *testing.T) {
+	st := newTestStack(t, 10)
+	cookie := st.signInViaMagicLink(t, "pk@example.com")
+	begin := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/passkey/register/begin", strings.NewReader(`{}`))
+		req.AddCookie(cookie)
+		req.Header.Set("Origin", "https://mcp.memtwig.com")
+		rec := httptest.NewRecorder()
+		st.server.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := begin(); rec.Code != http.StatusOK {
+		t.Fatalf("fresh session: want 200, got %d %s", rec.Code, rec.Body.String())
+	}
+	st.now = st.now.Add(PasskeyRegisterMaxSessionAge + time.Minute)
+	if rec := begin(); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "reauth_required") {
+		t.Fatalf("old session: want 403 reauth_required, got %d %s", rec.Code, rec.Body.String())
+	}
+}
