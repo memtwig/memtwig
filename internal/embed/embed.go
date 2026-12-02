@@ -112,6 +112,10 @@ func New(cfg config.EmbeddingsConfig) Provider {
 			apiKey:   os.Getenv(keyEnv),
 			client:   &http.Client{Timeout: time.Duration(cfg.TimeoutMS) * time.Millisecond},
 		}
+	case "stub":
+		// Deterministic offline embedder for staging/tests only (cloud refuses it on
+		// production hosts).
+		return stubProvider{}
 	default:
 		return noneProvider{}
 	}

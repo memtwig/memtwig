@@ -86,7 +86,10 @@ type BillingConfig struct {
 	HTTPClient           *http.Client
 	// FetchSubscription optionally overrides GET /v1/subscriptions/{id} (useful in offline tests).
 	FetchSubscription func(ctx context.Context, subID string) (StripeSubscriptionSnapshot, error)
-	Now               func() time.Time
+	// Stub replaces every Stripe call with local simulated checkout/portal pages
+	// (staging only, MEMTWIG_CLOUD_BILLING_STUB=true; see stub_billing.go).
+	Stub bool
+	Now  func() time.Time
 }
 
 type BillingService struct {
@@ -103,6 +106,7 @@ type BillingService struct {
 	portalReturnURL      string
 	httpClient           *http.Client
 	fetchSubscription    func(ctx context.Context, subID string) (StripeSubscriptionSnapshot, error)
+	stub                 *billingStub
 	now                  func() time.Time
 }
 
@@ -137,6 +141,9 @@ func NewBillingService(cfg BillingConfig) (*BillingService, error) {
 		httpClient:           client,
 		fetchSubscription:    cfg.FetchSubscription,
 		now:                  nowFn,
+	}
+	if cfg.Stub {
+		b.enableStub()
 	}
 	return b, nil
 }
@@ -193,7 +200,7 @@ func (b *BillingService) HandleCreateCheckout(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if b.secretKey == "" {
+	if b.secretKey == "" && b.stub == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "billing_not_configured")
 		return
 	}
@@ -217,6 +224,14 @@ func (b *BillingService) HandleCreateCheckout(w http.ResponseWriter, r *http.Req
 	if subErr == nil && existing.StripeSubscriptionID != "" && subscriptionBlocksCheckout(existing.Status) {
 		// Plan changes go through the billing portal; a second checkout would bill twice.
 		writeJSONError(w, http.StatusConflict, "subscription_already_active")
+		return
+	}
+
+	if b.stub != nil {
+		writeJSON(w, http.StatusOK, map[string]string{
+			"session_id": "cs_stub",
+			"url":        stubCheckoutPath + "?" + url.Values{"price": {priceID}}.Encode(),
+		})
 		return
 	}
 
@@ -274,13 +289,18 @@ func (b *BillingService) HandleCreatePortal(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if b.secretKey == "" {
+	if b.secretKey == "" && b.stub == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "billing_not_configured")
 		return
 	}
 	sub, err := b.store.GetSubscriptionByTenant(r.Context(), t.ID)
 	if err != nil || sub.StripeCustomerID == "" {
 		writeJSONError(w, http.StatusNotFound, "no_stripe_customer")
+		return
+	}
+
+	if b.stub != nil {
+		writeJSON(w, http.StatusOK, map[string]string{"session_id": "bps_stub", "url": stubPortalPath})
 		return
 	}
 
@@ -329,6 +349,9 @@ func (b *BillingService) stripePostForm(ctx context.Context, path string, form u
 }
 
 func (b *BillingService) getStripeSubscription(ctx context.Context, subID string) (StripeSubscriptionSnapshot, error) {
+	if b.stub != nil {
+		return b.stub.get(subID)
+	}
 	if b.fetchSubscription != nil {
 		return b.fetchSubscription(ctx, subID)
 	}

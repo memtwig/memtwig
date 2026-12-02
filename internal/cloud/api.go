@@ -126,6 +126,10 @@ func (s *CloudServer) registerRoutes() {
 		s.mux.HandleFunc("/api/v1/billing/checkout", s.billing.HandleCreateCheckout)
 		s.mux.HandleFunc("/api/v1/billing/portal", s.billing.HandleCreatePortal)
 		s.mux.HandleFunc("/webhooks/stripe", s.billing.HandleWebhook)
+		if s.billing.StubEnabled() {
+			s.mux.HandleFunc(stubCheckoutPath, s.billing.HandleStubCheckout)
+			s.mux.HandleFunc(stubPortalPath, s.billing.HandleStubPortal)
+		}
 	}
 
 	// Vault export & curator controls

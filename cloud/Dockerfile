@@ -14,7 +14,8 @@ FROM alpine:3.21
 
 RUN apk add --no-cache ca-certificates git tzdata \
     && adduser -D -u 10001 memtwig \
-    && mkdir -p /data/tenants \
+    && mkdir -p /data/tenants /data/outbox \
+    && chmod 700 /data/outbox \
     && chown -R memtwig:memtwig /data
 
 COPY --from=builder /out/memtwig-cloud /usr/local/bin/memtwig-cloud

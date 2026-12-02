@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/memtwig/memtwig/internal/config"
+	"github.com/memtwig/memtwig/internal/embed"
 	"github.com/memtwig/memtwig/internal/index"
 )
 
@@ -119,6 +120,9 @@ func NewTenantManager(cfg TenantManagerConfig) (*TenantManager, error) {
 	emb := cfg.Embeddings
 	if emb.Provider == "" {
 		emb.Provider = "none"
+	}
+	if emb.Provider == "stub" && emb.CosineThreshold <= 0 {
+		emb.CosineThreshold = embed.StubCosineThreshold
 	}
 	return &TenantManager{
 		dataRoot:   absRoot,

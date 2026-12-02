@@ -17,6 +17,7 @@ import (
 
 	"github.com/memtwig/memtwig/internal/cloud"
 	"github.com/memtwig/memtwig/internal/config"
+	"github.com/memtwig/memtwig/internal/embed"
 )
 
 var version = "cloud-dev"
@@ -58,6 +59,24 @@ func main() {
 		log.Fatalf("invalid host configuration: %v", err)
 	}
 
+	stubMailerMode := strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_STUB_MAILER"))
+	devLogMailer := envBool("MEMTWIG_CLOUD_DEV_LOG_MAILER", false)
+	billingStub := envBool("MEMTWIG_CLOUD_BILLING_STUB", false)
+	embedProvider := envOr("MEMTWIG_CLOUD_EMBED_PROVIDER", "none")
+
+	stubFlags := cloud.StubFlags{
+		StubMailer:    stubMailerMode,
+		DevLogMailer:  devLogMailer,
+		BillingStub:   billingStub,
+		EmbedProvider: embedProvider,
+	}
+	if err := cloud.ValidateStubHosts(stubFlags, issuer, appURL, rpOrigins); err != nil {
+		log.Fatalf("stub guard failed: %v", err)
+	}
+	if active := stubFlags.Active(); len(active) > 0 {
+		log.Printf("memtwig-cloud %s: STAGING STUBS ACTIVE (%s)", version, strings.Join(active, ", "))
+	}
+
 	mailer, err := buildMailerFromEnv()
 	if err != nil {
 		log.Fatalf("init mailer: %v", err)
@@ -76,11 +95,15 @@ func main() {
 	}
 
 	embCfg := config.EmbeddingsConfig{
-		Provider:  envOr("MEMTWIG_CLOUD_EMBED_PROVIDER", "none"),
-		Model:     envOr("MEMTWIG_CLOUD_EMBED_MODEL", "@cf/baai/bge-m3"),
-		AccountID: strings.TrimSpace(os.Getenv("CLOUDFLARE_ACCOUNT_ID")),
-		APIKeyEnv: envOr("MEMTWIG_CLOUD_EMBED_API_KEY_ENV", "CLOUDFLARE_API_TOKEN"),
-		TimeoutMS: envInt("MEMTWIG_CLOUD_EMBED_TIMEOUT_MS", 15000),
+		Provider:        embedProvider,
+		Model:           envOr("MEMTWIG_CLOUD_EMBED_MODEL", "@cf/baai/bge-m3"),
+		AccountID:       strings.TrimSpace(os.Getenv("CLOUDFLARE_ACCOUNT_ID")),
+		APIKeyEnv:       envOr("MEMTWIG_CLOUD_EMBED_API_KEY_ENV", "CLOUDFLARE_API_TOKEN"),
+		TimeoutMS:       envInt("MEMTWIG_CLOUD_EMBED_TIMEOUT_MS", 15000),
+		CosineThreshold: envFloat("MEMTWIG_CLOUD_EMBED_COSINE_THRESHOLD", 0),
+	}
+	if strings.EqualFold(embCfg.Provider, "stub") && embCfg.CosineThreshold <= 0 {
+		embCfg.CosineThreshold = embed.StubCosineThreshold
 	}
 
 	tenants, err := cloud.NewTenantManager(cloud.TenantManagerConfig{
@@ -165,6 +188,7 @@ func main() {
 		SuccessURL:           strings.TrimRight(appURL, "/") + "/billing?status=success",
 		CancelURL:            strings.TrimRight(appURL, "/") + "/billing?status=cancel",
 		PortalReturnURL:      strings.TrimRight(appURL, "/") + "/billing",
+		Stub:                 billingStub,
 	})
 	if err != nil {
 		log.Fatalf("init billing service: %v", err)
@@ -227,8 +251,17 @@ func main() {
 	maintWG.Wait()
 }
 
-// buildMailerFromEnv fails closed unless RESEND_API_KEY is set or MEMTWIG_CLOUD_DEV_LOG_MAILER=true (Ugo A5 + Vera #5).
+// buildMailerFromEnv fails closed unless MEMTWIG_CLOUD_STUB_MAILER=outbox, RESEND_API_KEY is set,
+// or MEMTWIG_CLOUD_DEV_LOG_MAILER=true (Ugo A5 + Vera #5).
 func buildMailerFromEnv() (cloud.Mailer, error) {
+	if stubMode := strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_STUB_MAILER")); stubMode != "" {
+		switch strings.ToLower(stubMode) {
+		case "outbox":
+			return cloud.NewOutboxMailer(envOr("MEMTWIG_CLOUD_STUB_MAILER_DIR", "/data/outbox"))
+		default:
+			return nil, fmt.Errorf("unsupported MEMTWIG_CLOUD_STUB_MAILER %q (supported: outbox)", stubMode)
+		}
+	}
 	if key := strings.TrimSpace(os.Getenv("RESEND_API_KEY")); key != "" {
 		return cloud.NewResendMailer(cloud.ResendMailerConfig{
 			APIKey: key,
@@ -238,7 +271,7 @@ func buildMailerFromEnv() (cloud.Mailer, error) {
 	if envBool("MEMTWIG_CLOUD_DEV_LOG_MAILER", false) {
 		return cloud.LogMailer{AllowTokenLog: false}, nil
 	}
-	return nil, errors.New("RESEND_API_KEY is required (set MEMTWIG_CLOUD_DEV_LOG_MAILER=true only for local dev)")
+	return nil, errors.New("RESEND_API_KEY is required (set MEMTWIG_CLOUD_STUB_MAILER=outbox for staging or MEMTWIG_CLOUD_DEV_LOG_MAILER=true for local dev)")
 }
 
 // validateAuthHostCoherence ensures login and OAuth consent share the same host so __Host- cookies work without redirect loops (Vera #3 + Ugo M1).
@@ -319,6 +352,18 @@ func envInt64(key string, fallback int64) int64 {
 		return fallback
 	}
 	return n
+}
+
+func envFloat(key string, fallback float64) float64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	f, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return fallback
+	}
+	return f
 }
 
 func envBool(key string, fallback bool) bool {
