@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,12 +23,21 @@ import (
 	"github.com/memtwig/memtwig/internal/vault"
 )
 
+const (
+	ProfileLocal = "local"
+	ProfileCloud = "cloud"
+
+	ProtocolVersionLegacy = "2024-11-05"
+	ProtocolVersionLatest = "2025-03-26"
+)
+
 type Server struct {
 	Cfg           *config.Config
 	Store         *index.Store
 	Cwd           string
 	ExplicitVault string
 	Version       string
+	Profile       string // "" or "local" (default) | "cloud"
 }
 
 type rpcRequest struct {
@@ -80,6 +90,41 @@ func (s *Server) ServeStdio(ctx context.Context, r io.Reader, w io.Writer) error
 	return sc.Err()
 }
 
+// HandleMessage processes a single JSON-RPC 2.0 MCP message.
+// For notifications (no ID), it returns (nil, true, nil).
+func (s *Server) HandleMessage(ctx context.Context, raw []byte) ([]byte, bool, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, true, nil
+	}
+	var req rpcRequest
+	if err := json.Unmarshal(trimmed, &req); err != nil {
+		b, mErr := json.Marshal(rpcResponse{
+			JSONRPC: "2.0",
+			Error:   &rpcError{Code: -32700, Message: "parse error"},
+		})
+		return b, false, mErr
+	}
+	if len(req.ID) == 0 || string(req.ID) == "null" {
+		return nil, true, nil
+	}
+	resp := s.handle(ctx, req)
+	b, err := json.Marshal(resp)
+	return b, false, err
+}
+
+// NegotiateProtocolVersion returns the protocol version agreed with the client.
+func NegotiateProtocolVersion(requested string) string {
+	switch strings.TrimSpace(requested) {
+	case ProtocolVersionLegacy:
+		return ProtocolVersionLegacy
+	case ProtocolVersionLatest:
+		return ProtocolVersionLatest
+	default:
+		return ProtocolVersionLatest
+	}
+}
+
 const ServerInstructions = `memtwig is the persistent, workspace-scoped Markdown memory layer for this project.
 Follow these rules whenever reading, writing, or curating notes:
 1. Read before assuming: call memory_search (and memory_read for full details) before guessing project/client facts, infra topology, or user preferences.
@@ -91,7 +136,20 @@ Follow these rules whenever reading, writing, or curating notes:
 7. Nightly curation (zero extra LLM API key): run memtwig curate --candidates --json, evaluate dated updates chronologically (newer dated corrections supersede older lines), open proposals via memory_propose for real contradictions, and mark reviewed pairs with memtwig curate --mark-pair "noteA.md,noteB.md".
 8. Proposals never wait for a human: list them with memory_proposals and decide each with memory_proposal_decide (approve if still true against the current note, reject with a reason otherwise; a stale answer means reject and re-propose). Keep notes under the cap with memtwig split --all-oversize.`
 
+const CloudServerInstructions = `memtwig Cloud is the user's persistent Second Brain stored as clean Markdown notes and shared across Claude, ChatGPT, and other AI assistants.
+Follow these rules whenever reading, writing, or organizing memory:
+1. Recall before answering: call memory_search (and memory_read for full context) before assuming personal preferences, ongoing projects, people, or past decisions.
+2. Check vaults when unsure: call memory_status to see available vaults, write permissions (direct, propose, or readonly), and open proposals.
+3. Keep personal context tidy: store projects, topics, and references in topical folders (such as projects/, notes/, people/) and personal preferences, identity, and style rules in persona/ — never mix them.
+4. Respect locks and readonly vaults: on readonly vaults never write; on propose vaults or any note with an owner:/proprietario: header, never overwrite or delete directly — use memory_propose (kind="delete" for removals).
+5. Record confirmed decisions: use memory_decide for explicit user decisions so decisions/YYYY-MM.md and the linked note stay aligned.
+6. Format and safety: write concise dated bullets [YYYY-MM-DD · source], keep notes focused under ~8 KB, use memory_delete only when the user asks to remove a disposable note on a direct vault, and NEVER store passwords, API keys, secrets, payment details, or raw chat transcripts.
+7. Managed background curation: Memtwig Cloud runs a nightly curator automatically in the background to consolidate duplicates, resolve dated contradictions, and split oversized notes. If open proposals exist, review them with memory_proposals and resolve them with memory_proposal_decide.`
+
 func (s *Server) instructions() string {
+	if strings.EqualFold(strings.TrimSpace(s.Profile), ProfileCloud) {
+		return CloudServerInstructions
+	}
 	if s.Cfg == nil {
 		return ServerInstructions
 	}
@@ -110,8 +168,14 @@ func (s *Server) handle(ctx context.Context, req rpcRequest) rpcResponse {
 	resp := rpcResponse{JSONRPC: "2.0", ID: req.ID}
 	switch req.Method {
 	case "initialize":
+		var initParams struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		if len(req.Params) > 0 {
+			_ = json.Unmarshal(req.Params, &initParams)
+		}
 		resp.Result = map[string]any{
-			"protocolVersion": "2024-11-05",
+			"protocolVersion": NegotiateProtocolVersion(initParams.ProtocolVersion),
 			"capabilities": map[string]any{
 				"tools": map[string]any{},
 			},
@@ -477,11 +541,21 @@ func safeJoin(root, rel string) (string, error) {
 	return target, nil
 }
 
+func toolAnnotations(title string, readOnly, destructive, idempotent bool) map[string]any {
+	return map[string]any{
+		"title":           title,
+		"readOnlyHint":    readOnly,
+		"destructiveHint": destructive,
+		"idempotentHint":  idempotent,
+	}
+}
+
 func toolDefinitions() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        "memory_search",
 			"description": "Hybrid BM25 + vector search across active memtwig vaults in workspace scope. Call BEFORE assuming project facts, client state, infra topology, or user preferences.",
+			"annotations": toolAnnotations("Search Memory", true, false, true),
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -495,6 +569,7 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "memory_read",
 			"description": "Read the full Markdown content and top-of-file headers (including owner:/proprietario: lock) of a note in an active vault. Read before proposing edits.",
+			"annotations": toolAnnotations("Read Note", true, false, true),
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -507,6 +582,7 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "memory_write",
 			"description": "Create or replace a Markdown note directly ONLY when the vault allows direct writes and the note has no owner:/proprietario: header. Use dated bullets [YYYY-MM-DD · source], keep notes under ~8 KB, separate facts from persona/, and NEVER store secrets or tokens. Use memory_propose instead for org/propose vaults or owner-locked notes.",
+			"annotations": toolAnnotations("Write Note", false, false, true),
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -520,6 +596,7 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "memory_delete",
 			"description": "Delete a Markdown note directly ONLY when the vault allows direct writes, the note has no owner:/proprietario: header, and it is not a protected file, archive, or append-only decision log. Removes the file from disk and the local search index. Use memory_propose (kind=\"delete\") instead for org/propose vaults or owner-locked notes.",
+			"annotations": toolAnnotations("Delete Note", false, true, true),
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -532,6 +609,7 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "memory_propose",
 			"description": "Queue a note create, append, update, or delete proposal (required on org/propose vaults and owner:/proprietario: locked notes). Only one proposal may be open per note: if one exists, the answer names it, so decide it with memory_proposal_decide or replace it with supersedes. Provide a concise reason and dated Markdown content (content may be omitted for kind=\"delete\"); never store secrets or raw chat transcripts.",
+			"annotations": toolAnnotations("Propose Note Change", false, false, false),
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -548,6 +626,7 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "memory_proposals",
 			"description": "List open proposals in active vaults with ID, kind, path, age, reason, a readable diff against the current note, and a STALE flag when the note changed since the proposal was made. Use before memory_proposal_decide.",
+			"annotations": toolAnnotations("List Proposals", true, false, true),
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -558,6 +637,7 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "memory_proposal_decide",
 			"description": "Approve or reject one open proposal (nightly curator or agent; no human step needed). Approve only if the change is still true against the CURRENT note; it fails with \"stale\" when the note changed since the proposal was made: then reject with a reason starting with \"stale\" and re-propose if still needed. Reject requires a reason.",
+			"annotations": toolAnnotations("Decide Proposal", false, false, false),
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -572,6 +652,7 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "memory_decide",
 			"description": "Log a confirmed user decision at the top of decisions/YYYY-MM.md and append or propose a matching dated line on the linked project note. Only record decisions explicitly approved or confirmed by the user.",
+			"annotations": toolAnnotations("Log Decision", false, false, false),
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -586,6 +667,7 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "memory_status",
 			"description": "List active vaults in current workspace scope, write permissions (direct, propose, readonly), and open proposal counts. Call when unsure where facts or proposals belong.",
+			"annotations": toolAnnotations("Memory Status", true, false, true),
 			"inputSchema": map[string]any{
 				"type":       "object",
 				"properties": map[string]any{},

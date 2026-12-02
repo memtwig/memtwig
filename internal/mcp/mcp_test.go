@@ -230,3 +230,121 @@ func TestMCPMemoryDeleteGovernanceAndIndex(t *testing.T) {
 		t.Fatalf("expected 1 delete proposal in org vault, got %+v (err=%v)", props, err)
 	}
 }
+
+func TestMCPToolAnnotations(t *testing.T) {
+	srv := &mcp.Server{Cfg: config.Default(), Version: "1.7.1-test"}
+	raw, isNotif, err := srv.HandleMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	if err != nil || isNotif {
+		t.Fatalf("HandleMessage tools/list failed: isNotif=%v err=%v", isNotif, err)
+	}
+
+	var resp struct {
+		Result struct {
+			Tools []struct {
+				Name        string `json:"name"`
+				Annotations *struct {
+					Title           string `json:"title"`
+					ReadOnlyHint    bool   `json:"readOnlyHint"`
+					DestructiveHint bool   `json:"destructiveHint"`
+					IdempotentHint  bool   `json:"idempotentHint"`
+				} `json:"annotations"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatal(err)
+	}
+
+	expected := map[string]struct {
+		readOnly    bool
+		destructive bool
+		idempotent  bool
+	}{
+		"memory_search":          {readOnly: true, destructive: false, idempotent: true},
+		"memory_read":            {readOnly: true, destructive: false, idempotent: true},
+		"memory_status":          {readOnly: true, destructive: false, idempotent: true},
+		"memory_proposals":       {readOnly: true, destructive: false, idempotent: true},
+		"memory_write":           {readOnly: false, destructive: false, idempotent: true},
+		"memory_propose":         {readOnly: false, destructive: false, idempotent: false},
+		"memory_decide":          {readOnly: false, destructive: false, idempotent: false},
+		"memory_proposal_decide": {readOnly: false, destructive: false, idempotent: false},
+		"memory_delete":          {readOnly: false, destructive: true, idempotent: true},
+	}
+
+	if len(resp.Result.Tools) != len(expected) {
+		t.Fatalf("expected %d tools, got %d", len(expected), len(resp.Result.Tools))
+	}
+	for _, tool := range resp.Result.Tools {
+		want, ok := expected[tool.Name]
+		if !ok {
+			t.Fatalf("unexpected tool %q", tool.Name)
+		}
+		if tool.Annotations == nil {
+			t.Fatalf("tool %q missing annotations", tool.Name)
+		}
+		if tool.Annotations.Title == "" {
+			t.Fatalf("tool %q missing annotations.title", tool.Name)
+		}
+		if tool.Annotations.ReadOnlyHint != want.readOnly ||
+			tool.Annotations.DestructiveHint != want.destructive ||
+			tool.Annotations.IdempotentHint != want.idempotent {
+			t.Fatalf("tool %q annotations mismatch: got %+v, want %+v", tool.Name, *tool.Annotations, want)
+		}
+	}
+}
+
+func TestMCPProfilesAndProtocolNegotiation(t *testing.T) {
+	type initResp struct {
+		Result struct {
+			ProtocolVersion string `json:"protocolVersion"`
+			Instructions    string `json:"instructions"`
+		} `json:"result"`
+	}
+
+	// Default (local) profile keeps CLI instructions and negotiates legacy 2024-11-05 when asked.
+	localSrv := &mcp.Server{Cfg: config.Default(), Version: "1.7.1-test"}
+	rawLocal, isNotif, err := localSrv.HandleMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`))
+	if err != nil || isNotif {
+		t.Fatalf("local initialize failed: isNotif=%v err=%v", isNotif, err)
+	}
+	var rLocal initResp
+	if err := json.Unmarshal(rawLocal, &rLocal); err != nil {
+		t.Fatal(err)
+	}
+	if rLocal.Result.ProtocolVersion != mcp.ProtocolVersionLegacy {
+		t.Fatalf("expected protocolVersion %q, got %q", mcp.ProtocolVersionLegacy, rLocal.Result.ProtocolVersion)
+	}
+	if !strings.Contains(rLocal.Result.Instructions, "memtwig curate") || !strings.Contains(rLocal.Result.Instructions, "memtwig split") {
+		t.Fatalf("local profile instructions should keep CLI commands: %s", rLocal.Result.Instructions)
+	}
+
+	// Cloud profile strips CLI commands and negotiates 2025-03-26.
+	cloudSrv := &mcp.Server{Cfg: config.Default(), Version: "1.7.1-test", Profile: mcp.ProfileCloud}
+	rawCloud, isNotif, err := cloudSrv.HandleMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`))
+	if err != nil || isNotif {
+		t.Fatalf("cloud initialize failed: isNotif=%v err=%v", isNotif, err)
+	}
+	var rCloud initResp
+	if err := json.Unmarshal(rawCloud, &rCloud); err != nil {
+		t.Fatal(err)
+	}
+	if rCloud.Result.ProtocolVersion != mcp.ProtocolVersionLatest {
+		t.Fatalf("expected protocolVersion %q, got %q", mcp.ProtocolVersionLatest, rCloud.Result.ProtocolVersion)
+	}
+	for _, forbidden := range []string{"memtwig curate", "memtwig split"} {
+		if strings.Contains(strings.ToLower(rCloud.Result.Instructions), forbidden) {
+			t.Fatalf("cloud profile instructions must not contain %q: %s", forbidden, rCloud.Result.Instructions)
+		}
+	}
+	for _, required := range []string{"Second Brain", "memory_search", "memory_propose"} {
+		if !strings.Contains(rCloud.Result.Instructions, required) {
+			t.Fatalf("cloud profile instructions missing %q: %s", required, rCloud.Result.Instructions)
+		}
+	}
+
+	// Notification (no ID) returns isNotification=true and nil bytes.
+	rawNotif, isNotif, err := cloudSrv.HandleMessage(context.Background(), []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`))
+	if err != nil || !isNotif || rawNotif != nil {
+		t.Fatalf("expected notification handling, got raw=%q isNotif=%v err=%v", string(rawNotif), isNotif, err)
+	}
+}
