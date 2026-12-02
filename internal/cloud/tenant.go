@@ -173,7 +173,8 @@ func (m *TenantManager) buildTenantConfig(vaultDir string, readOnly bool) *confi
 	cfg := config.Default()
 	// Embeddings run asynchronously in the embed worker; keep Provider="none" on request-path configs
 	// so MCP EnsureFresh never blocks on external embedding HTTP calls.
-	cfg.Embeddings = config.EmbeddingsConfig{Provider: "none"}
+	// Keep the default cosine threshold: cloud memory_search reuses it with the query provider.
+	cfg.Embeddings = config.EmbeddingsConfig{Provider: "none", CosineThreshold: cfg.Embeddings.CosineThreshold}
 	writeMode := "direct"
 	if readOnly {
 		writeMode = "readonly"

@@ -282,6 +282,10 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			if cp.Embeddings.CosineThreshold == 0 {
 				cp.Embeddings.CosineThreshold = threshold
 			}
+			if cp.Embeddings.CosineThreshold == 0 {
+				// Never fuse every vector: 0 would let any cos >= 0 through.
+				cp.Embeddings.CosineThreshold = config.Default().Embeddings.CosineThreshold
+			}
 			searchCfg = &cp
 		}
 		results, warn, err := search.Query(ctx, s.Store, searchCfg, active, q, search.Options{

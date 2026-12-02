@@ -139,12 +139,17 @@ func TestRegression_VeraN2_CloudSearchUsesVectors(t *testing.T) {
 		return rec.Body.String()
 	}
 	call("memory_write", map[string]any{"vault": "personal", "path": "kangaroo.md", "content": "# Kangaroo\n\nHops around Australia."})
+	call("memory_write", map[string]any{"vault": "personal", "path": "taxes.md", "content": "# Taxes\n\nFile the yearly return."})
 	// Simulate the embed worker: index (Provider=none on request path) and store vectors.
 	if err := mgr.WithTenant(context.Background(), "tnt-n2", TenantOptions{}, func(tc *TenantContext) error {
 		if _, err := tc.Store.EnsureFresh(context.Background(), tc.Cfg); err != nil {
 			return err
 		}
-		_, err := tc.Store.DB.Exec(`UPDATE chunks SET embedding = ?`, index.EncodeFloat32s([]float32{1, 0}))
+		if _, err := tc.Store.DB.Exec(`UPDATE chunks SET embedding = ? WHERE rel_path = 'kangaroo.md'`, index.EncodeFloat32s([]float32{1, 0})); err != nil {
+			return err
+		}
+		// cos([1,0], [0.196,0.98]) ~ 0.196: below the default 0.45 threshold (Vera N2 probe).
+		_, err := tc.Store.DB.Exec(`UPDATE chunks SET embedding = ? WHERE rel_path = 'taxes.md'`, index.EncodeFloat32s([]float32{0.196, 0.98}))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -155,6 +160,9 @@ func TestRegression_VeraN2_CloudSearchUsesVectors(t *testing.T) {
 	}
 	if !strings.Contains(out, "kangaroo.md") {
 		t.Fatalf("vector hit missing from cloud search: %s", out)
+	}
+	if strings.Contains(out, "taxes.md") {
+		t.Fatalf("note below cosine threshold must not be returned: %s", out)
 	}
 }
 
@@ -230,6 +238,35 @@ func TestRegression_VeraLoginPageResumesOAuth(t *testing.T) {
 	st.server.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, link.RequestURI(), nil))
 	if !strings.Contains(rec.Body.String(), `value="/oauth/authorize?client_id=cli_x&amp;response_type=code"`) {
 		t.Fatalf("confirm page lost redirect: %s", rec.Body.String())
+	}
+
+	// Form errors render the login page with a readable message, not raw JSON.
+	bad := url.Values{"email": {"not-an-email"}}
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/auth/magic-link/request", strings.NewReader(bad.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "https://mcp.memtwig.com")
+	rec = httptest.NewRecorder()
+	st.server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") ||
+		!strings.Contains(rec.Body.String(), "Enter a valid email address.") {
+		t.Fatalf("form invalid email: %d %q %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	for i := 0; i < 3; i++ { // same email: 1 already sent above, limit is 3 per 15 min
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/auth/magic-link/request", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "https://mcp.memtwig.com")
+		rec = httptest.NewRecorder()
+		st.server.ServeHTTP(rec, req)
+	}
+	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), "Too many sign-in requests") {
+		t.Fatalf("form rate limit: %d %s", rec.Code, rec.Body.String())
+	}
+	// JSON clients still get JSON errors.
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/auth/magic-link/request", strings.NewReader(`{"email":"bad"}`))
+	rec = httptest.NewRecorder()
+	st.server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"invalid_email"`) {
+		t.Fatalf("json invalid email: %d %s", rec.Code, rec.Body.String())
 	}
 
 	// Cross-origin form post is refused.

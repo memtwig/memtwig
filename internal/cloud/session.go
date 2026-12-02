@@ -225,12 +225,22 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
+	// The /login page posts a plain HTML form; API clients post JSON. Form users get an
+	// HTML page with a readable message instead of a raw JSON error.
+	isForm := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
+	fail := func(status int, code string) {
+		if isForm {
+			writeLoginPage(w, status, loginPageData{Error: loginErrorMessage(code)})
+			return
+		}
+		writeJSONError(w, status, code)
+	}
 	if m.mailer == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "mailer_not_configured")
+		fail(http.StatusServiceUnavailable, "mailer_not_configured")
 		return
 	}
 	if !m.rateLimiter.Allow("ml:ip:"+m.rateLimiter.ClientIP(r), 10, 15*time.Minute) {
-		writeJSONError(w, http.StatusTooManyRequests, "rate_limit_exceeded")
+		fail(http.StatusTooManyRequests, "rate_limit_exceeded")
 		return
 	}
 
@@ -239,31 +249,29 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		Purpose  string `json:"purpose"`
 		Redirect string `json:"redirect"`
 	}
-	// The /login page posts a plain HTML form; API clients post JSON.
-	isForm := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
 	if isForm {
 		if !m.CheckOrigin(r) {
-			writeJSONError(w, http.StatusForbidden, "origin_not_allowed")
+			fail(http.StatusForbidden, "origin_not_allowed")
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
 		if err := r.ParseForm(); err != nil {
-			writeJSONError(w, http.StatusBadRequest, "invalid_form")
+			fail(http.StatusBadRequest, "invalid_form")
 			return
 		}
 		req.Email = r.PostFormValue("email")
 		req.Redirect = r.PostFormValue("redirect")
 	} else if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid_json")
+		fail(http.StatusBadRequest, "invalid_json")
 		return
 	}
 	email := normalizeEmail(req.Email)
 	if email == "" || !strings.Contains(email, "@") || len(email) > 254 {
-		writeJSONError(w, http.StatusBadRequest, "invalid_email")
+		fail(http.StatusBadRequest, "invalid_email")
 		return
 	}
 	if !m.rateLimiter.Allow("ml:email:"+email, 3, 15*time.Minute) {
-		writeJSONError(w, http.StatusTooManyRequests, "rate_limit_exceeded")
+		fail(http.StatusTooManyRequests, "rate_limit_exceeded")
 		return
 	}
 
@@ -278,16 +286,16 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 	} else if errors.Is(err, ErrNotFound) {
 		count, cErr := m.store.CountBillableTenants(r.Context())
 		if cErr != nil {
-			writeJSONError(w, http.StatusInternalServerError, "store_error")
+			fail(http.StatusInternalServerError, "store_error")
 			return
 		}
 		if m.maxTenants > 0 && count >= m.maxTenants {
-			writeJSONError(w, http.StatusServiceUnavailable, "beta_capacity_reached")
+			fail(http.StatusServiceUnavailable, "beta_capacity_reached")
 			return
 		}
 		purpose = "signup"
 	} else {
-		writeJSONError(w, http.StatusInternalServerError, "store_error")
+		fail(http.StatusInternalServerError, "store_error")
 		return
 	}
 
@@ -302,7 +310,7 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		CreatedAt: now,
 	}
 	if err := m.store.CreateMagicLink(r.Context(), ml); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "store_error")
+		fail(http.StatusInternalServerError, "store_error")
 		return
 	}
 
@@ -316,7 +324,7 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		verifyURL += "&redirect=" + url.QueryEscape(safeRedir)
 	}
 	if err := m.mailer.SendMagicLink(r.Context(), email, verifyURL, purpose); err != nil {
-		writeJSONError(w, http.StatusBadGateway, "mail_delivery_failed")
+		fail(http.StatusBadGateway, "mail_delivery_failed")
 		return
 	}
 
@@ -333,6 +341,26 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 type loginPageData struct {
 	Redirect string
 	Sent     bool
+	Error    string
+}
+
+func loginErrorMessage(code string) string {
+	switch code {
+	case "invalid_email":
+		return "Enter a valid email address."
+	case "rate_limit_exceeded":
+		return "Too many sign-in requests. Wait a few minutes and try again."
+	case "beta_capacity_reached":
+		return "The beta is full right now, so new accounts cannot be created."
+	case "mail_delivery_failed":
+		return "We could not send the email. Try again in a few minutes."
+	case "mailer_not_configured":
+		return "Sign-in by email is not available right now."
+	case "origin_not_allowed":
+		return "This form must be sent from the Memtwig sign-in page."
+	default:
+		return "Something went wrong. Try again in a few minutes."
+	}
 }
 
 var loginPageTmpl = template.Must(template.New("login").Parse(`<!doctype html>
@@ -340,6 +368,7 @@ var loginPageTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in — Memtwig Cloud</title></head>
 <body style="font-family:system-ui,sans-serif;max-width:420px;margin:64px auto;padding:0 16px;background:#0e0f12;color:#e6e8ec">
   <h1>Sign in to Memtwig</h1>
+  {{if .Error}}<p role="alert" style="color:#ff8a8a">{{.Error}}</p>{{end}}
   {{if .Sent}}
   <p>Check your email: we sent you a one-time sign-in link. Open it in this browser to continue.</p>
   {{else}}
