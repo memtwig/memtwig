@@ -853,14 +853,28 @@ func (s *MemStore) FailJob(_ context.Context, jobID string, errMsg string, nextR
 	j.UpdatedAt = now.UTC()
 	j.LockedAt = nil
 	j.LockedBy = ""
-	if permanent || j.Attempts >= j.MaxAttempts {
+	switch {
+	case permanent || j.Attempts >= j.MaxAttempts:
 		j.Status = "failed"
-	} else {
+	case j.DedupeKey != "" && s.hasQueuedTwinLocked(j):
+		// Same semantics as PGStore: a queued twin supersedes the retry (Vera N1).
+		j.Status = "completed"
+		j.LastError = "superseded by queued job; last error: " + errMsg
+	default:
 		j.Status = "queued"
 		j.RunAfter = nextRunAfter.UTC()
 	}
 	s.jobs[jobID] = j
 	return nil
+}
+
+func (s *MemStore) hasQueuedTwinLocked(j Job) bool {
+	for id, o := range s.jobs {
+		if id != j.ID && o.DedupeKey == j.DedupeKey && o.Status == "queued" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *MemStore) CreateCuratorRun(_ context.Context, run CuratorRun) error {

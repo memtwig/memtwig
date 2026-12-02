@@ -1052,16 +1052,36 @@ func (s *PGStore) FailJob(ctx context.Context, jobID string, errMsg string, next
 			jobID, errMsg, now.UTC())
 		return err
 	}
-	_, err := s.pool.Exec(ctx,
-		`UPDATE jobs
-		 SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'queued' END,
+	// A retryable job goes back to queued unless another queued job already holds the
+	// same dedupe_key (enqueued while this one ran): then it is superseded and closed as
+	// completed, since the queued twin does the same work. Without this the UPDATE hit
+	// uq_jobs_dedupe_queued (23505) and the job stayed running until the lease expired
+	// (Vera N1). A concurrent enqueue can still race the EXISTS check, so retry once.
+	const q = `UPDATE jobs j
+		 SET status = CASE
+		         WHEN j.attempts >= j.max_attempts THEN 'failed'
+		         WHEN j.dedupe_key IS NOT NULL AND EXISTS (
+		              SELECT 1 FROM jobs o WHERE o.dedupe_key = j.dedupe_key AND o.status = 'queued' AND o.id <> j.id)
+		              THEN 'completed'
+		         ELSE 'queued' END,
+		     last_error = CASE
+		         WHEN j.attempts < j.max_attempts AND j.dedupe_key IS NOT NULL AND EXISTS (
+		              SELECT 1 FROM jobs o WHERE o.dedupe_key = j.dedupe_key AND o.status = 'queued' AND o.id <> j.id)
+		              THEN 'superseded by queued job; last error: ' || $2
+		         ELSE $2 END,
 		     run_after = $3,
-		     last_error = $2,
 		     locked_at = NULL,
 		     locked_by = NULL,
 		     updated_at = $4
-		 WHERE id = $1`,
-		jobID, errMsg, nextRunAfter.UTC(), now.UTC())
+		 WHERE j.id = $1`
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		_, err = s.pool.Exec(ctx, q, jobID, errMsg, nextRunAfter.UTC(), now.UTC())
+		var pgErr *pgconn.PgError
+		if err == nil || !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+			return err
+		}
+	}
 	return err
 }
 

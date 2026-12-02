@@ -217,7 +217,10 @@ func (p *WorkerPool) ProcessOnce(ctx context.Context, workerID string) (bool, er
 	if runErr != nil {
 		backoff := p.backoffForAttempt(job.Attempts)
 		permanent := job.Attempts >= job.MaxAttempts
-		_ = p.store.FailJob(finCtx, job.ID, runErr.Error(), doneAt.Add(backoff), permanent, doneAt)
+		if err := p.store.FailJob(finCtx, job.ID, runErr.Error(), doneAt.Add(backoff), permanent, doneAt); err != nil {
+			log.Printf("[cloud-worker] job=%s tenant=%s: record failure: %v (job stays running until lease expiry)", job.ID, job.TenantID, err)
+			return true, errors.Join(runErr, fmt.Errorf("record job failure: %w", err))
+		}
 		return true, runErr
 	}
 	if err := p.store.CompleteJob(finCtx, job.ID, doneAt); err != nil {

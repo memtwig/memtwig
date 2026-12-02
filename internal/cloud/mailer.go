@@ -70,8 +70,8 @@ func (m *ResendMailer) SendMagicLink(ctx context.Context, email, linkURL, purpos
 		subject = "Confirm your email for Memtwig Cloud"
 	}
 	textBody := fmt.Sprintf(
-		"Use this one-time link to sign in to Memtwig Cloud (expires in 15 minutes):\n\n%s\n\nIf you did not request this link, you can ignore this email.\n",
-		linkURL,
+		"Use this one-time link to sign in to Memtwig Cloud (expires in %d minutes):\n\n%s\n\nIf you did not request this link, you can ignore this email.\n",
+		int(DefaultMagicLinkTTL/time.Minute), linkURL,
 	)
 	payload, err := json.Marshal(map[string]any{
 		"from":    m.from,

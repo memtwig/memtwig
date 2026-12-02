@@ -15,6 +15,10 @@ import (
 
 var ErrNoCuratorCommit = errors.New("no curator commit found to revert")
 
+// ErrRevertConflict means git could not apply the revert (conflict with later edits, or the
+// commit was already reverted); the repo is left as before the attempt.
+var ErrRevertConflict = errors.New("curator commit cannot be reverted cleanly")
+
 // ExportZIP streams all regular Markdown files from the tenant's vault into w as a ZIP archive.
 // Dot-prefixed directories/files and symlinks are strictly excluded (O_NOFOLLOW).
 func (m *TenantManager) ExportZIP(ctx context.Context, tenantID string, w io.Writer) error {
@@ -111,6 +115,11 @@ func (m *TenantManager) RevertLastCuratorCommit(ctx context.Context, tenantID st
 func (m *TenantManager) RevertCuratorCommit(ctx context.Context, tenantID, targetSHA string) (string, error) {
 	var revertSHA string
 	err := m.WithTenant(ctx, tenantID, TenantOptions{}, func(tc *TenantContext) error {
+		// A revert interrupted by a process crash leaves sequencer state behind; clear it first.
+		if _, err := os.Stat(filepath.Join(tc.GitDir, "REVERT_HEAD")); err == nil {
+			_ = clearStaleGitLocks(tc.GitDir)
+			_, _ = runGit(ctx, tc.GitDir, tc.VaultDir, "revert", "--abort")
+		}
 		// Commit pending user changes before reverting so user notes survive and git working tree is clean.
 		if _, err := gitCommitAll(ctx, tc.GitDir, tc.VaultDir, "user: snapshot before revert"); err != nil {
 			return fmt.Errorf("snapshot before revert: %w", err)
@@ -133,7 +142,7 @@ func (m *TenantManager) RevertCuratorCommit(ctx context.Context, tenantID, targe
 
 		if _, err := runGit(ctx, tc.GitDir, tc.VaultDir, "revert", "--no-edit", "--no-gpg-sign", shaToRevert); err != nil {
 			_, _ = runGit(ctx, tc.GitDir, tc.VaultDir, "revert", "--abort")
-			return fmt.Errorf("revert curator commit %s: %w", shaToRevert, err)
+			return fmt.Errorf("%w: %s: %v", ErrRevertConflict, shaToRevert, err)
 		}
 		sha, err := runGit(ctx, tc.GitDir, tc.VaultDir, "rev-parse", "HEAD")
 		if err != nil {

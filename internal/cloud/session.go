@@ -235,10 +235,25 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 	}
 
 	var req struct {
-		Email   string `json:"email"`
-		Purpose string `json:"purpose"`
+		Email    string `json:"email"`
+		Purpose  string `json:"purpose"`
+		Redirect string `json:"redirect"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
+	// The /login page posts a plain HTML form; API clients post JSON.
+	isForm := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
+	if isForm {
+		if !m.CheckOrigin(r) {
+			writeJSONError(w, http.StatusForbidden, "origin_not_allowed")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
+		if err := r.ParseForm(); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_form")
+			return
+		}
+		req.Email = r.PostFormValue("email")
+		req.Redirect = r.PostFormValue("redirect")
+	} else if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_json")
 		return
 	}
@@ -296,15 +311,65 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		base = "https://mcp.memtwig.com"
 	}
 	verifyURL := fmt.Sprintf("%s/api/v1/auth/magic-link/verify?token=%s", base, url.QueryEscape(rawToken))
+	if safeRedir := ValidateSafeRedirect(req.Redirect); safeRedir != "" {
+		// Carried to the verify page so an OAuth flow resumes at /oauth/authorize after sign-in.
+		verifyURL += "&redirect=" + url.QueryEscape(safeRedir)
+	}
 	if err := m.mailer.SendMagicLink(r.Context(), email, verifyURL, purpose); err != nil {
 		writeJSONError(w, http.StatusBadGateway, "mail_delivery_failed")
 		return
 	}
 
+	if isForm {
+		writeLoginPage(w, http.StatusOK, loginPageData{Sent: true})
+		return
+	}
 	// Uniform response to avoid email enumeration (Ugo M8).
 	writeJSON(w, http.StatusOK, map[string]string{
 		"status": "sent",
 	})
+}
+
+type loginPageData struct {
+	Redirect string
+	Sent     bool
+}
+
+var loginPageTmpl = template.Must(template.New("login").Parse(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in — Memtwig Cloud</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:420px;margin:64px auto;padding:0 16px;background:#0e0f12;color:#e6e8ec">
+  <h1>Sign in to Memtwig</h1>
+  {{if .Sent}}
+  <p>Check your email: we sent you a one-time sign-in link. Open it in this browser to continue.</p>
+  {{else}}
+  <p>Enter your email and we will send you a one-time sign-in link.</p>
+  <form method="POST" action="/api/v1/auth/magic-link/request">
+    <input type="email" name="email" required autocomplete="email" style="padding:10px;width:100%;box-sizing:border-box;margin-bottom:12px">
+    <input type="hidden" name="redirect" value="{{.Redirect}}">
+    <button type="submit" style="padding:10px 18px">Send link</button>
+  </form>
+  {{end}}
+</body>
+</html>`))
+
+func writeLoginPage(w http.ResponseWriter, status int, data loginPageData) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+	w.WriteHeader(status)
+	_ = loginPageTmpl.Execute(w, data)
+}
+
+// HandleLoginPage handles GET /login, the target of OAuthConfig.LoginURL: an email form
+// that sends a magic link and resumes ?next= (a safe relative path) after verification.
+func (m *SessionManager) HandleLoginPage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	writeLoginPage(w, http.StatusOK, loginPageData{Redirect: ValidateSafeRedirect(r.URL.Query().Get("next"))})
 }
 
 var magicLinkConfirmTmpl = template.Must(template.New("ml-confirm").Parse(`<!doctype html>

@@ -38,6 +38,10 @@ type Server struct {
 	ExplicitVault string
 	Version       string
 	Profile       string // "" or "local" (default) | "cloud"
+	// QueryEmbeddings, when set, embeds the memory_search query with this provider while
+	// Cfg keeps Provider="none" for request-path indexing (cloud: vectors come from the
+	// async embed worker, the query still needs the same model to use them).
+	QueryEmbeddings *config.EmbeddingsConfig
 }
 
 type rpcRequest struct {
@@ -270,7 +274,17 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		}
 		_, _ = s.Store.EnsureFresh(ctx, freshCfg)
 		active := s.activeVaults(strArg("vault"))
-		results, warn, err := search.Query(ctx, s.Store, s.Cfg, active, q, search.Options{
+		searchCfg := s.Cfg
+		if s.QueryEmbeddings != nil && s.Cfg != nil {
+			cp := *s.Cfg
+			threshold := cp.Embeddings.CosineThreshold
+			cp.Embeddings = *s.QueryEmbeddings
+			if cp.Embeddings.CosineThreshold == 0 {
+				cp.Embeddings.CosineThreshold = threshold
+			}
+			searchCfg = &cp
+		}
+		results, warn, err := search.Query(ctx, s.Store, searchCfg, active, q, search.Options{
 			TopK: intArg("limit", s.Cfg.Retrieval.DefaultTopK),
 		})
 		if err != nil {

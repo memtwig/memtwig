@@ -108,6 +108,7 @@ func (s *CloudServer) registerRoutes() {
 		s.mux.HandleFunc("/api/v1/auth/logout", s.sessions.HandleLogout)
 		s.mux.HandleFunc("/api/v1/auth/revoke-all", s.sessions.HandleRevokeAll)
 		s.mux.HandleFunc("/api/v1/auth/me", s.sessions.HandleMe)
+		s.mux.HandleFunc("/login", s.sessions.HandleLoginPage)
 	}
 
 	// Passkey WebAuthn
@@ -227,6 +228,10 @@ func (s *CloudServer) handleCuratorRevert(w http.ResponseWriter, r *http.Request
 	revertSHA, err := s.tenants.RevertCuratorCommit(r.Context(), t.ID, run.CommitSHA)
 	if errors.Is(err, ErrNoCuratorCommit) {
 		writeJSONError(w, http.StatusNotFound, "no_curator_commit")
+		return
+	}
+	if errors.Is(err, ErrRevertConflict) {
+		writeJSONError(w, http.StatusConflict, "revert_conflict")
 		return
 	}
 	if err != nil {

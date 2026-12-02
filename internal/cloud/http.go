@@ -157,7 +157,7 @@ func (h *MCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func isWriteMCPTool(name string) bool {
 	switch name {
-	case "memory_write", "memory_propose", "memory_decide":
+	case "memory_write", "memory_propose", "memory_decide", "memory_proposal_decide":
 		return true
 	}
 	return false
@@ -232,6 +232,9 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 			Cwd:     tc.RootDir,
 			Version: h.version,
 			Profile: mcp.ProfileCloud,
+		}
+		if qe := h.tenants.EmbeddingsConfig(); qe.Provider != "" && qe.Provider != "none" {
+			srv.QueryEmbeddings = &qe
 		}
 		var hErr error
 		respBytes, isNotif, hErr = srv.HandleMessage(r.Context(), body)

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/memtwig/memtwig/internal/config"
@@ -461,7 +462,40 @@ func ensureGitRepo(ctx context.Context, gitDir, vaultDir string) error {
 	return nil
 }
 
+const (
+	gitCommandTimeout = 2 * time.Minute
+	gitKillDelay      = 10 * time.Second
+)
+
+// clearStaleGitLocks removes git lock files left by a git process that died (crash, OOM,
+// SIGKILL at container stop). Callers must hold the tenant lock: every git command for a
+// tenant runs under it in this single process, so any lock file found here is stale.
+func clearStaleGitLocks(gitDir string) error {
+	for _, name := range []string{"index.lock", "HEAD.lock", "ORIG_HEAD.lock"} {
+		if err := os.Remove(filepath.Join(gitDir, name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return filepath.WalkDir(filepath.Join(gitDir, "refs"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(d.Name(), ".lock") {
+			if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
+				return rmErr
+			}
+		}
+		return nil
+	})
+}
+
 func gitCommitAll(ctx context.Context, gitDir, vaultDir, message string) (string, error) {
+	if err := clearStaleGitLocks(gitDir); err != nil {
+		return "", fmt.Errorf("clear stale git locks: %w", err)
+	}
 	if _, err := runGit(ctx, gitDir, vaultDir, "add", "-A"); err != nil {
 		return "", err
 	}
@@ -489,7 +523,14 @@ func runGit(ctx context.Context, gitDir, vaultDir string, args ...string) (strin
 		"--git-dir=" + gitDir,
 		"--work-tree=" + vaultDir,
 	}, args...)
-	cmd := exec.CommandContext(ctx, "git", fullArgs...)
+	// Detach from request/shutdown cancellation: killing git mid-write leaves index.lock behind
+	// and breaks every later commit/revert for the tenant (Vera N3). Bound it with its own
+	// timeout instead, and on timeout send SIGTERM first so git cleans up its lock files.
+	gitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(gitCtx, "git", fullArgs...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = gitKillDelay
 	cmd.Dir = vaultDir
 	// Scrub process environment completely so git never inherits secrets (DATABASE_URL, STRIPE_*, JWT keys)
 	// or host git configuration.
