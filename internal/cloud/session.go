@@ -53,6 +53,7 @@ type SessionManager struct {
 	maxTenants     int
 	signupCap      *GlobalCap
 	signupsPerNet  int
+	signupDropped  *AlertCounter
 	now            func() time.Time
 }
 
@@ -107,6 +108,7 @@ func NewSessionManager(cfg SessionManagerConfig) (*SessionManager, error) {
 	return &SessionManager{
 		signupCap:      NewGlobalCap("signup_mails", signupLimit, time.Hour, nowFn),
 		signupsPerNet:  perNet,
+		signupDropped:  NewAlertCounter("signup_mail_suppressed", time.Hour, nowFn),
 		store:          cfg.Store,
 		tenants:        cfg.Tenants,
 		mailer:         cfg.Mailer,
@@ -321,16 +323,20 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 	// Signup caps (unknown emails only), last so only requests that would send a mail
 	// count: per network first, so a flooding network spends its own quota before the
 	// global one. Over a cap the response stays identical to a sent link (no new
-	// enumeration oracle); the mail is simply not sent and the event is logged.
+	// enumeration oracle); the mail is simply not sent and the event is logged. Every
+	// "sent" response tells the user to retry if no mail arrives (Ugo re-review-5 R8a).
 	if purpose == "signup" {
-		netKey := NetworkKey(m.rateLimiter.ClientIP(r))
-		if !m.rateLimiter.Allow("ml:signup:net:"+netKey, m.signupsPerNet, time.Hour) || !m.signupCap.Allow() {
-			log.Printf("[cloud-ratelimit] signup mail suppressed net=%s (signup cap)", netKey)
-			if isForm {
-				writeLoginPage(w, http.StatusOK, loginPageData{Sent: true})
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+		netKey := SignupNetworkKey(m.rateLimiter.ClientIP(r))
+		reason := ""
+		if !m.rateLimiter.Allow("ml:signup:net:"+netKey, m.signupsPerNet, time.Hour) {
+			reason = "net_quota"
+		} else if !m.signupCap.Allow() {
+			reason = "global_cap"
+		}
+		if reason != "" {
+			n := m.signupDropped.Hit("reason=" + reason + " net=" + netKey)
+			log.Printf("[cloud-ratelimit] signup mail suppressed net=%s reason=%s count=%d", netKey, reason, n)
+			writeMagicLinkSent(w, isForm)
 			return
 		}
 	}
@@ -364,13 +370,24 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	writeMagicLinkSent(w, isForm)
+}
+
+// MagicLinkSentMessage is shown on every "sent" response, also when a signup mail was
+// suppressed by a quota, so a real user who gets nothing knows to retry (Ugo R8a) and
+// the response stays identical in all cases (Ugo M8).
+const MagicLinkSentMessage = "If the email does not arrive within a few minutes, try again later."
+
+// writeMagicLinkSent writes the single uniform "sent" response for both the HTML form
+// and JSON clients.
+func writeMagicLinkSent(w http.ResponseWriter, isForm bool) {
 	if isForm {
-		writeLoginPage(w, http.StatusOK, loginPageData{Sent: true})
+		writeLoginPage(w, http.StatusOK, loginPageData{Sent: true, SentNote: MagicLinkSentMessage})
 		return
 	}
-	// Uniform response to avoid email enumeration (Ugo M8).
 	writeJSON(w, http.StatusOK, map[string]string{
-		"status": "sent",
+		"status":  "sent",
+		"message": MagicLinkSentMessage,
 	})
 }
 
@@ -392,6 +409,7 @@ func validLoginEmail(email string) bool {
 type loginPageData struct {
 	Redirect string
 	Sent     bool
+	SentNote string
 	Error    string
 }
 
@@ -422,6 +440,7 @@ var loginPageTmpl = template.Must(template.New("login").Parse(`<!doctype html>
   {{if .Error}}<p role="alert" style="color:#ff8a8a">{{.Error}}</p>{{end}}
   {{if .Sent}}
   <p>Check your email: we sent you a one-time sign-in link. Open it in this browser to continue.</p>
+  {{if .SentNote}}<p>{{.SentNote}}</p>{{end}}
   {{else}}
   <p>Enter your email and we will send you a one-time sign-in link.</p>
   <form method="POST" action="/api/v1/auth/magic-link/request">

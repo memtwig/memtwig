@@ -496,9 +496,10 @@ func TestRegression_UgoR7_SignupFloodNeverBlocksLogin(t *testing.T) {
 			}
 		}
 	}
-	// One /24 gets its 5/h signup quota; the global cap (30) is not even reached.
-	if got := len(st.mailer.links) - sent0; got != DefaultMaxSignupsPerNetPerHour {
-		t.Fatalf("signup mails from one /24: %d, want %d", got, DefaultMaxSignupsPerNetPerHour)
+	// IPv4 signup quota is per address since R8a: each of the 20 addresses gets up to its
+	// own quota, and the global cap (30) bounds the total.
+	if got := len(st.mailer.links) - sent0; got != DefaultMaxSignupsPerHour {
+		t.Fatalf("signup mails from 20 addresses: %d, want global cap %d", got, DefaultMaxSignupsPerHour)
 	}
 	before := len(st.mailer.links)
 	if rec := magicLinkReq(t, st, "203.0.113.50", "vero@example.com"); rec.Code != http.StatusOK || len(st.mailer.links) != before+1 {

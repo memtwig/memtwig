@@ -214,7 +214,7 @@ func remoteHost(remoteAddr string) string {
 // can pause new signups or new client rows but never logins or real connectors).
 const (
 	DefaultMaxSignupsPerHour       = 30   // global, signup mails to unknown emails
-	DefaultMaxSignupsPerNetPerHour = 5    // per IPv4 /24 or IPv6 /48
+	DefaultMaxSignupsPerNetPerHour = 10   // per IPv4 address or IPv6 /48 (SignupNetworkKey)
 	DefaultMaxDCRPerNetPerHour     = 20   // new DCR rows per IPv4 /24 or IPv6 /48
 	DefaultDCRAlertPerHour         = 1000 // global new DCR rows: alert only, never blocks
 	UnusedOAuthClientTTL           = 24 * time.Hour
@@ -235,6 +235,68 @@ func NetworkKey(ipKey string) string {
 		return netip.PrefixFrom(a, 24).Masked().String()
 	}
 	return netip.PrefixFrom(a, 48).Masked().String()
+}
+
+// SignupNetworkKey is the key for the per-network signup quota: IPv4 per address (/32),
+// IPv6 per /48. IPv4 is not widened to /24 because offices, campuses and carrier NAT
+// put many real people in one /24, and over the quota their mail is silently dropped
+// (Ugo re-review-5 R8a). Unparseable keys are returned unchanged.
+func SignupNetworkKey(ipKey string) string {
+	if a, err := netip.ParseAddr(ipKey); err == nil && a.Unmap().Is4() {
+		return a.Unmap().String()
+	}
+	return NetworkKey(ipKey)
+}
+
+// AlertCounter counts events in a fixed window and logs them at [cloud-alert] level:
+// on the first event of each window and again at every power of ten (10, 100, ...), so
+// the operator sees both the start and the size of a burst without one line per event.
+type AlertCounter struct {
+	mu          sync.Mutex
+	name        string
+	window      time.Duration
+	now         func() time.Time
+	count       int
+	windowStart time.Time
+	resetAt     time.Time
+}
+
+// NewAlertCounter returns a counter for name over window (default one hour).
+func NewAlertCounter(name string, window time.Duration, nowFn func() time.Time) *AlertCounter {
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	if window <= 0 {
+		window = time.Hour
+	}
+	return &AlertCounter{name: name, window: window, now: nowFn}
+}
+
+// Hit records one event with a short detail (no personal data) and returns the count
+// in the current window.
+func (c *AlertCounter) Hit(detail string) int {
+	if c == nil {
+		return 0
+	}
+	now := c.now().UTC()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.resetAt.After(now) {
+		c.count, c.windowStart, c.resetAt = 0, now, now.Add(c.window)
+	}
+	c.count++
+	if isAlertMilestone(c.count) {
+		log.Printf("[cloud-alert] %s count=%d window=%s window_start=%s %s",
+			c.name, c.count, c.window, c.windowStart.Format(time.RFC3339), detail)
+	}
+	return c.count
+}
+
+func isAlertMilestone(n int) bool {
+	for n >= 10 && n%10 == 0 {
+		n /= 10
+	}
+	return n == 1
 }
 
 // GlobalCap is a fixed-window counter shared by every caller: once limit hits are
