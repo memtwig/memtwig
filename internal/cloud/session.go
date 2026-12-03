@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -334,8 +335,12 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 			reason = "global_cap"
 		}
 		if reason != "" {
-			n := m.signupDropped.Hit("reason=" + reason + " net=" + netKey)
-			log.Printf("[cloud-ratelimit] signup mail suppressed net=%s reason=%s count=%d", netKey, reason, n)
+			logNet := NetworkKey(netKey)
+			if _, err := netip.ParsePrefix(logNet); err != nil {
+				logNet = "unknown"
+			}
+			n := m.signupDropped.Hit("reason=" + reason + " net=" + logNet)
+			log.Printf("[cloud-ratelimit] signup mail suppressed net=%s reason=%s count=%d", logNet, reason, n)
 			writeMagicLinkSent(w, isForm)
 			return
 		}
@@ -376,7 +381,7 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 // MagicLinkSentMessage is shown on every "sent" response, also when a signup mail was
 // suppressed by a quota, so a real user who gets nothing knows to retry (Ugo R8a) and
 // the response stays identical in all cases (Ugo M8).
-const MagicLinkSentMessage = "If the email does not arrive within a few minutes, try again later."
+const MagicLinkSentMessage = "If the email does not arrive within a few minutes, try again in an hour."
 
 // writeMagicLinkSent writes the single uniform "sent" response for both the HTML form
 // and JSON clients.

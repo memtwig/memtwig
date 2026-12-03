@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -59,11 +60,85 @@ func TestRegression_UgoR8a_SuppressedSignupSameResponseAndAlert(t *testing.T) {
 	}
 	out := logs.String()
 	if !strings.Contains(out, "[cloud-alert] signup_mail_suppressed count=1 ") ||
-		!strings.Contains(out, "reason=net_quota net="+ip) {
+		!strings.Contains(out, "reason=net_quota net=198.51.100.0/24") || strings.Contains(out, ip) {
 		t.Fatalf("missing [cloud-alert] suppression event: %s", out)
 	}
 	if strings.Contains(out, "real-person@example.com") {
 		t.Fatal("alert log must not contain the email")
+	}
+}
+
+func TestR8aSentResponsesMatch(t *testing.T) {
+	for _, form := range []bool{false, true} {
+		for _, redirect := range []string{"", "/oauth/authorize?client_id=cli_x"} {
+			t.Run(fmt.Sprintf("form=%t/redirect=%t", form, redirect != ""), func(t *testing.T) {
+				st := newTestStack(t, 100)
+				logs := captureLog(t)
+				if _, _, err := st.store.CreateUserWithTenant(context.Background(), "login@example.com", "", 100, st.now); err != nil {
+					t.Fatal(err)
+				}
+				post := func(ip, email string) *httptest.ResponseRecorder {
+					var body string
+					contentType := "application/json"
+					if form {
+						body = url.Values{"email": {email}, "redirect": {redirect}}.Encode()
+						contentType = "application/x-www-form-urlencoded"
+					} else {
+						body = fmt.Sprintf(`{"email":%q,"redirect":%q}`, email, redirect)
+					}
+					req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/magic-link/request", strings.NewReader(body))
+					req.RemoteAddr = ip + ":4000"
+					req.Header.Set("Content-Type", contentType)
+					req.Header.Set("Origin", "https://mcp.memtwig.com")
+					rec := httptest.NewRecorder()
+					st.server.ServeHTTP(rec, req)
+					return rec
+				}
+				ok := post("198.51.100.7", "ok@example.com")
+				for i := 1; i < DefaultMaxSignupsPerNetPerHour; i++ {
+					post("198.51.100.7", fmt.Sprintf("n%d@example.com", i))
+				}
+				st.now = st.now.Add(16 * time.Minute)
+				netQuota := post("198.51.100.7", "limited@example.com")
+				for i := 0; i < DefaultMaxSignupsPerHour-DefaultMaxSignupsPerNetPerHour; i++ {
+					post(fmt.Sprintf("203.0.113.%d", i+1), fmt.Sprintf("g%d@example.com", i))
+				}
+				globalCap := post("203.0.113.100", "global@example.com")
+				if len(st.mailer.links) != DefaultMaxSignupsPerHour || !strings.Contains(logs.String(), "reason=net_quota") || !strings.Contains(logs.String(), "reason=global_cap") {
+					t.Fatalf("quota paths not exercised: mails=%d logs=%s", len(st.mailer.links), logs.String())
+				}
+				login := post("203.0.113.101", "login@example.com")
+				if len(st.mailer.links) != DefaultMaxSignupsPerHour+1 {
+					t.Fatal("login did not send mail")
+				}
+				if !strings.Contains(ok.Body.String(), "If the email does not arrive within a few minutes, try again in an hour.") {
+					t.Fatalf("missing retry text: %s", ok.Body.String())
+				}
+				for name, got := range map[string]*httptest.ResponseRecorder{"net_quota": netQuota, "global_cap": globalCap, "login": login} {
+					if got.Code != ok.Code || got.Body.String() != ok.Body.String() || !reflect.DeepEqual(got.Result().Header, ok.Result().Header) {
+						t.Errorf("%s differs: status=%d headers=%v body=%q; want status=%d headers=%v body=%q", name, got.Code, got.Result().Header, got.Body.String(), ok.Code, ok.Result().Header, ok.Body.String())
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestR8aSignupLogMasksIPv6(t *testing.T) {
+	st := newTestStack(t, 100)
+	logs := captureLog(t)
+	for i := 0; i <= DefaultMaxSignupsPerNetPerHour; i++ {
+		if i == DefaultMaxSignupsPerNetPerHour {
+			st.now = st.now.Add(16 * time.Minute)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/magic-link/request", strings.NewReader(fmt.Sprintf(`{"email":"v6%d@example.com"}`, i)))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "[2001:db8:abcd:1234::42]:4000"
+		st.server.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	out := logs.String()
+	if !strings.Contains(out, "reason=net_quota net=2001:db8:abcd::/48") || !strings.Contains(out, "[cloud-ratelimit] signup mail suppressed net=2001:db8:abcd::/48") || strings.Contains(out, "1234") || strings.Contains(out, "@example.com") {
+		t.Fatalf("unmasked signup log: %s", out)
 	}
 }
 
