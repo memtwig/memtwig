@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -66,9 +67,47 @@ func TestDocActionsForVersion(t *testing.T) {
 	if got := upgrade.DocActionsFor("1.6.9"); len(got) != 0 {
 		t.Fatalf("actions before 1.7.0 = %d, want 0", len(got))
 	}
-	if got := upgrade.DocActionsFor("1.7.1"); len(got) != len(upgrade.DocActions()) {
-		t.Fatalf("actions for 1.7.1 = %d, want %d", len(got), len(upgrade.DocActions()))
+	all := upgrade.DocActions()
+	if len(all) == 0 {
+		t.Fatal("expected documented actions")
 	}
+	// The newest documented version sees every action.
+	newest := all[0].Since
+	for _, a := range all {
+		if compareVersions(a.Since, newest) > 0 {
+			newest = a.Since
+		}
+	}
+	if got := upgrade.DocActionsFor(newest); len(got) != len(all) {
+		t.Fatalf("actions for %s = %d, want %d", newest, len(got), len(all))
+	}
+	// An older version never sees an action introduced later.
+	for _, a := range upgrade.DocActionsFor("1.7.1") {
+		if compareVersions(a.Since, "1.7.1") > 0 {
+			t.Fatalf("1.7.1 sees newer action %s (since %s)", a.ID, a.Since)
+		}
+	}
+}
+
+// compareVersions orders dotted numeric versions.
+func compareVersions(a, b string) int {
+	pa, pb := strings.SplitN(a, ".", 3), strings.SplitN(b, ".", 3)
+	for i := 0; i < 3; i++ {
+		var x, y int
+		if i < len(pa) {
+			x, _ = strconv.Atoi(pa[i])
+		}
+		if i < len(pb) {
+			y, _ = strconv.Atoi(pb[i])
+		}
+		if x != y {
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
 }
 
 func TestCheckReadsLiveState(t *testing.T) {

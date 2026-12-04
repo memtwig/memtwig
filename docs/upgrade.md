@@ -6,6 +6,15 @@ the binary, checks each action against the live vaults and says whether it is st
 actionable item is left (updating the routine copy is advisory and does not count). The nightly
 routine revision is printed at the top of the prompt returned by `memtwig curate --print-routine`.
 
+## 1.8.0
+
+### connect-pi: Connect pi (if you use it)
+pi is now a supported harness. `memtwig install pi` registers the stdio MCP server in
+`~/.pi/agent/mcp.json` and writes the hook extension to `~/.pi/agent/extensions/memtwig.ts`
+(session-start identity block plus per-prompt memory prefetch). Run `/reload` in pi afterwards.
+Command: `memtwig install pi`
+Check: manual
+
 ## 1.7.0
 
 ### update-routine: Update the nightly routine to revision v2
