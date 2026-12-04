@@ -11,13 +11,13 @@ Git-native, multi-org Markdown memory layer for AI agents — shipped as a singl
 - **Git is the database, Markdown is the format:** human-readable, diffable, auditable, zero vendor lock-in.
 - **Multi-org isolation:** route vaults automatically by `cwd` or `git remote`. Working in Client A's repo exposes your personal preferences (`always_include`) + Client A's vault, never Client B's.
 - **Active hygiene:** deterministic linter (`check`), secret scanner (regex + literal env values), merge-conflict guard, 8 KB cap per note kept by `split` (superseded lines to the archive, then H2 sub-notes behind a hub, no text lost), append-only archiving (`invalidate`), dated decisions (`decide`), vector contradiction candidate curation (`curate --candidates`), and a proposal queue decided by the curator, not a human (`.curator/proposals.json` + append-only `history.jsonl`, one open proposal per note, stale check on approve, expiry after 7 days).
-- **Cross-harness & team-ready:** single CLI, embedded local Studio Web UI (`memtwig ui` — Overview, Knowledge Graph, Markdown editor, Proposals diff, Audit, self-service Settings), interactive terminal UI (`memtwig tui`), stdio MCP server (`memtwig mcp`, shipping built-in operating instructions to clients), Streamable HTTP MCP + REST API server with RBAC & audit log (`memtwig serve`), and one-command harness setup (`memtwig install <claude|cursor|codex|antigravity|hermes|all>`).
+- **Cross-harness & team-ready:** single CLI, embedded local Studio Web UI (`memtwig ui` — Overview, Knowledge Graph, Markdown editor, Proposals diff, Audit, self-service Settings), interactive terminal UI (`memtwig tui`), stdio MCP server (`memtwig mcp`, shipping built-in operating instructions to clients), Streamable HTTP MCP + REST API server with RBAC & audit log (`memtwig serve`), and one-command harness setup (`memtwig install <claude|cursor|codex|antigravity|hermes|pi|all>`).
 
 ![Memtwig Studio Knowledge Graph](docs/assets/studio-graph.png)
 
 ## Let your AI agent install it (copy prompt)
 
-Paste this into Claude Code, Codex, Cursor, Antigravity, or Hermes:
+Paste this into Claude Code, Codex, Cursor, Antigravity, Hermes, or Pi:
 
 ```text
 Install and configure memtwig on this machine following https://memtwig.com/llms-full.txt:

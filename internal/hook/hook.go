@@ -49,6 +49,8 @@ func RunSessionStart(harness string, cfg *config.Config, w io.Writer) error {
 	switch harness {
 	case "antigravity":
 		return writeInjected("antigravity", content, w)
+	case "pi":
+		return writeInjected("pi", content, w)
 	default:
 		out := map[string]any{
 			"hookSpecificOutput": map[string]any{
@@ -166,6 +168,9 @@ func writeInjected(harness, text string, w io.Writer) error {
 				{"systemMessage": map[string]any{"systemMessage": text}},
 			},
 		}
+	case "pi":
+		// The pi extension (memtwig install pi) reads a flat additionalContext field.
+		out = map[string]any{"additionalContext": text}
 	default: // claude, codex
 		out = map[string]any{
 			"hookSpecificOutput": map[string]any{

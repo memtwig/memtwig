@@ -5,7 +5,7 @@
 ## System Overview
 
 ```text
-  AI Harness (Claude / Cursor / Codex / Antigravity / Hermes)
+  AI Harness (Claude / Cursor / Codex / Antigravity / Hermes / Pi)
         │                          │
         │ per-turn hook            │ MCP (stdio / HTTP)
         ▼                          ▼

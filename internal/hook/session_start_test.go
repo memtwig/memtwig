@@ -79,3 +79,37 @@ func TestRunSessionStartFallbackAndDisabled(t *testing.T) {
 		t.Fatalf("expected empty JSON when disabled, got %s", outDisabled.String())
 	}
 }
+
+func TestRunSessionStartPi(t *testing.T) {
+	tmp := t.TempDir()
+	soul := filepath.Join(tmp, "SOUL.md")
+	if err := os.WriteFile(soul, []byte("Always answer concisely.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Identity.SoulFile = soul
+	cfg.Identity.InjectOnSessionStart = true
+
+	var out bytes.Buffer
+	if err := hook.RunSessionStart("pi", cfg, &out); err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		AdditionalContext string `json:"additionalContext"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+		t.Fatalf("invalid pi JSON %s: %v", out.String(), err)
+	}
+	if !strings.Contains(resp.AdditionalContext, "Always answer concisely.") {
+		t.Fatalf("expected soul injection for pi, got %s", out.String())
+	}
+
+	cfg.Identity.InjectOnSessionStart = false
+	var disabled bytes.Buffer
+	if err := hook.RunSessionStart("pi", cfg, &disabled); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(disabled.String()) != "{}" {
+		t.Fatalf("expected empty JSON when disabled, got %s", disabled.String())
+	}
+}

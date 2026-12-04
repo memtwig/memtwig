@@ -87,6 +87,21 @@ Hermes can use `memtwig` in two ways:
 1. **MCP server**: register `memtwig mcp` as a stdio MCP server in your Hermes config so the agent can call `memory_search`, `memory_read`, `memory_propose`, and `memory_decide`.
 2. **CLI / hook integration**: call `memtwig search --json --n 5 "<query>"` from a Hermes pre-turn hook or skill, or pipe a hook JSON payload into `memtwig hook claude` (which reads `prompt`, `cwd`, and `session_id` and emits `hookSpecificOutput.additionalContext`).
 
+## Pi
+
+```bash
+memtwig install pi
+```
+
+This wires pi in two places:
+
+1. **MCP server**: adds `mcpServers.memtwig` (`command: "<bin>"`, `args: ["mcp"]`) to `~/.pi/agent/mcp.json`, so the `memory_*` tools are available to the agent.
+2. **Hooks**: writes the extension `~/.pi/agent/extensions/memtwig.ts`, which runs `memtwig hook pi --event session-start` once per session (identity / `SOUL.md` block) and `memtwig hook pi` before every user prompt (gated memory prefetch + correction nudge). The returned context is injected as a hidden `memtwig` custom message. Run `/reload` in pi (or start a new session) after installing.
+
+The `pi` hook adapter reads `prompt`, `cwd`, and `session_id` from a JSON payload on stdin and returns `{"additionalContext": "..."}` (or `{}` when nothing is relevant).
+
+The extension is owned by memtwig: re-running `memtwig install pi` refreshes it (and the MCP entry) when the binary path changes. A `memtwig.ts` without the `memtwig:managed-extension` marker is treated as hand-written and never overwritten.
+
 ## Verifying the Setup
 
 ```bash

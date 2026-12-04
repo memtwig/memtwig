@@ -1065,6 +1065,7 @@ func (s *Server) handleHarnesses(w http.ResponseWriter, r *http.Request, p princ
 		{"codex", "Codex", ".codex"},
 		{"antigravity", "Antigravity", ".gemini"},
 		{"hermes", "Hermes", ".hermes"},
+		{"pi", "Pi", ".pi"},
 	}
 	out := make([]hInfo, 0, len(defs))
 	for _, d := range defs {

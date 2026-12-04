@@ -190,6 +190,7 @@ func cmdSetup() *cobra.Command {
 				{"codex", "Codex", hasDir(filepath.Join(home, ".codex"))},
 				{"antigravity", "Antigravity", len(t3Ag) > 0 || hasDir(filepath.Join(home, ".gemini", "antigravity"))},
 				{"hermes", "Hermes", hasFile(filepath.Join(home, ".hermes", "config.yaml"))},
+				{"pi", "Pi", hasDir(filepath.Join(home, ".pi"))},
 			}
 			var found []candidate
 			for _, c := range candidates {
@@ -198,7 +199,7 @@ func cmdSetup() *cobra.Command {
 				}
 			}
 			if len(found) == 0 {
-				fmt.Println("3. No AI harness config folders detected yet (run `memtwig install <claude|cursor|codex|antigravity|hermes|all>` anytime)")
+				fmt.Println("3. No AI harness config folders detected yet (run `memtwig install <claude|cursor|codex|antigravity|hermes|pi|all>` anytime)")
 			} else if applyInstall {
 				fmt.Println("3. Connecting detected AI harnesses:")
 				results, err := install.InstallAll("", "", false)
@@ -1016,7 +1017,7 @@ func cmdMCP() *cobra.Command {
 func cmdHook() *cobra.Command {
 	var event string
 	cmd := &cobra.Command{
-		Use:   "hook <claude|codex|antigravity>",
+		Use:   "hook <claude|codex|antigravity|pi>",
 		Short: "Run per-turn prefetch, correction-nudge, or session-start identity hook",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1732,7 +1733,7 @@ func cmdInstall() *cobra.Command {
 	var dryRun bool
 	var binPath string
 	cmd := &cobra.Command{
-		Use:   "install <claude|cursor|codex|antigravity|hermes|all>",
+		Use:   "install <claude|cursor|codex|antigravity|hermes|pi|all>",
 		Short: "Configure AI harnesses to use memtwig hooks and MCP",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

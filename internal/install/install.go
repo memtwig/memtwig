@@ -37,8 +37,10 @@ func Install(harness, binaryPath, homeDir string, dryRun bool) (Result, error) {
 		return installAntigravity(binaryPath, homeDir, dryRun)
 	case "hermes":
 		return installHermes(binaryPath, homeDir, dryRun)
+	case "pi":
+		return installPi(binaryPath, homeDir, dryRun)
 	default:
-		return Result{}, fmt.Errorf("unsupported harness %q (supported: claude, cursor, codex, antigravity, hermes, all)", harness)
+		return Result{}, fmt.Errorf("unsupported harness %q (supported: claude, cursor, codex, antigravity, hermes, pi, all)", harness)
 	}
 }
 
@@ -79,6 +81,13 @@ func InstallAll(binaryPath, homeDir string, dryRun bool) ([]Result, error) {
 	}
 	if _, err := os.Stat(filepath.Join(homeDir, ".hermes", "config.yaml")); err == nil {
 		r, err := installHermes(binaryPath, homeDir, dryRun)
+		if err != nil {
+			return results, err
+		}
+		results = append(results, r)
+	}
+	if _, err := os.Stat(filepath.Join(homeDir, ".pi")); err == nil {
+		r, err := installPi(binaryPath, homeDir, dryRun)
 		if err != nil {
 			return results, err
 		}

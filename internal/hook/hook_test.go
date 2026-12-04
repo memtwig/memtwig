@@ -187,3 +187,45 @@ func TestRunDedupViaCacheDir(t *testing.T) {
 		t.Errorf("expected hook-seen.json in MEMTWIG_CACHE_DIR: %v", err)
 	}
 }
+
+func TestRunPi(t *testing.T) {
+	cfg, st, cwd := setupHookEnv(t)
+
+	payload, _ := json.Marshal(map[string]any{
+		"prompt":     "How does memtwig hybrid retrieval work?",
+		"cwd":        cwd,
+		"session_id": "sess-pi",
+	})
+	var out bytes.Buffer
+	if err := Run(context.Background(), "pi", cfg, st, bytes.NewReader(payload), &out); err != nil {
+		t.Fatalf("pi Run failed: %v", err)
+	}
+	var resp struct {
+		AdditionalContext string `json:"additionalContext"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+		t.Fatalf("pi invalid JSON %q: %v", out.String(), err)
+	}
+	if !strings.Contains(resp.AdditionalContext, "projects/deploy.md") {
+		t.Errorf("expected deploy.md snippet in %q", resp.AdditionalContext)
+	}
+
+	// Same session + same prompt dedups to {}.
+	var second bytes.Buffer
+	if err := Run(context.Background(), "pi", cfg, st, bytes.NewReader(payload), &second); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(second.String()) != "{}" {
+		t.Errorf("expected repeat call to dedup to {}, got %q", second.String())
+	}
+
+	// Courtesy prompts inject nothing.
+	courtesy, _ := json.Marshal(map[string]any{"prompt": "grazie!", "cwd": cwd, "session_id": "sess-pi"})
+	var third bytes.Buffer
+	if err := Run(context.Background(), "pi", cfg, st, bytes.NewReader(courtesy), &third); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(third.String()) != "{}" {
+		t.Errorf("courtesy prompt returned %q, want {}", third.String())
+	}
+}

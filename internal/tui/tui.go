@@ -52,6 +52,7 @@ var harnessRows = []harnessRow{
 	{"codex", "Codex", ".codex"},
 	{"antigravity", "Antigravity", ".gemini"},
 	{"hermes", "Hermes", ".hermes"},
+	{"pi", "Pi", ".pi"},
 }
 
 // settingsRowCount = embeddings + curator + harnesses.
