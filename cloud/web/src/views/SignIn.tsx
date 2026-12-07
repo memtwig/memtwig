@@ -11,19 +11,49 @@ type Problem = { message: string; code?: string } | null;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const RESEND_SECONDS = 30;
 
+type AuthConfig = { signup_mode: "open" | "invite_only"; passkeys_enabled: boolean };
+const DEFAULT_CONFIG: AuthConfig = { signup_mode: "open", passkeys_enabled: true };
+
 export function SignIn({ onSignedIn }: { onSignedIn: () => void | Promise<void> }) {
   const [email, setEmail] = React.useState("");
   const [busy, setBusy] = React.useState<Busy>("idle");
   const [problem, setProblem] = React.useState<Problem>(null);
   const [sentTo, setSentTo] = React.useState<string | null>(null);
   const [cooldown, setCooldown] = React.useState(0);
-  const hasPasskeys = React.useMemo(passkeysSupported, []);
+  const [inviteCode, setInviteCode] = React.useState("");
+  const [config, setConfig] = React.useState<AuthConfig>(DEFAULT_CONFIG);
+  const [inviteFromUrl, setInviteFromUrl] = React.useState(false);
+  const hasPasskeys = React.useMemo(passkeysSupported, []) && config.passkeys_enabled;
+
+  React.useEffect(() => {
+    const invite = new URLSearchParams(window.location.search).get("invite")?.trim();
+    if (invite) {
+      setInviteCode(invite);
+      setInviteFromUrl(true);
+    }
+    let cancelled = false;
+    api
+      .authConfig()
+      .then((c) => {
+        if (!cancelled) setConfig({ signup_mode: c.signup_mode, passkeys_enabled: c.passkeys_enabled !== false });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   React.useEffect(() => {
     if (cooldown <= 0) return;
     const t = window.setTimeout(() => setCooldown((c) => c - 1), 1000);
     return () => window.clearTimeout(t);
   }, [cooldown]);
+
+  const showInvite =
+    config.signup_mode === "invite_only" ||
+    inviteFromUrl ||
+    problem?.code === "invite_required" ||
+    problem?.code === "invalid_invite";
 
   async function sendLink(target: string) {
     setProblem(null);
@@ -33,7 +63,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void | Promise<void> 
     }
     setBusy("link");
     try {
-      await api.requestMagicLink(target);
+      await api.requestMagicLink(target, inviteCode.trim() || undefined);
       setSentTo(target);
       setCooldown(RESEND_SECONDS);
     } catch (err) {
@@ -135,6 +165,21 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void | Promise<void> 
                   aria-invalid={problem?.code === "invalid_email" || undefined}
                   className="h-11 bg-surface text-[15px]"
                 />
+                {showInvite && (
+                  <Input
+                    id="invite"
+                    type="text"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    aria-label="Invite code"
+                    placeholder="Beta invite code (new accounts only)"
+                    value={inviteCode}
+                    onChange={(e) => setInviteCode(e.target.value)}
+                    aria-invalid={problem?.code === "invalid_invite" || problem?.code === "invite_required" || undefined}
+                    className="h-11 bg-surface text-[15px]"
+                  />
+                )}
                 <Button type="submit" size="lg" className="h-11 w-full text-[15px]" disabled={busy !== "idle"}>
                   {busy === "link" ? "Sending..." : "Email me a sign-in link"}
                 </Button>

@@ -2,6 +2,7 @@ package cloud
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,12 @@ const (
 	DefaultSessionCookieName = "__Host-memtwig_session"
 	DefaultSessionTTL        = 30 * 24 * time.Hour
 	DefaultMagicLinkTTL      = 15 * time.Minute
+
+	SignupModeOpen       = "open"
+	SignupModeInviteOnly = "invite_only"
+
+	InviteRequiredMessage = "Memtwig Cloud is currently in closed beta. An invite code is required to sign up."
+	InvalidInviteMessage  = "This invite code is invalid, expired, or has already been used."
 )
 
 type SessionManagerConfig struct {
@@ -33,6 +40,11 @@ type SessionManagerConfig struct {
 	SessionTTL     time.Duration
 	MagicLinkTTL   time.Duration
 	MaxTenants     int
+	// SignupMode controls whether unknown emails can sign up freely ("open", default)
+	// or require an allowlisted email / valid invite code ("invite_only").
+	SignupMode          string
+	AllowedSignupEmails []string
+	StaticInviteCodes   []string
 	// Signup caps apply only to magic links for unknown emails; logins and recovery for
 	// registered emails are never globally capped (Ugo R7). 0 = default, <0 = off.
 	MaxSignupsPerHour       int
@@ -41,21 +53,24 @@ type SessionManagerConfig struct {
 }
 
 type SessionManager struct {
-	store          ControlPlaneStore
-	tenants        *TenantManager
-	mailer         Mailer
-	rateLimiter    *RateLimiter
-	appBaseURL     string
-	allowedOrigins map[string]bool
-	cookieName     string
-	secureCookie   bool
-	sessionTTL     time.Duration
-	magicLinkTTL   time.Duration
-	maxTenants     int
-	signupCap      *GlobalCap
-	signupsPerNet  int
-	signupDropped  *AlertCounter
-	now            func() time.Time
+	store               ControlPlaneStore
+	tenants             *TenantManager
+	mailer              Mailer
+	rateLimiter         *RateLimiter
+	appBaseURL          string
+	allowedOrigins      map[string]bool
+	cookieName          string
+	secureCookie        bool
+	sessionTTL          time.Duration
+	magicLinkTTL        time.Duration
+	maxTenants          int
+	signupMode          string
+	allowedSignupEmails map[string]bool
+	staticInviteCodes   []string
+	signupCap           *GlobalCap
+	signupsPerNet       int
+	signupDropped       *AlertCounter
+	now                 func() time.Time
 }
 
 func NewSessionManager(cfg SessionManagerConfig) (*SessionManager, error) {
@@ -98,6 +113,25 @@ func NewSessionManager(cfg SessionManagerConfig) (*SessionManager, error) {
 			allowedOrigins[strings.ToLower(u.Scheme+"://"+u.Host)] = true
 		}
 	}
+	signupMode := strings.ToLower(strings.TrimSpace(cfg.SignupMode))
+	if signupMode == "" {
+		signupMode = SignupModeOpen
+	}
+	if signupMode != SignupModeOpen && signupMode != SignupModeInviteOnly {
+		return nil, fmt.Errorf("invalid SignupMode %q (must be %q or %q)", cfg.SignupMode, SignupModeOpen, SignupModeInviteOnly)
+	}
+	allowedEmails := make(map[string]bool, len(cfg.AllowedSignupEmails))
+	for _, e := range cfg.AllowedSignupEmails {
+		if norm := normalizeEmail(e); norm != "" {
+			allowedEmails[norm] = true
+		}
+	}
+	staticCodes := make([]string, 0, len(cfg.StaticInviteCodes))
+	for _, c := range cfg.StaticInviteCodes {
+		if trimmed := strings.TrimSpace(c); trimmed != "" {
+			staticCodes = append(staticCodes, trimmed)
+		}
+	}
 	signupLimit := cfg.MaxSignupsPerHour
 	if signupLimit == 0 {
 		signupLimit = DefaultMaxSignupsPerHour
@@ -107,22 +141,50 @@ func NewSessionManager(cfg SessionManagerConfig) (*SessionManager, error) {
 		perNet = DefaultMaxSignupsPerNetPerHour
 	}
 	return &SessionManager{
-		signupCap:      NewGlobalCap("signup_mails", signupLimit, time.Hour, nowFn),
-		signupsPerNet:  perNet,
-		signupDropped:  NewAlertCounter("signup_mail_suppressed", time.Hour, nowFn),
-		store:          cfg.Store,
-		tenants:        cfg.Tenants,
-		mailer:         cfg.Mailer,
-		rateLimiter:    cfg.RateLimiter,
-		appBaseURL:     appBase,
-		allowedOrigins: allowedOrigins,
-		cookieName:     cookieName,
-		secureCookie:   cfg.SecureCookie,
-		sessionTTL:     sessTTL,
-		magicLinkTTL:   mlTTL,
-		maxTenants:     maxTenants,
-		now:            nowFn,
+		signupCap:           NewGlobalCap("signup_mails", signupLimit, time.Hour, nowFn),
+		signupsPerNet:       perNet,
+		signupDropped:       NewAlertCounter("signup_mail_suppressed", time.Hour, nowFn),
+		store:               cfg.Store,
+		tenants:             cfg.Tenants,
+		mailer:              cfg.Mailer,
+		rateLimiter:         cfg.RateLimiter,
+		appBaseURL:          appBase,
+		allowedOrigins:      allowedOrigins,
+		cookieName:          cookieName,
+		secureCookie:        cfg.SecureCookie,
+		sessionTTL:          sessTTL,
+		magicLinkTTL:        mlTTL,
+		maxTenants:          maxTenants,
+		signupMode:          signupMode,
+		allowedSignupEmails: allowedEmails,
+		staticInviteCodes:   staticCodes,
+		now:                 nowFn,
 	}, nil
+}
+
+// SignupMode returns the active signup mode ("open" or "invite_only").
+func (m *SessionManager) SignupMode() string {
+	if m == nil || m.signupMode == "" {
+		return SignupModeOpen
+	}
+	return m.signupMode
+}
+
+func (m *SessionManager) isAllowedSignupEmail(email string) bool {
+	return m.allowedSignupEmails[normalizeEmail(email)]
+}
+
+func (m *SessionManager) matchesStaticInviteCode(code string) bool {
+	trimmed := strings.TrimSpace(code)
+	if trimmed == "" || len(m.staticInviteCodes) == 0 {
+		return false
+	}
+	matched := 0
+	candidate := []byte(trimmed)
+	for _, allowed := range m.staticInviteCodes {
+		matched |= subtle.ConstantTimeCompare(candidate, []byte(allowed))
+	}
+	return matched == 1
 }
 
 // CheckOrigin validates Origin / Sec-Fetch-Site headers on cookie-authenticated state-changing requests.
@@ -250,17 +312,35 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 	// HTML page with a readable message instead of a raw JSON error.
 	isForm := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
 	var req struct {
-		Email    string `json:"email"`
-		Purpose  string `json:"purpose"`
-		Redirect string `json:"redirect"`
+		Email      string `json:"email"`
+		Purpose    string `json:"purpose"`
+		Redirect   string `json:"redirect"`
+		InviteCode string `json:"invite_code"`
 	}
 	fail := func(status int, code string) {
 		if isForm {
 			// Keep the OAuth resume path so a retry from the error page still returns to authorize.
-			writeLoginPage(w, status, loginPageData{Error: loginErrorMessage(code), Redirect: ValidateSafeRedirect(req.Redirect)})
+			writeLoginPage(w, status, loginPageData{
+				Error:      loginErrorMessage(code),
+				Redirect:   ValidateSafeRedirect(req.Redirect),
+				InviteOnly: m.signupMode == SignupModeInviteOnly,
+				InviteCode: strings.TrimSpace(req.InviteCode),
+			})
 			return
 		}
 		writeJSONError(w, status, code)
+	}
+	failWithMessage := func(status int, code, message string) {
+		if isForm {
+			writeLoginPage(w, status, loginPageData{
+				Error:      message,
+				Redirect:   ValidateSafeRedirect(req.Redirect),
+				InviteOnly: m.signupMode == SignupModeInviteOnly,
+				InviteCode: strings.TrimSpace(req.InviteCode),
+			})
+			return
+		}
+		writeJSONErrorMessage(w, status, code, message)
 	}
 	if m.mailer == nil {
 		fail(http.StatusServiceUnavailable, "mailer_not_configured")
@@ -283,6 +363,7 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		}
 		req.Email = r.PostFormValue("email")
 		req.Redirect = r.PostFormValue("redirect")
+		req.InviteCode = r.PostFormValue("invite_code")
 	} else if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
 		fail(http.StatusBadRequest, "invalid_json")
 		return
@@ -299,6 +380,8 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 
 	purpose := strings.ToLower(strings.TrimSpace(req.Purpose))
 	var userID string
+	var inviteCodeToStore string
+	now := m.now().UTC()
 	u, err := m.store.GetUserByEmail(r.Context(), email)
 	if err == nil {
 		userID = u.ID
@@ -306,6 +389,26 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 			purpose = "login"
 		}
 	} else if errors.Is(err, ErrNotFound) {
+		if m.signupMode == SignupModeInviteOnly && !m.isAllowedSignupEmail(email) {
+			code := strings.TrimSpace(req.InviteCode)
+			if code == "" {
+				failWithMessage(http.StatusForbidden, "invite_required", InviteRequiredMessage)
+				return
+			}
+			if m.matchesStaticInviteCode(code) {
+				inviteCodeToStore = code
+			} else {
+				if _, vErr := m.store.ValidateInvite(r.Context(), code, email, now); vErr != nil {
+					if errors.Is(vErr, ErrNotFound) || errors.Is(vErr, ErrExpired) || errors.Is(vErr, ErrAlreadyConsumed) || errors.Is(vErr, ErrInviteInvalid) {
+						failWithMessage(http.StatusForbidden, "invalid_invite", InvalidInviteMessage)
+						return
+					}
+					fail(http.StatusInternalServerError, "store_error")
+					return
+				}
+				inviteCodeToStore = code
+			}
+		}
 		count, cErr := m.store.CountBillableTenants(r.Context())
 		if cErr != nil {
 			fail(http.StatusInternalServerError, "store_error")
@@ -346,15 +449,15 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 		}
 	}
 
-	now := m.now().UTC()
 	rawToken := randomToken(32)
 	ml := MagicLink{
-		TokenHash: hashToken(rawToken),
-		Email:     email,
-		UserID:    userID,
-		Purpose:   purpose,
-		ExpiresAt: now.Add(m.magicLinkTTL),
-		CreatedAt: now,
+		TokenHash:  hashToken(rawToken),
+		Email:      email,
+		UserID:     userID,
+		Purpose:    purpose,
+		InviteCode: inviteCodeToStore,
+		ExpiresAt:  now.Add(m.magicLinkTTL),
+		CreatedAt:  now,
 	}
 	if err := m.store.CreateMagicLink(r.Context(), ml); err != nil {
 		fail(http.StatusInternalServerError, "store_error")
@@ -412,10 +515,12 @@ func validLoginEmail(email string) bool {
 }
 
 type loginPageData struct {
-	Redirect string
-	Sent     bool
-	SentNote string
-	Error    string
+	Redirect   string
+	Sent       bool
+	SentNote   string
+	Error      string
+	InviteOnly bool
+	InviteCode string
 }
 
 func loginErrorMessage(code string) string {
@@ -426,6 +531,10 @@ func loginErrorMessage(code string) string {
 		return "Too many sign-in requests. Wait a few minutes and try again."
 	case "beta_capacity_reached":
 		return "The beta is full right now, so new accounts cannot be created."
+	case "invite_required":
+		return InviteRequiredMessage
+	case "invalid_invite":
+		return InvalidInviteMessage
 	case "mail_delivery_failed":
 		return "We could not send the email. Try again in a few minutes."
 	case "mailer_not_configured":
@@ -458,6 +567,10 @@ var loginPageTmpl = template.Must(template.New("login").Parse(`<!doctype html>
     <form method="POST" action="/api/v1/auth/magic-link/request">
       <label for="email">Email</label>
       <input id="email" type="email" name="email" required autocomplete="email" placeholder="you@example.com">
+      {{if .InviteOnly}}
+      <label for="invite_code">Invite code (new accounts only)</label>
+      <input id="invite_code" type="text" name="invite_code" value="{{.InviteCode}}" autocomplete="off" placeholder="Optional for existing accounts">
+      {{end}}
       <input type="hidden" name="redirect" value="{{.Redirect}}">
       <button type="submit" class="primary">Email me a sign-in link</button>
     </form>
@@ -484,7 +597,10 @@ func (m *SessionManager) HandleLoginPage(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-	writeLoginPage(w, http.StatusOK, loginPageData{Redirect: ValidateSafeRedirect(r.URL.Query().Get("next"))})
+	writeLoginPage(w, http.StatusOK, loginPageData{
+		Redirect:   ValidateSafeRedirect(r.URL.Query().Get("next")),
+		InviteOnly: m.signupMode == SignupModeInviteOnly,
+	})
 }
 
 var magicLinkConfirmTmpl = template.Must(template.New("ml-confirm").Parse(`<!doctype html>
@@ -592,16 +708,49 @@ func (m *SessionManager) HandleMagicLinkVerify(w http.ResponseWriter, r *http.Re
 				return
 			}
 		} else {
-			u, t, err = m.store.CreateUserWithTenant(r.Context(), ml.Email, "", m.maxTenants, now)
-			if errors.Is(err, ErrBetaCapacityReached) {
-				writeJSONError(w, http.StatusServiceUnavailable, "beta_capacity_reached")
-				return
-			}
-			if errors.Is(err, ErrAlreadyExists) {
+			existingU, existingErr := m.store.GetUserByEmail(r.Context(), ml.Email)
+			if existingErr == nil {
+				u = existingU
 				if u.EmailVerifiedAt == nil {
 					_ = m.store.PurgeUnverifiedUserAuth(r.Context(), u.ID, now)
 				}
-			} else if err != nil {
+				t, err = m.store.GetTenantByOwner(r.Context(), u.ID)
+				if err != nil {
+					writeJSONError(w, http.StatusUnauthorized, "tenant_not_found")
+					return
+				}
+			} else if errors.Is(existingErr, ErrNotFound) {
+				if m.signupMode == SignupModeInviteOnly && !m.isAllowedSignupEmail(ml.Email) {
+					code := strings.TrimSpace(ml.InviteCode)
+					if code == "" {
+						writeJSONErrorMessage(w, http.StatusForbidden, "invite_required", InviteRequiredMessage)
+						return
+					}
+					if !m.matchesStaticInviteCode(code) {
+						if _, cErr := m.store.ConsumeInvite(r.Context(), code, ml.Email, now); cErr != nil {
+							if errors.Is(cErr, ErrNotFound) || errors.Is(cErr, ErrExpired) || errors.Is(cErr, ErrAlreadyConsumed) || errors.Is(cErr, ErrInviteInvalid) {
+								writeJSONErrorMessage(w, http.StatusForbidden, "invalid_invite", InvalidInviteMessage)
+								return
+							}
+							writeJSONError(w, http.StatusInternalServerError, "store_error")
+							return
+						}
+					}
+				}
+				u, t, err = m.store.CreateUserWithTenant(r.Context(), ml.Email, "", m.maxTenants, now)
+				if errors.Is(err, ErrBetaCapacityReached) {
+					writeJSONError(w, http.StatusServiceUnavailable, "beta_capacity_reached")
+					return
+				}
+				if errors.Is(err, ErrAlreadyExists) {
+					if u.EmailVerifiedAt == nil {
+						_ = m.store.PurgeUnverifiedUserAuth(r.Context(), u.ID, now)
+					}
+				} else if err != nil {
+					writeJSONError(w, http.StatusInternalServerError, "store_error")
+					return
+				}
+			} else {
 				writeJSONError(w, http.StatusInternalServerError, "store_error")
 				return
 			}
@@ -710,4 +859,11 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 func writeJSONError(w http.ResponseWriter, status int, code string) {
 	writeJSON(w, status, map[string]string{"error": code})
+}
+
+func writeJSONErrorMessage(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]string{
+		"error":   code,
+		"message": message,
+	})
 }

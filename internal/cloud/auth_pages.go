@@ -130,7 +130,7 @@ label{
   color:var(--subtle);
   margin-bottom:8px;
 }
-input[type="email"]{
+input[type="email"],input[type="text"]{
   width:100%;
   height:44px;
   padding:0 12px;
@@ -144,7 +144,7 @@ input[type="email"]{
   margin-bottom:12px;
   transition:border-color .15s,box-shadow .15s;
 }
-input[type="email"]:focus{
+input[type="email"]:focus,input[type="text"]:focus{
   border-color:var(--ring);
   box-shadow:0 0 0 3px var(--brand-glow);
 }

@@ -29,6 +29,7 @@ var (
 	ErrConcurrentRefresh   = errors.New("concurrent refresh in grace window")
 	ErrClientMismatch      = errors.New("client_id mismatch")
 	ErrResourceMismatch    = errors.New("resource mismatch")
+	ErrInviteInvalid       = errors.New("invalid invite")
 )
 
 type User struct {
@@ -119,9 +120,20 @@ type MagicLink struct {
 	Email      string     `json:"email"`
 	UserID     string     `json:"user_id,omitempty"`
 	Purpose    string     `json:"purpose"` // signup, login, recovery
+	InviteCode string     `json:"invite_code,omitempty"`
 	ExpiresAt  time.Time  `json:"expires_at"`
 	ConsumedAt *time.Time `json:"consumed_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
+}
+
+type BetaInvite struct {
+	Code      string     `json:"code"`
+	Email     string     `json:"email,omitempty"`
+	MaxUses   int        `json:"max_uses"`
+	UsesCount int        `json:"uses_count"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Note      string     `json:"note,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
 }
 
 type OAuthClient struct {
@@ -255,6 +267,11 @@ type ControlPlaneStore interface {
 	RevokeWebSession(ctx context.Context, tokenHash string, now time.Time) error
 	CreateMagicLink(ctx context.Context, ml MagicLink) error
 	ConsumeMagicLink(ctx context.Context, tokenHash string, now time.Time) (MagicLink, error)
+
+	// Closed-beta Invites
+	CreateInvite(ctx context.Context, inv BetaInvite) error
+	ValidateInvite(ctx context.Context, code, email string, now time.Time) (BetaInvite, error)
+	ConsumeInvite(ctx context.Context, code, email string, now time.Time) (BetaInvite, error)
 
 	// OAuth 2.1
 	UpsertOAuthClient(ctx context.Context, client OAuthClient) error

@@ -173,8 +173,17 @@ async function request<T>(
 export const api = {
   me: () => request<Me>("GET", "/api/v1/auth/me", undefined, { quiet401: true }),
   logout: () => request<{ status: string }>("POST", "/api/v1/auth/logout"),
-  requestMagicLink: (email: string) =>
-    request<{ status: string }>("POST", "/api/v1/auth/magic-link/request", { email, purpose: "login", redirect: "/" }, { quiet401: true }),
+  authConfig: () =>
+    request<{ signup_mode: "open" | "invite_only"; passkeys_enabled: boolean }>("GET", "/api/v1/auth/config", undefined, {
+      quiet401: true,
+    }),
+  requestMagicLink: (email: string, inviteCode?: string) =>
+    request<{ status: string }>(
+      "POST",
+      "/api/v1/auth/magic-link/request",
+      { email, purpose: "login", redirect: "/", ...(inviteCode ? { invite_code: inviteCode } : {}) },
+      { quiet401: true },
+    ),
   passkeyLoginBegin: (email?: string) =>
     request<{ challenge_id: string; options: unknown }>(
       "POST",
@@ -242,6 +251,10 @@ export function errorMessage(err: unknown): string {
       return "Too many requests. Wait a minute and try again.";
     case "mail_delivery_failed":
       return "We couldn't send the email. Try again in a moment.";
+    case "invite_required":
+      return "Memtwig Cloud is invite-only right now. Enter your beta invite code to create an account.";
+    case "invalid_invite":
+      return "That invite code isn't valid or has already been used.";
     case "beta_capacity_reached":
       return "The closed beta is full right now.";
     case "origin_not_allowed":

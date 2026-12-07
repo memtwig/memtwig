@@ -121,6 +121,9 @@ func (s *CloudServer) registerRoutes() {
 	s.mux.HandleFunc("/oauth/token", s.oauth.HandleToken)
 	s.mux.HandleFunc("/oauth/revoke", s.oauth.HandleRevoke)
 
+	// Public auth config (signup mode, passkey availability)
+	s.mux.HandleFunc("/api/v1/auth/config", s.handleAuthConfig)
+
 	// Web sessions + magic links
 	if s.sessions != nil {
 		s.mux.HandleFunc("/api/v1/auth/magic-link/request", s.sessions.HandleMagicLinkRequest)
@@ -166,6 +169,22 @@ func (s *CloudServer) registerRoutes() {
 
 	// Embedded Cloud Panel SPA (catch-all for GET/HEAD app routes; JSON 404 for unknown /api/*)
 	s.mux.HandleFunc("/", s.handleWebUI)
+}
+
+func (s *CloudServer) handleAuthConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	signupMode := SignupModeOpen
+	if s.sessions != nil {
+		signupMode = s.sessions.SignupMode()
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"signup_mode":      signupMode,
+		"passkeys_enabled": s.passkeys != nil,
+	})
 }
 
 func (s *CloudServer) handleHealthz(w http.ResponseWriter, r *http.Request) {

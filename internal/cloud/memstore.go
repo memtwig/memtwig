@@ -24,6 +24,7 @@ type MemStore struct {
 
 	sessions   map[string]WebSession
 	magicLinks map[string]MagicLink
+	invites    map[string]BetaInvite
 
 	oauthClients  map[string]OAuthClient
 	oauthCodes    map[string]OAuthAuthCode
@@ -45,6 +46,7 @@ func NewMemStore() *MemStore {
 		credentials:   make(map[string]WebAuthnCredential),
 		sessions:      make(map[string]WebSession),
 		magicLinks:    make(map[string]MagicLink),
+		invites:       make(map[string]BetaInvite),
 		oauthClients:  make(map[string]OAuthClient),
 		oauthCodes:    make(map[string]OAuthAuthCode),
 		oauthRefresh:  make(map[string]OAuthRefreshToken),
@@ -544,6 +546,76 @@ func (s *MemStore) ConsumeMagicLink(_ context.Context, tokenHash string, now tim
 	ml.ConsumedAt = &ts
 	s.magicLinks[tokenHash] = ml
 	return ml, nil
+}
+
+func (s *MemStore) CreateInvite(_ context.Context, inv BetaInvite) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	code := strings.TrimSpace(inv.Code)
+	if code == "" {
+		return ErrInviteInvalid
+	}
+	if _, exists := s.invites[code]; exists {
+		return ErrAlreadyExists
+	}
+	inv.Code = code
+	inv.Email = normalizeEmail(inv.Email)
+	if inv.MaxUses <= 0 {
+		inv.MaxUses = 1
+	}
+	if inv.UsesCount < 0 {
+		inv.UsesCount = 0
+	}
+	if inv.ExpiresAt != nil {
+		ts := inv.ExpiresAt.UTC()
+		inv.ExpiresAt = &ts
+	}
+	if inv.CreatedAt.IsZero() {
+		inv.CreatedAt = time.Now().UTC()
+	} else {
+		inv.CreatedAt = inv.CreatedAt.UTC()
+	}
+	s.invites[code] = inv
+	return nil
+}
+
+func (s *MemStore) validateInviteLocked(code, email string, now time.Time) (BetaInvite, error) {
+	trimmed := strings.TrimSpace(code)
+	if trimmed == "" {
+		return BetaInvite{}, ErrInviteInvalid
+	}
+	inv, ok := s.invites[trimmed]
+	if !ok {
+		return BetaInvite{}, ErrNotFound
+	}
+	if inv.ExpiresAt != nil && !inv.ExpiresAt.After(now.UTC()) {
+		return BetaInvite{}, ErrExpired
+	}
+	if inv.UsesCount >= inv.MaxUses {
+		return BetaInvite{}, ErrAlreadyConsumed
+	}
+	if inv.Email != "" && normalizeEmail(inv.Email) != normalizeEmail(email) {
+		return BetaInvite{}, ErrInviteInvalid
+	}
+	return inv, nil
+}
+
+func (s *MemStore) ValidateInvite(_ context.Context, code, email string, now time.Time) (BetaInvite, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.validateInviteLocked(code, email, now)
+}
+
+func (s *MemStore) ConsumeInvite(_ context.Context, code, email string, now time.Time) (BetaInvite, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	inv, err := s.validateInviteLocked(code, email, now)
+	if err != nil {
+		return BetaInvite{}, err
+	}
+	inv.UsesCount++
+	s.invites[inv.Code] = inv
+	return inv, nil
 }
 
 func (s *MemStore) UpsertOAuthClient(_ context.Context, client OAuthClient) error {

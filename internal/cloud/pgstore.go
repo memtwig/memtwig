@@ -616,9 +616,9 @@ func (s *PGStore) CreateMagicLink(ctx context.Context, ml MagicLink) error {
 		uid = &ml.UserID
 	}
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO magic_links (token_hash, email, user_id, purpose, expires_at, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		ml.TokenHash, normalizeEmail(ml.Email), uid, ml.Purpose, ml.ExpiresAt.UTC(), ml.CreatedAt.UTC(),
+		`INSERT INTO magic_links (token_hash, email, user_id, purpose, invite_code, expires_at, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		ml.TokenHash, normalizeEmail(ml.Email), uid, ml.Purpose, strings.TrimSpace(ml.InviteCode), ml.ExpiresAt.UTC(), ml.CreatedAt.UTC(),
 	)
 	return err
 }
@@ -630,9 +630,9 @@ func (s *PGStore) ConsumeMagicLink(ctx context.Context, tokenHash string, now ti
 		`UPDATE magic_links
 		 SET consumed_at = $2
 		 WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > $2
-		 RETURNING token_hash, email, user_id, purpose, expires_at, consumed_at, created_at`,
+		 RETURNING token_hash, email, user_id, purpose, invite_code, expires_at, consumed_at, created_at`,
 		tokenHash, now.UTC(),
-	).Scan(&ml.TokenHash, &ml.Email, &uid, &ml.Purpose, &ml.ExpiresAt, &ml.ConsumedAt, &ml.CreatedAt)
+	).Scan(&ml.TokenHash, &ml.Email, &uid, &ml.Purpose, &ml.InviteCode, &ml.ExpiresAt, &ml.ConsumedAt, &ml.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MagicLink{}, ErrNotFound
 	}
@@ -640,6 +640,89 @@ func (s *PGStore) ConsumeMagicLink(ctx context.Context, tokenHash string, now ti
 		ml.UserID = *uid
 	}
 	return ml, err
+}
+
+func (s *PGStore) CreateInvite(ctx context.Context, inv BetaInvite) error {
+	code := strings.TrimSpace(inv.Code)
+	if code == "" {
+		return ErrInviteInvalid
+	}
+	maxUses := inv.MaxUses
+	if maxUses <= 0 {
+		maxUses = 1
+	}
+	usesCount := inv.UsesCount
+	if usesCount < 0 {
+		usesCount = 0
+	}
+	createdAt := inv.CreatedAt.UTC()
+	if inv.CreatedAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+	var expiresAt *time.Time
+	if inv.ExpiresAt != nil {
+		ts := inv.ExpiresAt.UTC()
+		expiresAt = &ts
+	}
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO beta_invites (code, email, max_uses, uses_count, expires_at, note, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		code, normalizeEmail(inv.Email), maxUses, usesCount, expiresAt, inv.Note, createdAt,
+	)
+	if isUniqueViolation(err) {
+		return ErrAlreadyExists
+	}
+	return err
+}
+
+func (s *PGStore) ValidateInvite(ctx context.Context, code, email string, now time.Time) (BetaInvite, error) {
+	trimmed := strings.TrimSpace(code)
+	if trimmed == "" {
+		return BetaInvite{}, ErrInviteInvalid
+	}
+	var inv BetaInvite
+	err := s.pool.QueryRow(ctx,
+		`SELECT code, email, max_uses, uses_count, expires_at, note, created_at
+		 FROM beta_invites WHERE code = $1`, trimmed,
+	).Scan(&inv.Code, &inv.Email, &inv.MaxUses, &inv.UsesCount, &inv.ExpiresAt, &inv.Note, &inv.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return BetaInvite{}, ErrNotFound
+	}
+	if err != nil {
+		return BetaInvite{}, err
+	}
+	if inv.ExpiresAt != nil && !inv.ExpiresAt.After(now.UTC()) {
+		return BetaInvite{}, ErrExpired
+	}
+	if inv.UsesCount >= inv.MaxUses {
+		return BetaInvite{}, ErrAlreadyConsumed
+	}
+	if inv.Email != "" && normalizeEmail(inv.Email) != normalizeEmail(email) {
+		return BetaInvite{}, ErrInviteInvalid
+	}
+	return inv, nil
+}
+
+func (s *PGStore) ConsumeInvite(ctx context.Context, code, email string, now time.Time) (BetaInvite, error) {
+	trimmed := strings.TrimSpace(code)
+	if trimmed == "" {
+		return BetaInvite{}, ErrInviteInvalid
+	}
+	var inv BetaInvite
+	err := s.pool.QueryRow(ctx,
+		`UPDATE beta_invites
+		 SET uses_count = uses_count + 1
+		 WHERE code = $1
+		   AND uses_count < max_uses
+		   AND (expires_at IS NULL OR expires_at > $2)
+		   AND (email = '' OR LOWER(email) = $3)
+		 RETURNING code, email, max_uses, uses_count, expires_at, note, created_at`,
+		trimmed, now.UTC(), normalizeEmail(email),
+	).Scan(&inv.Code, &inv.Email, &inv.MaxUses, &inv.UsesCount, &inv.ExpiresAt, &inv.Note, &inv.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return BetaInvite{}, ErrInviteInvalid
+	}
+	return inv, err
 }
 
 func (s *PGStore) UpsertOAuthClient(ctx context.Context, client OAuthClient) error {

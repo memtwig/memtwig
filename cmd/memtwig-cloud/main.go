@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"net/http"
@@ -37,6 +40,10 @@ func main() {
 			log.Fatalf("run migrations: %v", err)
 		}
 		log.Printf("memtwig-cloud %s: migrations applied successfully", version)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "invite" {
+		runInviteCLI(ctx, dbURL, os.Args[2:])
 		return
 	}
 
@@ -125,14 +132,17 @@ func main() {
 	rl.SetMaxBuckets(envInt("MEMTWIG_CLOUD_RATE_MAX_BUCKETS", cloud.DefaultMaxRateBuckets))
 
 	sessions, err := cloud.NewSessionManager(cloud.SessionManagerConfig{
-		Store:          store,
-		Tenants:        tenants,
-		Mailer:         mailer,
-		RateLimiter:    rl,
-		AppBaseURL:     appURL,
-		AllowedOrigins: rpOrigins,
-		SecureCookie:   secureCookie,
-		MaxTenants:     maxTenants,
+		Store:               store,
+		Tenants:             tenants,
+		Mailer:              mailer,
+		RateLimiter:         rl,
+		AppBaseURL:          appURL,
+		AllowedOrigins:      rpOrigins,
+		SecureCookie:        secureCookie,
+		MaxTenants:          maxTenants,
+		SignupMode:          envOr("MEMTWIG_CLOUD_SIGNUP_MODE", cloud.SignupModeOpen),
+		AllowedSignupEmails: splitCSV(os.Getenv("MEMTWIG_CLOUD_ALLOWED_SIGNUP_EMAILS")),
+		StaticInviteCodes:   splitCSV(os.Getenv("MEMTWIG_CLOUD_INVITE_CODES")),
 		// Caps on signup mails (unknown emails only); logins are never globally capped. -1 = off.
 		MaxSignupsPerHour:       envInt("MEMTWIG_CLOUD_MAX_SIGNUPS_PER_HOUR", cloud.DefaultMaxSignupsPerHour),
 		MaxSignupsPerNetPerHour: envInt("MEMTWIG_CLOUD_MAX_SIGNUPS_PER_NET_PER_HOUR", cloud.DefaultMaxSignupsPerNetPerHour),
@@ -388,4 +398,46 @@ func splitCSV(raw string) []string {
 		}
 	}
 	return out
+}
+
+func runInviteCLI(ctx context.Context, dbURL string, args []string) {
+	fs := flag.NewFlagSet("invite", flag.ExitOnError)
+	code := fs.String("code", "", "invite code (auto-generated if empty)")
+	email := fs.String("email", "", "optional email restriction")
+	maxUses := fs.Int("max-uses", 1, "maximum number of signups allowed for this code")
+	expires := fs.Duration("expires", 0, "optional TTL (e.g. 168h for 7 days; 0 = never expires)")
+	note := fs.String("note", "", "optional operator note")
+	_ = fs.Parse(args)
+
+	trimmedCode := strings.TrimSpace(*code)
+	if trimmedCode == "" {
+		var b [6]byte
+		_, _ = rand.Read(b[:])
+		trimmedCode = "BETA-" + strings.ToUpper(hex.EncodeToString(b[:]))
+	}
+
+	store, err := cloud.NewPGStore(ctx, dbURL)
+	if err != nil {
+		log.Fatalf("init postgres store: %v", err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	var expiresAt *time.Time
+	if *expires > 0 {
+		ts := now.Add(*expires)
+		expiresAt = &ts
+	}
+	inv := cloud.BetaInvite{
+		Code:      trimmedCode,
+		Email:     strings.TrimSpace(*email),
+		MaxUses:   *maxUses,
+		ExpiresAt: expiresAt,
+		Note:      strings.TrimSpace(*note),
+		CreatedAt: now,
+	}
+	if err := store.CreateInvite(ctx, inv); err != nil {
+		log.Fatalf("create invite: %v", err)
+	}
+	fmt.Printf("created invite code=%s max_uses=%d email=%q\n", inv.Code, inv.MaxUses, inv.Email)
 }
