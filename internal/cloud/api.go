@@ -144,11 +144,12 @@ func (s *CloudServer) registerRoutes() {
 		s.mux.HandleFunc("/api/v1/auth/passkeys/", s.passkeys.HandleDeletePasskey)
 	}
 
-	// Stripe Billing
+	// Billing (Stripe / Polar)
 	if s.billing != nil {
 		s.mux.HandleFunc("/api/v1/billing/checkout", s.billing.HandleCreateCheckout)
 		s.mux.HandleFunc("/api/v1/billing/portal", s.billing.HandleCreatePortal)
 		s.mux.HandleFunc("/webhooks/stripe", s.billing.HandleWebhook)
+		s.mux.HandleFunc("/webhooks/polar", s.billing.HandlePolarWebhook)
 		if s.billing.StubEnabled() {
 			s.mux.HandleFunc(stubCheckoutPath, s.billing.HandleStubCheckout)
 			s.mux.HandleFunc(stubPortalPath, s.billing.HandleStubPortal)

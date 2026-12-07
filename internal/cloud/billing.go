@@ -77,10 +77,17 @@ type BillingConfig struct {
 	StripeSecretKey      string
 	StripeWebhookSecret  string
 	StripeAPIBase        string
-	DefaultPricePersonal string
-	PricePersonalAnnual  string
-	PricePro             string
-	SuccessURL           string
+	DefaultPricePersonal       string
+	PricePersonalAnnual        string
+	PricePro                   string
+	PolarAccessToken           string
+	PolarWebhookSecret         string
+	PolarProductPersonal       string
+	PolarProductPersonalAnnual string
+	PolarProductPro            string
+	PolarAPIBase               string
+	PolarSandbox               bool
+	SuccessURL                 string
 	CancelURL            string
 	PortalReturnURL      string
 	HTTPClient           *http.Client
@@ -98,10 +105,16 @@ type BillingService struct {
 	secretKey            string
 	webhookSecret        string
 	apiBase              string
-	defaultPricePersonal string
-	pricePersonalAnnual  string
-	pricePro             string
-	successURL           string
+	defaultPricePersonal       string
+	pricePersonalAnnual        string
+	pricePro                   string
+	polarAccessToken           string
+	polarWebhookSecret         string
+	polarProductPersonal       string
+	polarProductPersonalAnnual string
+	polarProductPro            string
+	polarAPIBase               string
+	successURL                 string
 	cancelURL            string
 	portalReturnURL      string
 	httpClient           *http.Client
@@ -118,6 +131,14 @@ func NewBillingService(cfg BillingConfig) (*BillingService, error) {
 	if apiBase == "" {
 		apiBase = defaultStripeAPIBase
 	}
+	polarAPIBase := strings.TrimRight(strings.TrimSpace(cfg.PolarAPIBase), "/")
+	if polarAPIBase == "" {
+		if cfg.PolarSandbox {
+			polarAPIBase = defaultPolarSandboxAPIBase
+		} else {
+			polarAPIBase = defaultPolarAPIBase
+		}
+	}
 	client := cfg.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
@@ -132,10 +153,16 @@ func NewBillingService(cfg BillingConfig) (*BillingService, error) {
 		secretKey:            strings.TrimSpace(cfg.StripeSecretKey),
 		webhookSecret:        strings.TrimSpace(cfg.StripeWebhookSecret),
 		apiBase:              apiBase,
-		defaultPricePersonal: strings.TrimSpace(cfg.DefaultPricePersonal),
-		pricePersonalAnnual:  strings.TrimSpace(cfg.PricePersonalAnnual),
-		pricePro:             strings.TrimSpace(cfg.PricePro),
-		successURL:           nonEmpty(cfg.SuccessURL, "https://mcp.memtwig.com/billing?status=success"),
+		defaultPricePersonal:       strings.TrimSpace(cfg.DefaultPricePersonal),
+		pricePersonalAnnual:        strings.TrimSpace(cfg.PricePersonalAnnual),
+		pricePro:                   strings.TrimSpace(cfg.PricePro),
+		polarAccessToken:           strings.TrimSpace(cfg.PolarAccessToken),
+		polarWebhookSecret:         strings.TrimSpace(cfg.PolarWebhookSecret),
+		polarProductPersonal:       strings.TrimSpace(cfg.PolarProductPersonal),
+		polarProductPersonalAnnual: strings.TrimSpace(cfg.PolarProductPersonalAnnual),
+		polarProductPro:            strings.TrimSpace(cfg.PolarProductPro),
+		polarAPIBase:               polarAPIBase,
+		successURL:                 nonEmpty(cfg.SuccessURL, "https://mcp.memtwig.com/billing?status=success"),
 		cancelURL:            nonEmpty(cfg.CancelURL, "https://mcp.memtwig.com/billing?status=cancel"),
 		portalReturnURL:      nonEmpty(cfg.PortalReturnURL, "https://mcp.memtwig.com/billing"),
 		httpClient:           client,
@@ -156,6 +183,9 @@ func (b *BillingService) SweepExpiredTrials(ctx context.Context) (int, error) {
 // resolveAllowedPrice maps a server-controlled plan key to a configured Stripe Price ID.
 // Arbitrary client-supplied Stripe price IDs are rejected (Ugo A1).
 func (b *BillingService) resolveAllowedPrice(planKey string, annual bool) (string, error) {
+	if b.polarEnabled() {
+		return b.resolveAllowedPolarProduct(planKey, annual)
+	}
 	key := strings.ToLower(strings.TrimSpace(planKey))
 	switch key {
 	case "", "personal", "personal_monthly":
@@ -200,7 +230,7 @@ func (b *BillingService) HandleCreateCheckout(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if b.secretKey == "" && b.stub == nil {
+	if !b.polarEnabled() && b.secretKey == "" && b.stub == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "billing_not_configured")
 		return
 	}
@@ -232,6 +262,10 @@ func (b *BillingService) HandleCreateCheckout(w http.ResponseWriter, r *http.Req
 			"session_id": "cs_stub",
 			"url":        stubCheckoutPath + "?" + url.Values{"price": {priceID}}.Encode(),
 		})
+		return
+	}
+	if b.polarEnabled() {
+		b.handleCreatePolarCheckout(w, r, u, t, priceID, req.Plan, req.Annual)
 		return
 	}
 
@@ -289,7 +323,7 @@ func (b *BillingService) HandleCreatePortal(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if b.secretKey == "" && b.stub == nil {
+	if !b.polarEnabled() && b.secretKey == "" && b.stub == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "billing_not_configured")
 		return
 	}
@@ -301,6 +335,10 @@ func (b *BillingService) HandleCreatePortal(w http.ResponseWriter, r *http.Reque
 
 	if b.stub != nil {
 		writeJSON(w, http.StatusOK, map[string]string{"session_id": "bps_stub", "url": stubPortalPath})
+		return
+	}
+	if b.polarEnabled() {
+		b.handleCreatePolarPortal(w, r, sub.StripeCustomerID)
 		return
 	}
 
@@ -486,7 +524,7 @@ func (b *BillingService) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *BillingService) planForPrice(priceID string) string {
-	if priceID != "" && priceID == b.pricePro {
+	if priceID != "" && (priceID == b.pricePro || priceID == b.polarProductPro) {
 		return "pro"
 	}
 	return "personal"

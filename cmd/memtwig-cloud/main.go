@@ -188,17 +188,23 @@ func main() {
 	}
 
 	billing, err := cloud.NewBillingService(cloud.BillingConfig{
-		Store:                store,
-		Sessions:             sessions,
-		StripeSecretKey:      os.Getenv("STRIPE_SECRET_KEY"),
-		StripeWebhookSecret:  os.Getenv("STRIPE_WEBHOOK_SECRET"),
-		DefaultPricePersonal: os.Getenv("STRIPE_PRICE_PERSONAL"),
-		PricePersonalAnnual:  os.Getenv("STRIPE_PRICE_PERSONAL_ANNUAL"),
-		PricePro:             os.Getenv("STRIPE_PRICE_PRO"),
-		SuccessURL:           strings.TrimRight(appURL, "/") + "/billing?status=success",
-		CancelURL:            strings.TrimRight(appURL, "/") + "/billing?status=cancel",
-		PortalReturnURL:      strings.TrimRight(appURL, "/") + "/billing",
-		Stub:                 billingStub,
+		Store:                      store,
+		Sessions:                   sessions,
+		StripeSecretKey:            os.Getenv("STRIPE_SECRET_KEY"),
+		StripeWebhookSecret:        os.Getenv("STRIPE_WEBHOOK_SECRET"),
+		DefaultPricePersonal:       os.Getenv("STRIPE_PRICE_PERSONAL"),
+		PricePersonalAnnual:        os.Getenv("STRIPE_PRICE_PERSONAL_ANNUAL"),
+		PricePro:                   os.Getenv("STRIPE_PRICE_PRO"),
+		PolarAccessToken:           os.Getenv("POLAR_ACCESS_TOKEN"),
+		PolarWebhookSecret:         os.Getenv("POLAR_WEBHOOK_SECRET"),
+		PolarProductPersonal:       os.Getenv("POLAR_PRODUCT_PERSONAL"),
+		PolarProductPersonalAnnual: os.Getenv("POLAR_PRODUCT_PERSONAL_ANNUAL"),
+		PolarProductPro:            os.Getenv("POLAR_PRODUCT_PRO"),
+		PolarSandbox:               envBool("POLAR_SANDBOX", false),
+		SuccessURL:                 strings.TrimRight(appURL, "/") + "/billing?status=success",
+		CancelURL:                  strings.TrimRight(appURL, "/") + "/billing?status=cancel",
+		PortalReturnURL:            strings.TrimRight(appURL, "/") + "/billing",
+		Stub:                       billingStub,
 	})
 	if err != nil {
 		log.Fatalf("init billing service: %v", err)
