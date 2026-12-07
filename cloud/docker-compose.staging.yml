@@ -50,7 +50,7 @@ services:
       MEMTWIG_CLOUD_APP_URL: "${MEMTWIG_CLOUD_APP_URL:-https://staging.memtwig.com}"
       MEMTWIG_CLOUD_RP_ID: "${MEMTWIG_CLOUD_RP_ID:-staging.memtwig.com}"
       MEMTWIG_CLOUD_RP_ORIGINS: "${MEMTWIG_CLOUD_RP_ORIGINS:-https://staging.memtwig.com}"
-      MEMTWIG_CLOUD_ALLOWED_REDIRECT_HOSTS: "${MEMTWIG_CLOUD_ALLOWED_REDIRECT_HOSTS:-claude.ai,claude.com,chatgpt.com,chat.openai.com,localhost,127.0.0.1,::1}"
+      MEMTWIG_CLOUD_ALLOWED_REDIRECT_HOSTS: "${MEMTWIG_CLOUD_ALLOWED_REDIRECT_HOSTS:-claude.ai,claude.com,chatgpt.com,chat.openai.com,oauth-redirect.googleusercontent.com,oauth-redirect-sandbox.googleusercontent.com,vertexaisearch.cloud.google.com,localhost,127.0.0.1,::1}"
       MEMTWIG_CLOUD_SECURE_COOKIE: "${MEMTWIG_CLOUD_SECURE_COOKIE:-true}"
       # Trust only the local proxy / Docker bridge forwarding from cloudflared.
       # Override with the exact bridge gateway IP on vuli if cloudflared connects via Docker host mapping.
