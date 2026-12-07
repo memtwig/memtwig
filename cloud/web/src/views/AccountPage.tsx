@@ -1,7 +1,8 @@
 import * as React from "react";
 import { toast } from "sonner";
 import { Trash } from "@phosphor-icons/react";
-import { api, ApiError, errorMessage, type BillingPlan, type Passkey } from "@/lib/api";
+import { api, ApiError, errorMessage, isImportActive, type BillingPlan, type ImportJob, type Passkey } from "@/lib/api";
+import { importStatusLabel, useImportJob } from "@/lib/useImport";
 import { useWorkspace } from "@/lib/workspace";
 import { formatBytes, formatDay } from "@/lib/format";
 import { isSubscribed, planName, planState } from "@/lib/plan";
@@ -353,9 +354,105 @@ function deviceLabel(): string {
   return browser ? `${os}, ${browser}` : os;
 }
 
+function importJobSummary(j: ImportJob): string {
+  if (isImportActive(j)) return "Importing…";
+  if (j.status === "failed") return j.error_message || "Failed";
+  const n = j.notes_imported;
+  const skipped = j.notes_skipped > 0 ? `, ${j.notes_skipped} skipped` : "";
+  return `${n} ${n === 1 ? "note" : "notes"}${skipped}`;
+}
+
 function Data() {
+  const { readOnly, reloadNotes } = useWorkspace();
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const [recent, setRecent] = React.useState<ImportJob[]>([]);
+
+  const loadRecent = React.useCallback(async () => {
+    try {
+      const res = await api.listImports();
+      setRecent(res.imports ?? []);
+    } catch {
+      /* recent list is best-effort */
+    }
+  }, []);
+
+  const imp = useImportJob((job) => {
+    if (job.status === "completed") {
+      toast.success(`${job.notes_imported} ${job.notes_imported === 1 ? "note" : "notes"} imported`);
+      void reloadNotes();
+    } else {
+      toast.error(job.error_message || "Import failed");
+    }
+    void loadRecent();
+  });
+
+  React.useEffect(() => {
+    void loadRecent();
+  }, [loadRecent]);
+
+  const warnings = imp.state.job?.warnings ?? [];
+
   return (
     <Section title="Your data">
+      <Row className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-[14px] font-medium">Import notes</p>
+            <p className="mt-0.5 text-[13px] text-muted-foreground">
+              Obsidian or Markdown .zip, ChatGPT or Claude export (.zip / conversations.json)
+            </p>
+          </div>
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".zip,.json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) void imp.start(f);
+            }}
+          />
+          <Button
+            variant="outline"
+            className="h-10 shrink-0 md:h-9"
+            disabled={readOnly || imp.busy}
+            onClick={() => inputRef.current?.click()}
+          >
+            {imp.busy ? "Importing…" : "Import notes (.zip / .json)"}
+          </Button>
+        </div>
+        {imp.state.phase !== "idle" && (
+          <div role="status" aria-live="polite" className="space-y-1 text-[13px]">
+            <p className={imp.state.phase === "failed" ? "text-destructive" : "text-muted-foreground"}>
+              {importStatusLabel(imp.state)}
+              {imp.state.fileName && <span className="text-faint"> · {imp.state.fileName}</span>}
+            </p>
+            {warnings.length > 0 && (
+              <ul className="space-y-0.5 text-xs text-muted-foreground">
+                {warnings.slice(0, 3).map((w, i) => (
+                  <li key={i} className="truncate" title={w}>
+                    {w}
+                  </li>
+                ))}
+                {warnings.length > 3 && <li>+{warnings.length - 3} more warnings</li>}
+              </ul>
+            )}
+          </div>
+        )}
+        {recent.length > 0 && (
+          <ul className="space-y-1 border-t border-border pt-3 text-xs text-muted-foreground">
+            {recent.slice(0, 3).map((j) => (
+              <li key={j.id} className="flex items-baseline justify-between gap-3">
+                <span className="min-w-0 truncate">
+                  {j.filename || j.source_kind} <span className="text-faint">· {formatDay(j.created_at)}</span>
+                </span>
+                <span className="shrink-0">{importJobSummary(j)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Row>
       <Row className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-[14px] font-medium">Vault export</p>

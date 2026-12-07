@@ -34,6 +34,7 @@ type MemStore struct {
 
 	jobs        map[string]Job
 	curatorRuns []CuratorRun
+	importJobs  map[string]ImportJob
 }
 
 func NewMemStore() *MemStore {
@@ -53,6 +54,7 @@ func NewMemStore() *MemStore {
 		subscriptions: make(map[string]Subscription),
 		stripeEvents:  make(map[string]StripeEvent),
 		jobs:          make(map[string]Job),
+		importJobs:    make(map[string]ImportJob),
 	}
 }
 
@@ -1042,6 +1044,90 @@ func (s *MemStore) ListCuratorRuns(_ context.Context, tenantID string, limit int
 				break
 			}
 		}
+	}
+	return out, nil
+}
+
+func cloneImportJob(ij ImportJob) ImportJob {
+	if ij.Warnings == nil {
+		ij.Warnings = []string{}
+	} else {
+		cp := make([]string, len(ij.Warnings))
+		copy(cp, ij.Warnings)
+		ij.Warnings = cp
+	}
+	if ij.FinishedAt != nil {
+		t := *ij.FinishedAt
+		ij.FinishedAt = &t
+	}
+	return ij
+}
+
+func (s *MemStore) CreateImportJob(_ context.Context, ij ImportJob) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ij.ID == "" {
+		ij.ID = randomID("imp")
+	}
+	if ij.Status == "" {
+		ij.Status = "queued"
+	}
+	s.importJobs[ij.ID] = cloneImportJob(ij)
+	return nil
+}
+
+func (s *MemStore) UpdateImportJobProgress(_ context.Context, ij ImportJob) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev, ok := s.importJobs[ij.ID]
+	if !ok || prev.TenantID != ij.TenantID {
+		return ErrNotFound
+	}
+	prev.Status = ij.Status
+	prev.FilesTotal = ij.FilesTotal
+	prev.NotesImported = ij.NotesImported
+	prev.NotesSkipped = ij.NotesSkipped
+	prev.BytesWritten = ij.BytesWritten
+	prev.Warnings = nonNilStrings(ij.Warnings)
+	prev.ErrorMessage = ij.ErrorMessage
+	prev.FinishedAt = ij.FinishedAt
+	s.importJobs[ij.ID] = cloneImportJob(prev)
+	return nil
+}
+
+func (s *MemStore) GetImportJob(_ context.Context, tenantID, id string) (ImportJob, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ij, ok := s.importJobs[id]
+	if !ok || ij.TenantID != tenantID {
+		return ImportJob{}, ErrNotFound
+	}
+	return cloneImportJob(ij), nil
+}
+
+func (s *MemStore) ListImportJobs(_ context.Context, tenantID string, limit int) ([]ImportJob, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 {
+		limit = 10
+	}
+	var out []ImportJob
+	for _, ij := range s.importJobs {
+		if ij.TenantID == tenantID {
+			out = append(out, cloneImportJob(ij))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	if out == nil {
+		out = []ImportJob{}
 	}
 	return out, nil
 }

@@ -51,6 +51,7 @@ func main() {
 	dataRoot := envOr("MEMTWIG_CLOUD_DATA_ROOT", "/data/tenants")
 	maxTenants := envInt("MEMTWIG_CLOUD_MAX_TENANTS", cloud.DefaultMaxTenants)
 	maxTenantBytes := envInt64("MEMTWIG_CLOUD_MAX_TENANT_BYTES", cloud.DefaultMaxTenantBytes)
+	maxImportBytes := envInt64("MEMTWIG_CLOUD_MAX_IMPORT_BYTES", cloud.DefaultMaxImportBytes)
 	workerCount := envInt("MEMTWIG_CLOUD_WORKERS", 2)
 
 	issuer := envOr("MEMTWIG_CLOUD_ISSUER", "https://mcp.memtwig.com")
@@ -210,10 +211,19 @@ func main() {
 		log.Fatalf("init billing service: %v", err)
 	}
 
+	llmCfg := config.LLMConfig{
+		Provider:  envOr("MEMTWIG_CLOUD_LLM_PROVIDER", "none"),
+		Model:     strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_LLM_MODEL")),
+		APIKeyEnv: strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_LLM_API_KEY_ENV")),
+		Endpoint:  strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_LLM_ENDPOINT")),
+	}
+
 	workers, err := cloud.NewWorkerPool(cloud.WorkerPoolConfig{
-		Store:   store,
-		Tenants: tenants,
-		Workers: workerCount,
+		Store:          store,
+		Tenants:        tenants,
+		LLM:            llmCfg,
+		Workers:        workerCount,
+		MaxTenantBytes: maxTenantBytes,
 	})
 	if err != nil {
 		log.Fatalf("init worker pool: %v", err)
@@ -237,6 +247,7 @@ func main() {
 		Workers:        workers,
 		RateLimiter:    rl,
 		MaxTenantBytes: maxTenantBytes,
+		MaxImportBytes: maxImportBytes,
 		ActiveStubs:    stubFlags.Active(),
 		Version:        version,
 	})
@@ -330,6 +341,11 @@ func runMaintenanceLoops(ctx context.Context, store cloud.ControlPlaneStore, ten
 			}
 			if err := store.CleanupExpired(ctx, time.Now().UTC()); err != nil {
 				log.Printf("[cloud-maint] cleanup expired error: %v", err)
+			}
+			if n, err := tenants.CleanupStaleImports(24 * time.Hour); err != nil {
+				log.Printf("[cloud-maint] stale imports cleanup error: %v", err)
+			} else if n > 0 {
+				log.Printf("[cloud-maint] removed %d stale import staging file(s)", n)
 			}
 		case <-curateTick.C:
 			if n, err := workers.EnqueueDirtyCurateJobs(ctx); err != nil {

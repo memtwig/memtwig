@@ -2,13 +2,18 @@ package cloud
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/memtwig/memtwig/internal/config"
 	"github.com/memtwig/memtwig/internal/curator"
 	"github.com/memtwig/memtwig/internal/embed"
 	"github.com/memtwig/memtwig/internal/index"
@@ -20,29 +25,33 @@ const (
 )
 
 type WorkerPoolConfig struct {
-	Store        ControlPlaneStore
-	Tenants      *TenantManager
-	Embedder     embed.Provider // optional; falls back to embed.New(tenants.EmbeddingsConfig())
-	Workers      int
-	PollInterval time.Duration
-	LeaseTimeout time.Duration
-	BaseBackoff  time.Duration
-	MaxBackoff   time.Duration
-	WorkerID     string
-	Now          func() time.Time
+	Store          ControlPlaneStore
+	Tenants        *TenantManager
+	Embedder       embed.Provider // optional; falls back to embed.New(tenants.EmbeddingsConfig())
+	LLM            config.LLMConfig
+	Workers        int
+	PollInterval   time.Duration
+	LeaseTimeout   time.Duration
+	BaseBackoff    time.Duration
+	MaxBackoff     time.Duration
+	WorkerID       string
+	MaxTenantBytes int64
+	Now            func() time.Time
 }
 
 type WorkerPool struct {
-	store        ControlPlaneStore
-	tenants      *TenantManager
-	embedder     embed.Provider
-	workers      int
-	pollInterval time.Duration
-	leaseTimeout time.Duration
-	baseBackoff  time.Duration
-	maxBackoff   time.Duration
-	workerID     string
-	now          func() time.Time
+	store          ControlPlaneStore
+	tenants        *TenantManager
+	embedder       embed.Provider
+	llm            config.LLMConfig
+	workers        int
+	pollInterval   time.Duration
+	leaseTimeout   time.Duration
+	baseBackoff    time.Duration
+	maxBackoff     time.Duration
+	workerID       string
+	maxTenantBytes int64
+	now            func() time.Time
 
 	wg sync.WaitGroup
 }
@@ -83,16 +92,18 @@ func NewWorkerPool(cfg WorkerPoolConfig) (*WorkerPool, error) {
 		nowFn = time.Now
 	}
 	return &WorkerPool{
-		store:        cfg.Store,
-		tenants:      cfg.Tenants,
-		embedder:     cfg.Embedder,
-		workers:      workers,
-		pollInterval: poll,
-		leaseTimeout: lease,
-		baseBackoff:  baseBackoff,
-		maxBackoff:   maxBackoff,
-		workerID:     workerID,
-		now:          nowFn,
+		store:          cfg.Store,
+		tenants:        cfg.Tenants,
+		embedder:       cfg.Embedder,
+		llm:            cfg.LLM,
+		workers:        workers,
+		pollInterval:   poll,
+		leaseTimeout:   lease,
+		baseBackoff:    baseBackoff,
+		maxBackoff:     maxBackoff,
+		workerID:       workerID,
+		maxTenantBytes: cfg.MaxTenantBytes,
+		now:            nowFn,
 	}, nil
 }
 
@@ -201,7 +212,7 @@ func (p *WorkerPool) ProcessOnce(ctx context.Context, workerID string) (bool, er
 		workerID = p.workerID
 	}
 	now := p.now().UTC()
-	job, ok, err := p.store.ClaimNextJob(ctx, workerID, []string{"embed", "curate"}, p.leaseTimeout, now)
+	job, ok, err := p.store.ClaimNextJob(ctx, workerID, []string{"embed", "curate", "import"}, p.leaseTimeout, now)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -212,6 +223,8 @@ func (p *WorkerPool) ProcessOnce(ctx context.Context, workerID string) (bool, er
 		runErr = p.runEmbedJob(ctx, job)
 	case "curate":
 		runErr = p.runCurateJob(ctx, job)
+	case "import":
+		runErr = p.runImportJob(ctx, job)
 	default:
 		runErr = fmt.Errorf("unsupported job kind %q", job.Kind)
 	}
@@ -366,6 +379,55 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 	var commitSHA string
 	var summary string
 
+	// Optional Phase 1B auto-updated user profile using a 3-step lock-free HTTP pattern:
+	// 1) Inside WithTenant: read recent context and current persona/profile.md + SHA-256.
+	// 2) Outside lock: call LLM synthesis (20s timeout; graceful skip on error).
+	// 3) Inside WithTenant: verify SHA-256 unchanged, merge auto section, write, and commit with curator delta.
+	var (
+		profileBaseSHA string
+		profileAutoMD  string
+		profileSynthOK bool
+	)
+	llmProv := strings.ToLower(strings.TrimSpace(p.llm.Provider))
+	if llmProv != "" && llmProv != "none" {
+		var currentAuto, recentNotes string
+		var profileLocked bool
+		readErr := p.tenants.WithTenant(ctx, tenant.ID, TenantOptions{}, func(tc *TenantContext) error {
+			profileAbs := filepath.Join(tc.VaultDir, filepath.FromSlash(curator.ProfileRelPath))
+			raw, rErr := readRegularFileIfExists(profileAbs)
+			if rErr != nil {
+				return rErr
+			}
+			profileBaseSHA = sha256Hex(raw)
+			if curator.IsProfileLocked(string(raw)) {
+				profileLocked = true
+				return nil
+			}
+			since := startedAt.Add(-7 * 24 * time.Hour)
+			if curator.ExtractProfileAutoSection(string(raw)) == "" {
+				since = time.Time{}
+			} else if tenant.DirtySince != nil && tenant.DirtySince.Before(since) {
+				since = tenant.DirtySince.Add(-time.Hour)
+			}
+			var cErr error
+			currentAuto, recentNotes, cErr = curator.BuildProfileContext(tc.VaultDir, since, curator.DefaultProfileCtxChars)
+			return cErr
+		})
+		if readErr != nil {
+			log.Printf("[cloud-worker] tenant=%s profile context read failed: %v", tenant.ID, readErr)
+		} else if !profileLocked && recentNotes != "" {
+			synthCtx, synthCancel := context.WithTimeout(ctx, 20*time.Second)
+			autoMD, changed, sErr := curator.SynthesizeProfileAutoSection(synthCtx, p.llm, currentAuto, recentNotes)
+			synthCancel()
+			if sErr != nil {
+				log.Printf("[cloud-worker] tenant=%s profile synthesis skipped: %v", tenant.ID, sErr)
+			} else if changed && autoMD != "" {
+				profileAutoMD = autoMD
+				profileSynthOK = true
+			}
+		}
+	}
+
 	curErr := p.tenants.WithTenant(ctx, tenant.ID, TenantOptions{}, func(tc *TenantContext) error {
 		// 1. Snapshot pending user changes under a non-curator commit first.
 		if _, err := gitCommitAll(ctx, tc.GitDir, tc.VaultDir, "user: snapshot before curate"); err != nil {
@@ -384,14 +446,36 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 			return err
 		}
 
-		// 3. Refresh SQLite index.
+		// 3. Apply auto-updated profile if synthesized and persona/profile.md was not concurrently modified.
+		profileUpdated := false
+		if profileSynthOK {
+			profileAbs := filepath.Join(tc.VaultDir, filepath.FromSlash(curator.ProfileRelPath))
+			curRaw, rErr := readRegularFileIfExists(profileAbs)
+			if rErr == nil && sha256Hex(curRaw) == profileBaseSHA {
+				merged, changed, mErr := curator.MergeProfileAutoSection(string(curRaw), profileAutoMD)
+				if mErr == nil && changed {
+					if mkErr := os.MkdirAll(filepath.Dir(profileAbs), 0o755); mkErr != nil {
+						return fmt.Errorf("mkdir profile dir: %w", mkErr)
+					}
+					if wErr := os.WriteFile(profileAbs, []byte(merged), 0o644); wErr != nil {
+						return fmt.Errorf("write profile: %w", wErr)
+					}
+					profileUpdated = true
+				}
+			}
+		}
+
+		// 4. Refresh SQLite index.
 		if _, err := tc.Store.EnsureFresh(ctx, tc.Cfg); err != nil {
 			return err
 		}
 
-		// 4. Commit ONLY the curator delta under a curator:-prefixed commit.
+		// 5. Commit ONLY the curator delta under a curator:-prefixed commit.
 		summary = fmt.Sprintf("indexed %d notes, %d proposals created, %d stale, %d oversize",
 			report.IndexNotes, report.ProposalsCreated, report.StaleNotes, report.OversizeNotes)
+		if profileUpdated {
+			summary += ", profile updated"
+		}
 		commitSHA, err = gitCommitAll(ctx, tc.GitDir, tc.VaultDir, formatCuratorCommitMsg(summary))
 		return err
 	})
@@ -419,4 +503,23 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 		return err
 	}
 	return p.store.ClearTenantDirty(finCtx, tenant.ID, startedAt, fin)
+}
+
+func readRegularFileIfExists(abs string) ([]byte, error) {
+	info, err := os.Lstat(abs)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("refusing non-regular file: %s", abs)
+	}
+	return os.ReadFile(abs)
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }

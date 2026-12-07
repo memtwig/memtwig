@@ -19,6 +19,7 @@ type ServerConfig struct {
 	Workers        *WorkerPool
 	RateLimiter    *RateLimiter
 	MaxTenantBytes int64
+	MaxImportBytes int64
 	ActiveStubs    []string
 	Version        string
 	Now            func() time.Time
@@ -36,6 +37,7 @@ type CloudServer struct {
 	workers        *WorkerPool
 	rl             *RateLimiter
 	maxTenantBytes int64
+	maxImportBytes int64
 	activeStubs    []string
 	now            func() time.Time
 	mcp            *MCPHandler
@@ -90,6 +92,7 @@ func NewCloudServer(cfg ServerConfig) (*CloudServer, error) {
 		workers:        cfg.Workers,
 		rl:             rl,
 		maxTenantBytes: cfg.MaxTenantBytes,
+		maxImportBytes: cfg.MaxImportBytes,
 		activeStubs:    activeStubs,
 		now:            nowFn,
 		mcp:            mcpHandler,
@@ -162,8 +165,10 @@ func (s *CloudServer) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/search", s.handleSearch)
 	s.mux.HandleFunc("/api/v1/graph", s.handleGraph)
 
-	// Vault export & curator controls
+	// Vault export, cold-start imports & curator controls
 	s.mux.HandleFunc("/api/v1/export.zip", s.handleExportZIP)
+	s.mux.HandleFunc("/api/v1/imports", s.handleImports)
+	s.mux.HandleFunc("/api/v1/imports/", s.handleImportByID)
 	s.mux.HandleFunc("/api/v1/curator/revert", s.handleCuratorRevert)
 	s.mux.HandleFunc("/api/v1/curator/runs", s.handleCuratorRuns)
 	s.mux.HandleFunc("/api/v1/curator/run", s.handleCuratorRun)

@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { AgentId } from "@/lib/portal-types";
+import { importStatusLabel, isArchiveOrJson, useImportJob } from "@/lib/useImport";
 import { cn } from "@/lib/utils";
 
 export type OnboardingClient = "claude" | "chatgpt" | "cursor" | "claude-code";
@@ -120,6 +121,7 @@ export function OnboardingView({
   onToggleTheme,
   onSkip,
   onComplete,
+  onImported,
 }: {
   state: OnboardingState;
   theme: "light" | "dark";
@@ -128,6 +130,8 @@ export function OnboardingView({
   onToggleTheme: () => void;
   onSkip: () => void;
   onComplete: () => void;
+  /** Called after a .zip/.json import finishes so the workspace can reload its notes. */
+  onImported?: () => void;
 }) {
   const CLIENTS = React.useMemo(() => buildClients(mcpUrl), [mcpUrl]);
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
@@ -137,6 +141,15 @@ export function OnboardingView({
     state.verified ? "done" : "idle",
   );
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = React.useState(false);
+  const importJob = useImportJob((job) => {
+    if (job.status === "completed") {
+      toast.success(`${job.notes_imported} ${job.notes_imported === 1 ? "note" : "notes"} imported`);
+      onImported?.();
+    } else {
+      toast.error(job.error_message || "Import failed");
+    }
+  });
   const timersRef = React.useRef<number[]>([]);
 
   React.useEffect(() => {
@@ -167,7 +180,11 @@ export function OnboardingView({
 
   const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
-    const picked = Array.from(fileList).slice(0, 6);
+    const all = Array.from(fileList);
+    const archive = all.find(isArchiveOrJson);
+    if (archive && !importJob.busy) void importJob.start(archive);
+    const picked = all.filter((f) => !isArchiveOrJson(f)).slice(0, 6);
+    if (picked.length === 0) return;
     const parsed = await Promise.all(
       picked.map(async (f) => ({
         name: f.name.replace(/\.md$/i, ""),
@@ -390,14 +407,35 @@ export function OnboardingView({
                 </div>
 
                 {/* Two quick action buttons mirroring ref 2 top row */}
-                <div className="grid grid-cols-2 gap-3">
+                <div
+                  className={cn(
+                    "grid grid-cols-2 gap-3 rounded-xl transition-shadow",
+                    dragging && "ring-1 ring-foreground/30 ring-offset-4 ring-offset-background",
+                  )}
+                  onDragOver={(e) => {
+                    if (!e.dataTransfer.types.includes("Files")) return;
+                    e.preventDefault();
+                    setDragging(true);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragging(false);
+                    void handleFiles(e.dataTransfer.files);
+                  }}
+                >
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".md,.markdown,.txt"
+                    accept=".md,.markdown,.txt,.zip,.json"
                     multiple
                     className="hidden"
-                    onChange={(e) => void handleFiles(e.target.files)}
+                    onChange={(e) => {
+                      void handleFiles(e.target.files);
+                      e.target.value = "";
+                    }}
                   />
                   <Button
                     type="button"
@@ -406,7 +444,7 @@ export function OnboardingView({
                     className={cn(tileBtnClass, "gap-2")}
                   >
                     <UploadSimple className="size-4" />
-                    <span>Import .md</span>
+                    <span>Import notes</span>
                   </Button>
                   <Button
                     type="button"
@@ -418,6 +456,42 @@ export function OnboardingView({
                     <span>Use example</span>
                   </Button>
                 </div>
+
+                {importJob.state.phase !== "idle" && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="-mt-2 space-y-1 rounded-lg border border-border bg-[#f4f4f3] px-3 py-2 text-[0.8125rem] dark:bg-[#16161a]"
+                  >
+                    <div className="flex items-center gap-2">
+                      {importJob.busy ? (
+                        <CircleNotch className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+                      ) : importJob.state.phase === "done" ? (
+                        <Check className="size-3.5 shrink-0 text-foreground" />
+                      ) : (
+                        <X className="size-3.5 shrink-0 text-destructive" />
+                      )}
+                      <span className="min-w-0 flex-1 truncate text-foreground">
+                        {importStatusLabel(importJob.state)}
+                      </span>
+                      {importJob.state.fileName && (
+                        <span className="max-w-[120px] truncate text-xs text-faint">{importJob.state.fileName}</span>
+                      )}
+                    </div>
+                    {(importJob.state.job?.warnings?.length ?? 0) > 0 && (
+                      <ul className="space-y-0.5 pl-5 text-xs text-muted-foreground">
+                        {importJob.state.job?.warnings?.slice(0, 3).map((w, i) => (
+                          <li key={i} className="truncate" title={w}>
+                            {w}
+                          </li>
+                        ))}
+                        {(importJob.state.job?.warnings?.length ?? 0) > 3 && (
+                          <li>+{(importJob.state.job?.warnings?.length ?? 0) - 3} more warnings</li>
+                        )}
+                      </ul>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex items-center gap-3 text-xs text-muted-foreground">
                   <span className="h-px flex-1 bg-border" />

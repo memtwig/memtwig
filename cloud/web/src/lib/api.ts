@@ -82,6 +82,31 @@ export type GraphEdge = { source: string; target: string; kind: "link" | "decisi
 
 export type Graph = { nodes: GraphNode[]; edges: GraphEdge[] };
 
+export type ImportStatus = "queued" | "running" | "completed" | "failed";
+
+export type ImportJob = {
+  id: string;
+  tenant_id?: string;
+  job_id?: string;
+  source_kind: string;
+  filename: string;
+  status: ImportStatus | string;
+  files_total: number;
+  notes_imported: number;
+  notes_skipped: number;
+  bytes_written: number;
+  warnings: string[] | null;
+  error_message?: string;
+  created_at: string;
+  finished_at?: string | null;
+};
+
+export type ImportAccepted = { import_id: string; status: "queued"; source_kind: string };
+
+export function isImportActive(job: Pick<ImportJob, "status">): boolean {
+  return job.status === "queued" || job.status === "running";
+}
+
 export type CuratorRun = {
   id: string;
   status: "running" | "completed" | "failed" | "reverted" | string;
@@ -138,6 +163,8 @@ async function request<T>(
   if (opts.rawBody !== undefined) {
     payload = opts.rawBody;
     headers["Content-Type"] = "application/json";
+  } else if (body instanceof FormData) {
+    payload = body as unknown as string; // browser sets multipart boundary itself
   } else if (body !== undefined) {
     payload = JSON.stringify(body);
     headers["Content-Type"] = "application/json";
@@ -208,6 +235,17 @@ export const api = {
     request<SearchResponse>("GET", `/api/v1/search?q=${encodeURIComponent(q)}&n=${n}`),
   graph: () => request<Graph>("GET", "/api/v1/graph"),
 
+  uploadImport: (file: File, opts: { target?: "imported" | "root" } = {}) => {
+    const form = new FormData();
+    if (opts.target) form.append("target", opts.target); // text fields before the file part
+    form.append("file", file, file.name);
+    return request<ImportAccepted>("POST", "/api/v1/imports", form);
+  },
+  getImport: async (id: string): Promise<ImportJob> => {
+    const res = await request<ImportJob | { import: ImportJob }>("GET", `/api/v1/imports/${encodeURIComponent(id)}`);
+    return res && typeof res === "object" && "import" in res ? res.import : (res as ImportJob);
+  },
+  listImports: () => request<{ imports: ImportJob[] | null }>("GET", "/api/v1/imports"),
   curatorRuns: (limit = 20) => request<{ runs: CuratorRun[] }>("GET", `/api/v1/curator/runs?limit=${limit}`),
   curatorRun: () => request<{ status: "queued" | "already_queued" }>("POST", "/api/v1/curator/run"),
   curatorRevert: () =>
@@ -249,6 +287,17 @@ export function errorMessage(err: unknown): string {
     case "rate_limited":
     case "rate_limit_exceeded":
       return "Too many requests. Wait a minute and try again.";
+    case "unsupported_format":
+      return "Unsupported file. Upload a .zip, .json (conversations.json) or .md file.";
+    case "upload_too_large":
+      return "That file is too large to import.";
+    case "quota_exceeded":
+      return "Importing this would exceed your storage quota.";
+    case "empty_upload":
+    case "invalid_upload":
+      return "We couldn't read that file. Try another one.";
+    case "import_unavailable":
+      return "Import is temporarily unavailable. Try again shortly.";
     case "mail_delivery_failed":
       return "We couldn't send the email. Try again in a moment.";
     case "invite_required":

@@ -195,7 +195,7 @@ type StripeEvent struct {
 type Job struct {
 	ID          string          `json:"id"`
 	TenantID    string          `json:"tenant_id"`
-	Kind        string          `json:"kind"` // embed, curate, export, github_sync
+	Kind        string          `json:"kind"` // embed, curate, export, github_sync, import
 	Payload     json.RawMessage `json:"payload"`
 	Status      string          `json:"status"` // queued, running, completed, failed
 	Attempts    int             `json:"attempts"`
@@ -225,6 +225,23 @@ type CuratorRun struct {
 	SummaryMD       string     `json:"summary_md,omitempty"`
 	ErrorMessage    string     `json:"error_message,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
+}
+
+type ImportJob struct {
+	ID            string     `json:"id"`
+	TenantID      string     `json:"tenant_id"`
+	JobID         string     `json:"job_id,omitempty"`
+	SourceKind    string     `json:"source_kind"`
+	Filename      string     `json:"filename"`
+	Status        string     `json:"status"` // queued, running, completed, failed
+	FilesTotal    int        `json:"files_total"`
+	NotesImported int        `json:"notes_imported"`
+	NotesSkipped  int        `json:"notes_skipped"`
+	BytesWritten  int64      `json:"bytes_written"`
+	Warnings      []string   `json:"warnings"`
+	ErrorMessage  string     `json:"error_message,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
 }
 
 // ControlPlaneStore abstracts the shared PostgreSQL control plane (and an in-memory implementation for tests).
@@ -303,6 +320,12 @@ type ControlPlaneStore interface {
 	GetLatestCompletedCuratorRun(ctx context.Context, tenantID string) (CuratorRun, error)
 	MarkCuratorRunReverted(ctx context.Context, tenantID, runID, revertedBySHA string) error
 	ListCuratorRuns(ctx context.Context, tenantID string, limit int) ([]CuratorRun, error)
+
+	// Cold-start Imports
+	CreateImportJob(ctx context.Context, ij ImportJob) error
+	UpdateImportJobProgress(ctx context.Context, ij ImportJob) error
+	GetImportJob(ctx context.Context, tenantID, id string) (ImportJob, error)
+	ListImportJobs(ctx context.Context, tenantID string, limit int) ([]ImportJob, error)
 }
 
 func normalizeEmail(email string) string {

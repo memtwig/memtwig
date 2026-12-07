@@ -10,13 +10,18 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/memtwig/memtwig/internal/config"
+	"github.com/memtwig/memtwig/internal/curator"
 	"github.com/memtwig/memtwig/internal/embed"
 	"github.com/memtwig/memtwig/internal/mcp"
+	"github.com/memtwig/memtwig/internal/scope"
 )
 
 const (
@@ -256,11 +261,12 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 		}
 
 		srv := &mcp.Server{
-			Cfg:     tc.Cfg,
-			Store:   tc.Store,
-			Cwd:     tc.RootDir,
-			Version: h.version,
-			Profile: mcp.ProfileCloud,
+			Cfg:            tc.Cfg,
+			Store:          tc.Store,
+			Cwd:            tc.RootDir,
+			Version:        h.version,
+			Profile:        mcp.ProfileCloud,
+			ProfileSnippet: loadTenantProfileSnippet(tc),
 		}
 		if queryEmb.Provider != "" && queryEmb.Provider != "none" {
 			srv.QueryEmbeddings = &queryEmb
@@ -453,4 +459,40 @@ func (h *MCPHandler) embedQuery(ctx context.Context, tenantID string, cfg config
 		return nil, true
 	}
 	return vecs[0], false
+}
+
+// loadTenantProfileSnippet reads persona/profile.md (fallback SOUL.md) for the tenant,
+// checking scope path access and bounding to mcp.MaxProfileSnippetBytes.
+func loadTenantProfileSnippet(tc *TenantContext) string {
+	if tc == nil || tc.Cfg == nil {
+		return ""
+	}
+	active := scope.Resolve(tc.Cfg, tc.RootDir, "")
+	for _, relPath := range []string{curator.ProfileRelPath, curator.ProfileFallbackRelPath} {
+		for _, av := range active {
+			if !av.AllowsPath(relPath) {
+				continue
+			}
+			root := config.ExpandHome(av.Config.Path)
+			abs := filepath.Join(root, filepath.FromSlash(relPath))
+			info, err := os.Lstat(abs)
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			data, err := os.ReadFile(abs)
+			if err != nil {
+				continue
+			}
+			s := strings.TrimSpace(string(data))
+			if len(s) > mcp.MaxProfileSnippetBytes {
+				i := mcp.MaxProfileSnippetBytes
+				for i > 0 && !utf8.RuneStart(s[i]) {
+					i--
+				}
+				s = strings.TrimSpace(s[:i])
+			}
+			return s
+		}
+	}
+	return ""
 }

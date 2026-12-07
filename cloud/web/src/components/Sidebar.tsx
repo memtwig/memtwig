@@ -17,6 +17,7 @@ import type { Section } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
 const SPACE_ORDER = ["Work", "Personal", "AI memory"];
+const PROFILE_PATH = "persona/profile.md";
 
 export function Sidebar({
   notes,
@@ -124,7 +125,11 @@ export function Sidebar({
       map.set(n.folder, list);
     }
     for (const list of map.values()) {
-      list.sort((a, b) => b.updatedOrder - a.updatedOrder);
+      // Pin the canonical profile note first; everything else by recency.
+      list.sort(
+        (a, b) =>
+          Number(b.path === PROFILE_PATH) - Number(a.path === PROFILE_PATH) || b.updatedOrder - a.updatedOrder,
+      );
     }
     return [...map.entries()].sort(([a], [b]) => {
       const ia = SPACE_ORDER.indexOf(a);
@@ -244,6 +249,11 @@ export function Sidebar({
             <span className={cn("min-w-0 flex-1 truncate", !note.title && "text-faint")}>
               {note.title || "Untitled"}
             </span>
+            {note.path === PROFILE_PATH && (
+              <span className="shrink-0 rounded-full bg-black/[0.06] px-1.5 py-px text-[0.6875rem] leading-4 text-faint dark:bg-white/[0.08]">
+                Profile
+              </span>
+            )}
           </Button>
 
           <div className="flex shrink-0 items-center gap-1">

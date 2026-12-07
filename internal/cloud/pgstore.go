@@ -1306,3 +1306,119 @@ func (s *PGStore) ListCuratorRuns(ctx context.Context, tenantID string, limit in
 	}
 	return out, rows.Err()
 }
+
+func (s *PGStore) CreateImportJob(ctx context.Context, ij ImportJob) error {
+	if ij.ID == "" {
+		ij.ID = randomID("imp")
+	}
+	if ij.Status == "" {
+		ij.Status = "queued"
+	}
+	warningsJSON, err := json.Marshal(nonNilStrings(ij.Warnings))
+	if err != nil {
+		return err
+	}
+	var jobID *string
+	if ij.JobID != "" {
+		jobID = &ij.JobID
+	}
+	_, err = s.pool.Exec(ctx,
+		`INSERT INTO import_jobs (
+			id, tenant_id, job_id, source_kind, filename, status,
+			files_total, notes_imported, notes_skipped, bytes_written,
+			warnings, error_message, created_at, finished_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		ij.ID, ij.TenantID, jobID, ij.SourceKind, ij.Filename, ij.Status,
+		ij.FilesTotal, ij.NotesImported, ij.NotesSkipped, ij.BytesWritten,
+		warningsJSON, ij.ErrorMessage, ij.CreatedAt.UTC(), ij.FinishedAt,
+	)
+	return err
+}
+
+func (s *PGStore) UpdateImportJobProgress(ctx context.Context, ij ImportJob) error {
+	warningsJSON, err := json.Marshal(nonNilStrings(ij.Warnings))
+	if err != nil {
+		return err
+	}
+	ct, err := s.pool.Exec(ctx,
+		`UPDATE import_jobs
+		 SET status = $3,
+		     files_total = $4,
+		     notes_imported = $5,
+		     notes_skipped = $6,
+		     bytes_written = $7,
+		     warnings = $8,
+		     error_message = $9,
+		     finished_at = $10
+		 WHERE tenant_id = $1 AND id = $2`,
+		ij.TenantID, ij.ID, ij.Status,
+		ij.FilesTotal, ij.NotesImported, ij.NotesSkipped, ij.BytesWritten,
+		warningsJSON, ij.ErrorMessage, ij.FinishedAt,
+	)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func scanImportJobRow(row pgx.Row) (ImportJob, error) {
+	var ij ImportJob
+	var jobID *string
+	var warningsRaw []byte
+	err := row.Scan(
+		&ij.ID, &ij.TenantID, &jobID, &ij.SourceKind, &ij.Filename, &ij.Status,
+		&ij.FilesTotal, &ij.NotesImported, &ij.NotesSkipped, &ij.BytesWritten,
+		&warningsRaw, &ij.ErrorMessage, &ij.CreatedAt, &ij.FinishedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ImportJob{}, ErrNotFound
+	}
+	if err != nil {
+		return ImportJob{}, err
+	}
+	if jobID != nil {
+		ij.JobID = *jobID
+	}
+	if len(warningsRaw) > 0 {
+		_ = json.Unmarshal(warningsRaw, &ij.Warnings)
+	}
+	ij.Warnings = nonNilStrings(ij.Warnings)
+	return ij, nil
+}
+
+func (s *PGStore) GetImportJob(ctx context.Context, tenantID, id string) (ImportJob, error) {
+	return scanImportJobRow(s.pool.QueryRow(ctx,
+		`SELECT id, tenant_id, job_id, source_kind, filename, status,
+		        files_total, notes_imported, notes_skipped, bytes_written,
+		        warnings, error_message, created_at, finished_at
+		 FROM import_jobs WHERE tenant_id = $1 AND id = $2`,
+		tenantID, id))
+}
+
+func (s *PGStore) ListImportJobs(ctx context.Context, tenantID string, limit int) ([]ImportJob, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, tenant_id, job_id, source_kind, filename, status,
+		        files_total, notes_imported, notes_skipped, bytes_written,
+		        warnings, error_message, created_at, finished_at
+		 FROM import_jobs WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2`,
+		tenantID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ImportJob{}
+	for rows.Next() {
+		ij, err := scanImportJobRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ij)
+	}
+	return out, rows.Err()
+}

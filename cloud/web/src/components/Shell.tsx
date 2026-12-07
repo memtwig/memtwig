@@ -61,6 +61,25 @@ function humanFolder(raw: string): string {
   return top.charAt(0).toUpperCase() + top.slice(1);
 }
 
+const PROFILE_PATH = "persona/profile.md";
+
+function buildProfileSeed(name: string, focus: string): string {
+  const day = todayStamp();
+  const who = name.trim() || "Me";
+  const lines = [
+    `# Profile`,
+    `stato: attivo`,
+    `valido dal: ${day}`,
+    `Aggiornato: ${day}`,
+    ``,
+    `## About`,
+    `- Name: ${who}`,
+  ];
+  if (focus) lines.push(`- Current focus: ${focus.replace(/\s+/g, " ")}`);
+  lines.push(``, `<!-- memtwig:auto:start -->`, `<!-- memtwig:auto:end -->`, ``);
+  return lines.join("\n");
+}
+
 function slugFolder(folder: string): string {
   const lower = folder.trim().toLowerCase();
   if (lower === "ai memory") return "memory";
@@ -473,6 +492,16 @@ export function Shell() {
           toast.error(errorMessage(err));
         }
       }
+      // Seed the canonical profile so MCP clients get it immediately and the nightly curator
+      // only ever rewrites the auto block. Never clobber an existing/imported profile.
+      const profileExists = rawSummaries.some((n) => n.path === PROFILE_PATH);
+      if (!profileExists) {
+        try {
+          await api.saveNote(PROFILE_PATH, buildProfileSeed(onboarding.name, focusText));
+        } catch {
+          /* non-fatal: the curator will create it later */
+        }
+      }
       for (let i = 0; i < onboarding.importedFiles.length; i++) {
         const file = onboarding.importedFiles[i];
         const safeName = file.name.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || `import-${i + 1}`;
@@ -563,6 +592,7 @@ export function Shell() {
           onToggleTheme={toggleTheme}
           onSkip={markOnboardingDone}
           onComplete={() => void completeOnboarding()}
+          onImported={() => void reloadNotes()}
         />
       </ShellCtx.Provider>
     );
