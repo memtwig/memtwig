@@ -97,5 +97,8 @@ func allowedStubHost(rawURL string) (string, bool) {
 	if idx := strings.Index(host, ".staging."); idx > 0 && idx+len(".staging.") < len(host) {
 		return host, true
 	}
+	if strings.HasSuffix(host, ".ts.net") && len(host) > len(".ts.net") {
+		return host, true
+	}
 	return host, false
 }

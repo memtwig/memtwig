@@ -794,25 +794,45 @@ func newSSRFSafeHTTPClient(timeout time.Duration) *http.Client {
 
 var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize {{.ClientName}} — Memtwig Cloud</title></head>
-<body style="font-family:system-ui,sans-serif;max-width:480px;margin:48px auto;padding:0 16px;background:#0e0f12;color:#e6e8ec">
-  <h1>Connect {{.ClientName}}</h1>
-  <p style="color:#f5b74f"><strong>Unverified app</strong> — redirect destination: <code>{{.RedirectHost}}</code></p>
-  <p>Signed in as <strong>{{.UserEmail}}</strong>.</p>
-  <p>Requested permissions: <code>{{.Scope}}</code></p>
-  <form method="POST" action="/oauth/authorize">
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <input type="hidden" name="client_id" value="{{.ClientID}}">
-    <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">
-    <input type="hidden" name="response_type" value="code">
-    <input type="hidden" name="scope" value="{{.Scope}}">
-    <input type="hidden" name="state" value="{{.State}}">
-    <input type="hidden" name="resource" value="{{.Resource}}">
-    <input type="hidden" name="code_challenge" value="{{.CodeChallenge}}">
-    <input type="hidden" name="code_challenge_method" value="S256">
-    <button type="submit" name="decision" value="approve" style="padding:10px 18px;margin-right:8px">Approve</button>
-    <button type="submit" name="decision" value="deny" style="padding:10px 18px">Deny</button>
-  </form>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Authorize {{.ClientName}} — Memtwig Cloud</title>
+` + authPageStyle + `
+</head>
+<body>
+` + authPageHeader + `
+  <section class="box box-wide">
+    <h1>Connect {{.ClientName}}</h1>
+    <p class="lead">Review the access requested for your Memtwig Cloud workspace.</p>
+    <div class="banner"><strong>Unverified app</strong> — redirects to <code>{{.RedirectHost}}</code></div>
+    <div class="details">
+      <div class="detail-row">
+        <span class="detail-label">Account</span>
+        <span class="detail-val">{{.UserEmail}}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Permissions</span>
+        <span class="detail-val"><code>{{.Scope}}</code></span>
+      </div>
+    </div>
+    <form method="POST" action="/oauth/authorize">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="client_id" value="{{.ClientID}}">
+      <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">
+      <input type="hidden" name="response_type" value="code">
+      <input type="hidden" name="scope" value="{{.Scope}}">
+      <input type="hidden" name="state" value="{{.State}}">
+      <input type="hidden" name="resource" value="{{.Resource}}">
+      <input type="hidden" name="code_challenge" value="{{.CodeChallenge}}">
+      <input type="hidden" name="code_challenge_method" value="S256">
+      <div class="actions-row">
+        <button type="submit" name="decision" value="deny" class="secondary">Deny</button>
+        <button type="submit" name="decision" value="approve" class="primary">Approve</button>
+      </div>
+    </form>
+  </section>
+` + authPageFooter + `
 </body>
 </html>`))
 

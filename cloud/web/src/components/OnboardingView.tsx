@@ -228,6 +228,10 @@ export function OnboardingView({
           aria-label="Onboarding steps"
           className="onboarding-glow-panel relative flex flex-col justify-between overflow-hidden rounded-[20px] px-5 pt-4 pb-5 text-white lg:h-full lg:justify-end lg:px-10 lg:pb-14"
         >
+          <div aria-hidden="true" className="onboarding-orb onboarding-orb-c" />
+          <div aria-hidden="true" className="onboarding-orb onboarding-orb-a" />
+          <div aria-hidden="true" className="onboarding-orb onboarding-orb-b" />
+          <div aria-hidden="true" className="onboarding-orb onboarding-orb-d" />
           <div aria-hidden="true" className="onboarding-glow-noise pointer-events-none absolute inset-0 opacity-75" />
 
           {/* Mobile compact header inside the radiant card */}

@@ -59,24 +59,49 @@ func (st *billingStub) put(snap StripeSubscriptionSnapshot) {
 
 var stubBillingTmpl = template.Must(template.New("stub-billing").Parse(`<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Simulated billing - Memtwig Cloud staging</title></head>
-<body style="font-family:system-ui,sans-serif;max-width:460px;margin:64px auto;padding:0 16px;background:#0e0f12;color:#e6e8ec">
-  <p style="background:#5a3b00;padding:8px 12px">STAGING: simulated payment, no money moves and Stripe is not called.</p>
-  {{if .Checkout}}
-  <h1>Simulated checkout</h1>
-  <p>Price: <code>{{.Price}}</code></p>
-  <form method="POST" action="` + stubCheckoutPath + `">
-    <input type="hidden" name="price" value="{{.Price}}">
-    <button type="submit" style="padding:10px 18px">Pay (simulated)</button>
-  </form>
-  {{else}}
-  <h1>Simulated billing portal</h1>
-  <p>Subscription: <code>{{.SubID}}</code>, status <strong>{{.Status}}</strong></p>
-  <form method="POST" action="` + stubPortalPath + `">
-    <button type="submit" name="action" value="cancel" style="padding:10px 18px">Cancel subscription</button>
-    <button type="submit" name="action" value="unpaid" style="padding:10px 18px">Simulate failed payments (unpaid)</button>
-  </form>
-  {{end}}
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Simulated billing - Memtwig Cloud staging</title>
+` + authPageStyle + `
+</head>
+<body>
+` + authPageHeader + `
+  <section class="box box-wide">
+    <div class="banner"><strong>Staging stub</strong>: simulated payment, no money moves and Stripe is not called.</div>
+    {{if .Checkout}}
+    <h1 style="margin-top:20px">Simulated checkout</h1>
+    <div class="details">
+      <div class="detail-row">
+        <span class="detail-label">Price</span>
+        <span class="detail-val"><code>{{.Price}}</code></span>
+      </div>
+    </div>
+    <form method="POST" action="` + stubCheckoutPath + `">
+      <input type="hidden" name="price" value="{{.Price}}">
+      <button type="submit" class="primary">Pay (simulated)</button>
+    </form>
+    {{else}}
+    <h1 style="margin-top:20px">Simulated billing portal</h1>
+    <div class="details">
+      <div class="detail-row">
+        <span class="detail-label">Subscription</span>
+        <span class="detail-val"><code>{{.SubID}}</code></span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">Status</span>
+        <span class="detail-val">{{.Status}}</span>
+      </div>
+    </div>
+    <form method="POST" action="` + stubPortalPath + `">
+      <div class="actions">
+        <button type="submit" name="action" value="cancel" class="secondary">Cancel subscription</button>
+        <button type="submit" name="action" value="unpaid" class="secondary">Simulate failed payments (unpaid)</button>
+      </div>
+    </form>
+    {{end}}
+  </section>
+` + authPageFooter + `
 </body>
 </html>`))
 

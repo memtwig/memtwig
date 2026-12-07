@@ -439,21 +439,32 @@ func loginErrorMessage(code string) string {
 
 var loginPageTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in — Memtwig Cloud</title></head>
-<body style="font-family:system-ui,sans-serif;max-width:420px;margin:64px auto;padding:0 16px;background:#0e0f12;color:#e6e8ec">
-  <h1>Sign in to Memtwig</h1>
-  {{if .Error}}<p role="alert" style="color:#ff8a8a">{{.Error}}</p>{{end}}
-  {{if .Sent}}
-  <p>Check your email: we sent you a one-time sign-in link. Open it in this browser to continue.</p>
-  {{if .SentNote}}<p>{{.SentNote}}</p>{{end}}
-  {{else}}
-  <p>Enter your email and we will send you a one-time sign-in link.</p>
-  <form method="POST" action="/api/v1/auth/magic-link/request">
-    <input type="email" name="email" required autocomplete="email" style="padding:10px;width:100%;box-sizing:border-box;margin-bottom:12px">
-    <input type="hidden" name="redirect" value="{{.Redirect}}">
-    <button type="submit" style="padding:10px 18px">Send link</button>
-  </form>
-  {{end}}
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in — Memtwig Cloud</title>
+` + authPageStyle + `
+</head>
+<body>
+` + authPageHeader + `
+  <section class="box">
+    {{if .Sent}}
+    <h1>Check your email</h1>
+    <p class="lead">We sent you a one-time sign-in link. Open it in this browser to continue.</p>
+    {{if .SentNote}}<p class="note">{{.SentNote}}</p>{{end}}
+    {{else}}
+    <h1>Sign in</h1>
+    <p class="lead">Enter your email and we will send you a one-time sign-in link.</p>
+    <form method="POST" action="/api/v1/auth/magic-link/request">
+      <label for="email">Email</label>
+      <input id="email" type="email" name="email" required autocomplete="email" placeholder="you@example.com">
+      <input type="hidden" name="redirect" value="{{.Redirect}}">
+      <button type="submit" class="primary">Email me a sign-in link</button>
+    </form>
+    {{end}}
+    {{if .Error}}<p role="alert" class="alert"><span class="alert-dot" aria-hidden="true"></span><span>{{.Error}}</span></p>{{end}}
+  </section>
+` + authPageFooter + `
 </body>
 </html>`))
 
@@ -478,15 +489,25 @@ func (m *SessionManager) HandleLoginPage(w http.ResponseWriter, r *http.Request)
 
 var magicLinkConfirmTmpl = template.Must(template.New("ml-confirm").Parse(`<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in — Memtwig Cloud</title></head>
-<body style="font-family:system-ui,sans-serif;max-width:420px;margin:64px auto;padding:0 16px;background:#0e0f12;color:#e6e8ec">
-  <h1>Sign in to Memtwig</h1>
-  <p>Confirm to complete sign-in with your one-time link.</p>
-  <form method="POST" action="/api/v1/auth/magic-link/verify">
-    <input type="hidden" name="token" value="{{.Token}}">
-    <input type="hidden" name="redirect" value="{{.Redirect}}">
-    <button type="submit" style="padding:10px 18px">Continue</button>
-  </form>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in — Memtwig Cloud</title>
+` + authPageStyle + `
+</head>
+<body>
+` + authPageHeader + `
+  <section class="box">
+    <h1>Finish signing in</h1>
+    <p class="lead">Confirm below to open your Memtwig Cloud workspace with this one-time link.</p>
+    <form method="POST" action="/api/v1/auth/magic-link/verify">
+      <input type="hidden" name="token" value="{{.Token}}">
+      <input type="hidden" name="redirect" value="{{.Redirect}}">
+      <button type="submit" class="primary">Continue to Memtwig</button>
+    </form>
+    <p class="note">Links expire quickly and only work once.</p>
+  </section>
+` + authPageFooter + `
 </body>
 </html>`))
 
@@ -501,6 +522,9 @@ func (m *SessionManager) HandleMagicLinkVerify(w http.ResponseWriter, r *http.Re
 			return
 		}
 		safeRedir := ValidateSafeRedirect(r.URL.Query().Get("redirect"))
+		if safeRedir == "" {
+			safeRedir = "/"
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
