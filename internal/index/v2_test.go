@@ -221,7 +221,7 @@ func TestV2SchemaColumnsSQ8RaBitQAndContextHeader(t *testing.T) {
 	if ls != 10 || le != 10 {
 		t.Fatalf("line range = %d-%d, want 10-10 (frontmatter offset)", ls, le)
 	}
-	hdr := ContextHeader("v", "projects/memtwig.md", "Memtwig", "Memtwig > Motore", []string{"go", "sqlite"}, "active", "2026-12-01")
+	hdr := ContextHeader("v", "projects/memtwig.md", "Memtwig", "Memtwig > Motore", []string{"go", "sqlite"}, "active")
 	if ChunkSHA(hdr+"\n- [2026-11-20 · tess] Indice v2 con RaBitQ.") != sha {
 		t.Fatal("chunk_sha256 must hash the canonical contextualized embed text")
 	}
@@ -413,5 +413,69 @@ func TestConcurrentOpenMigratesOnce(t *testing.T) {
 		if err := <-errs; err != nil {
 			t.Fatalf("concurrent Open: %v", err)
 		}
+	}
+}
+
+// Editing one bullet on a NEW day (updated: bumped) must still reuse the vectors of every
+// untouched chunk: `updated` is not part of the hashed contextual header.
+func TestEmbeddingCacheSurvivesUpdatedDateBump(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "vault")
+	var sb strings.Builder
+	for i := 0; i < 8; i++ {
+		sb.WriteString("\n## Sezione " + string(rune('A'+i)) + "\n\n" + strings.Repeat("Il server di produzione gira su hetzner con backup notturni. ", 20) + "\n")
+	}
+	body := "# Infra\n" + sb.String()
+	writeNote(t, root, "infra/server.md", "---\nstatus: active\nupdated: 2026-12-01\n---\n"+body)
+	st, err := Open(filepath.Join(tmp, "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg := stubCfg(root)
+	if _, err := st.RebuildOrUpdate(context.Background(), cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(body, "## Sezione H\n\n", "## Sezione H\n\nNuova riga: aggiunto monitoraggio.\n", 1)
+	writeNote(t, root, "infra/server.md", "---\nstatus: active\nupdated: 2026-12-08\n---\n"+edited)
+	s2, err := st.RebuildOrUpdate(context.Background(), cfg, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hit := float64(s2.CacheHits) / float64(s2.Embeds); hit < 0.85 {
+		t.Fatalf("cache hit rate %.2f < 0.85 after an updated: bump (%+v)", hit, s2)
+	}
+	var updated string
+	_ = st.DB.QueryRow(`SELECT updated_at FROM documents WHERE rel_path = 'infra/server.md'`).Scan(&updated)
+	if updated != "2026-12-08" {
+		t.Fatalf("documents.updated_at = %q, want 2026-12-08 (recency still sees the new date)", updated)
+	}
+}
+
+// <private> spans never reach chunks, FTS5 or embeddings, and line ranges stay exact.
+func TestPrivateBlocksNeverIndexed(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "vault")
+	writeNote(t, root, "persona/diario.md", "# Diario\n\nPubblico: lavoro su memtwig.\n<private>\nSEGRETOPRIVATO zebra\n</private>\n\n## Dopo\n\nRiga finale visibile.\n")
+	st, err := Open(filepath.Join(tmp, "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.RebuildOrUpdate(context.Background(), stubCfg(root), false); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	_ = st.DB.QueryRow(`SELECT COUNT(*) FROM chunks WHERE content LIKE '%SEGRETOPRIVATO%' OR stems LIKE '%zebra%'`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d chunks still carry <private> text", n)
+	}
+	var ls int
+	_ = st.DB.QueryRow(`SELECT line_start FROM chunks WHERE content LIKE '%Riga finale%'`).Scan(&ls)
+	if ls != 10 {
+		t.Fatalf("line_start of the line after the private block = %d, want 10 (real file line)", ls)
+	}
+	if got := st.Meta("chunk_format"); got != ChunkFormat {
+		t.Fatalf("chunk_format meta = %q, want %q", got, ChunkFormat)
 	}
 }

@@ -171,18 +171,21 @@ func main() {
 	}
 
 	oauthSrv, err := cloud.NewOAuthServer(cloud.OAuthConfig{
-		Store:                store,
-		Sessions:             sessions,
-		RateLimiter:          rl,
-		Issuer:               issuer,
-		MaxDCRPerNetPerHour:  envInt("MEMTWIG_CLOUD_MAX_DCR_PER_NET_PER_HOUR", cloud.DefaultMaxDCRPerNetPerHour),
-		DCRAlertPerHour:      envInt("MEMTWIG_CLOUD_DCR_ALERT_PER_HOUR", cloud.DefaultDCRAlertPerHour),
-		ResourceURL:          resourceURL,
-		LoginURL:             strings.TrimRight(appURL, "/") + "/login",
-		AllowedRedirectHosts: allowedRedirectHosts,
-		SigningKey:           signingKey,
-		KeyID:                strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_SIGNING_KID")),
-		SecureCookie:         secureCookie,
+		Store:               store,
+		Sessions:            sessions,
+		RateLimiter:         rl,
+		Issuer:              issuer,
+		MaxDCRPerNetPerHour: envInt("MEMTWIG_CLOUD_MAX_DCR_PER_NET_PER_HOUR", cloud.DefaultMaxDCRPerNetPerHour),
+		DCRAlertPerHour:     envInt("MEMTWIG_CLOUD_DCR_ALERT_PER_HOUR", cloud.DefaultDCRAlertPerHour),
+		ResourceURL:         resourceURL,
+		// Comma-separated extra accepted audiences for a domain migration
+		// (e.g. https://app.memtwig.com/mcp next to https://mcp.memtwig.com/mcp).
+		AdditionalResourceURLs: splitCSV(os.Getenv("MEMTWIG_CLOUD_EXTRA_RESOURCE_URLS")),
+		LoginURL:               strings.TrimRight(appURL, "/") + "/login",
+		AllowedRedirectHosts:   allowedRedirectHosts,
+		SigningKey:             signingKey,
+		KeyID:                  strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_SIGNING_KID")),
+		SecureCookie:           secureCookie,
 	})
 	if err != nil {
 		log.Fatalf("init oauth server: %v", err)

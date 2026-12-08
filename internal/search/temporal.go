@@ -26,6 +26,8 @@ var (
 	reISODay     = regexp.MustCompile(`\b(\d{4})-(\d{2})-(\d{2})\b`)
 	reISOMonth   = regexp.MustCompile(`\b(\d{4})-(\d{2})\b`)
 	reHistorical = regexp.MustCompile(`(?i)\b(?:archivio|archiviat[oaie]|archive[ds]?|storico|storica|storia|history|historical|chius[oaie]|closed|previous(?:ly)?|precedente|precedenti|vecchi[oa]?|old|superat[oaie]|superseded|obsolet[oaie]|used\s+to|una\s+volta|in\s+passato|in\s+the\s+past|formerly|before\s+that)\b`)
+	reYear       = regexp.MustCompile(`(?i)\b(?:nel|del|dal|durante|in|during|since|of)\s+((?:19|20)\d{2})\b`)
+	reRetired    = regexp.MustCompile(`(?i)\b(?:dismess[oaie]|dismission[ei]|dismettere|abbandonat[oaie]|decommission(?:ed|ing)?|retired|deprecated|deprecat[oaie])\b`)
 	reDecision   = regexp.MustCompile(`(?i)\b(?:decision[ie]?|decis[oaie]|decidere|decided|decisions?|scelt[oaie]|abbiamo\s+scelto|chose|choice|why\s+did\s+we|perch[eé]\s+abbiamo)\b`)
 	rePreference = regexp.MustCompile(`(?i)\b(?:preferisc[oei]|preferenz[ae]|preferit[oaie]|stile|tono|style|tone|prefer(?:s|red|ence|ences)?|like\s+it|come\s+vuole|come\s+voglio|my\s+way)\b`)
 )
@@ -80,9 +82,15 @@ func ParseTemporal(q string, now time.Time) TimeIntent {
 			ti.setMonth(monthNames[m[1]], m[2], today)
 		} else if m := reMayEN.FindStringSubmatch(low); m != nil {
 			ti.setMonth(5, m[1], today)
+		} else if m := reYear.FindStringSubmatch(low); m != nil {
+			// "nel 2025" / "in 2024": a whole past year is a question about that period.
+			if y, _ := strconv.Atoi(m[1]); y < today.Year() {
+				set(time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(y+1, 1, 1, 0, 0, 0, 0, time.UTC))
+				ti.Historical = true
+			}
 		}
 	}
-	if reHistorical.MatchString(low) {
+	if reHistorical.MatchString(low) || reRetired.MatchString(low) {
 		ti.Historical = true
 	}
 	if reDecision.MatchString(low) {

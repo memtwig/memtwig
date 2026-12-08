@@ -55,7 +55,7 @@ var (
 		{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)},
 		{"bearer_token", regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9_\-\.=]{24,}`)},
 		{"secret_assignment", regexp.MustCompile(`(?i)\b(?:password|passwd|secret|token|api[_-]?key)\b\s*[:=]\s*["']?[A-Za-z0-9_\-/+=]{12,}`)},
-		{"url_with_creds", regexp.MustCompile(`https?://[^/\s:@]+:[^/\s@]+@`)},
+		{"url_with_creds", regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+.\-]*://[^/\s:@]+:[^/\s@]+@`)},
 		{"private_key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
 	}
 
@@ -205,7 +205,10 @@ var (
 	// Value-only redaction for patterns whose prefix is useful context.
 	reSecretAssignValue = regexp.MustCompile(`(?i)(\b(?:password|passwd|secret|token|api[_-]?key)\b\s*[:=]\s*["']?)[A-Za-z0-9_\-/+=]{12,}`)
 	reBearerValue       = regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9_\-\.=]{24,}`)
-	reURLCredsValue     = regexp.MustCompile(`(https?://)[^/\s:@]+:[^/\s@]+@`)
+	reURLCredsValue     = regexp.MustCompile(`(\b[A-Za-z][A-Za-z0-9+.\-]*://)[^/\s:@]+:[^/\s@]+@`)
+	// reCredentialAssignLoose is redaction-only (never a write-rejection trigger): any
+	// value assigned to a credential-like key, even short ones such as "pwd: hunter2".
+	reCredentialAssignLoose = regexp.MustCompile(`(?i)(\b(?:password|passwd|pwd|passphrase|secret|client[_-]?secret|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|token)\s*[:=]\s*)("[^"]+"|'[^']+'|[^\s"']+)`)
 
 	rePrivateBlock     = regexp.MustCompile(`(?is)<\s*private\b[^>]*>.*?<\s*/\s*private\s*>`)
 	rePrivateUnclosed  = regexp.MustCompile(`(?is)<\s*private\b[^>]*>.*\z`)
@@ -260,7 +263,9 @@ func SecretRejectionMessage(findings []SecretFinding) string {
 }
 
 // RedactSecrets replaces every secret token matched by the shared secret patterns with
-// [REDACTED_SECRET], keeping harmless context such as "password=" or "Bearer ".
+// [REDACTED_SECRET], keeping harmless context such as "password=" or "Bearer ". It also
+// redacts any value assigned to a credential-like key (redaction is cheap to over-apply;
+// ScanSecrets stays strict because it rejects writes).
 func RedactSecrets(raw string) (string, int) {
 	count := 0
 	repl := func(in string, re *regexp.Regexp, keepPrefix bool) string {
@@ -278,6 +283,14 @@ func RedactSecrets(raw string) (string, int) {
 	out = repl(out, reSecretAssignValue, true)
 	out = repl(out, reBearerValue, true)
 	out = repl(out, reURLCredsValue, true)
+	out = reCredentialAssignLoose.ReplaceAllStringFunc(out, func(m string) string {
+		sub := reCredentialAssignLoose.FindStringSubmatch(m)
+		if strings.Contains(sub[2], RedactedSecretPlaceholder) {
+			return m
+		}
+		count++
+		return sub[1] + RedactedSecretPlaceholder
+	})
 	for _, sp := range secretPatterns {
 		switch sp.name {
 		case "secret_assignment", "bearer_token", "url_with_creds", "private_key":
@@ -301,6 +314,24 @@ func ReplacePrivateBlocks(raw, repl string) string {
 // StripPrivateBlocks removes every <private>...</private> block from raw.
 func StripPrivateBlocks(raw string) string {
 	return ReplacePrivateBlocks(raw, "")
+}
+
+// BlankPrivateBlocks removes every <private>...</private> block from raw but keeps the
+// newlines it spanned, so line numbers of the surrounding text stay stable (index-time
+// stripping: chunk line_start/line_end must still point at the real file lines).
+func BlankPrivateBlocks(raw string) string {
+	return MaskPrivateBlocksKeepLines(raw, "")
+}
+
+// MaskPrivateBlocksKeepLines replaces every <private> block with placeholder followed by
+// the newlines the block spanned, so line-addressed views (outline, sections) stay exact.
+func MaskPrivateBlocksKeepLines(raw, placeholder string) string {
+	if !strings.Contains(strings.ToLower(raw), "private") {
+		return raw
+	}
+	keepNewlines := func(m string) string { return placeholder + strings.Repeat("\n", strings.Count(m, "\n")) }
+	out := rePrivateBlock.ReplaceAllStringFunc(raw, keepNewlines)
+	return rePrivateUnclosed.ReplaceAllStringFunc(out, keepNewlines)
 }
 
 // PrivateBlocks returns the <private> blocks of raw in order (an unclosed trailing block

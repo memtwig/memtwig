@@ -61,7 +61,7 @@ func main() {
 	// long-running servers stay clean.
 	root.PersistentPreRun = func(cmd *cobra.Command, args []string) {
 		switch cmd.Name() {
-		case "mcp", "serve", "watch", "hook", "tui", "ui", "help", "completion":
+		case "mcp", "serve", "watch", "hook", "tui", "ui", "help", "completion", "eval":
 			return
 		}
 		if f := cmd.Flags().Lookup("json"); f != nil && f.Value.String() == "true" {
@@ -105,6 +105,7 @@ func main() {
 		withGroup("govern", cmdCheck()),
 		withGroup("govern", cmdUpgrade()),
 		withGroup("govern", cmdSync()),
+		withGroup("govern", cmdEval()),
 
 		withGroup("connect", cmdInstall()),
 		withGroup("connect", cmdMCP()),

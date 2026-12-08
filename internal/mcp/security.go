@@ -170,7 +170,14 @@ func (s *Server) sanitizeSearchResults(results []search.Result, active []scope.A
 		}
 		r.Title = lint.StripInvisibleUnicode(r.Title)
 		r.Heading = lint.StripInvisibleUnicode(r.Heading)
-		r.Snippet = lint.StripInvisibleUnicode(lint.RedactPrivateSnippet(r.Snippet, full))
+		// Snippets are recalled note text: wrap each one in the same untrusted-data
+		// boundary memory_read and the hook use, so a planted </memtwig_note_data> or
+		// instruction can never escape into the model's instruction stream.
+		attrs := lint.UntrustedAttr("vault", r.Vault) + " " + lint.UntrustedAttr("path", r.Path)
+		if r.Trust != "" {
+			attrs += " " + lint.UntrustedAttr("trust", r.Trust)
+		}
+		r.Snippet = lint.WrapUntrustedData(NoteDataTag, attrs, lint.RedactPrivateSnippet(r.Snippet, full))
 		out[i] = r
 	}
 	return out

@@ -21,6 +21,10 @@ func TestParseTemporalBilingual(t *testing.T) {
 		{"note del 2026-09", "2026-09-01", "2026-10-01", true},
 		{"progetti chiusi nell'archivio", "", "", true},
 		{"previous hosting provider", "", "", true},
+		{"quanto ho fatturato nel 2025", "2025-01-01", "2026-01-01", true},
+		{"budget in 2026", "", "", false}, // current year is not a historical cue
+		{"perché abbiamo dismesso Grafana", "", "", true},
+		{"when was the old box decommissioned", "", "", true},
 	}
 	for _, c := range cases {
 		ti := ParseTemporal(c.q, now)

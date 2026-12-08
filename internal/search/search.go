@@ -106,6 +106,8 @@ type cand struct {
 	hpath      string
 	content    string
 	stems      string
+	strict     bool // matched the all-terms (AND) lexical expression
+	cold       bool // archived chunk admitted by the non-historical cold fallback
 	lineStart  int
 	lineEnd    int
 	eventDate  string
@@ -202,6 +204,10 @@ func Query(ctx context.Context, st *index.Store, cfg *config.Config, activeVault
 				}
 			}
 		}
+		strictIDs := make(map[int64]bool, len(ids))
+		for id := range ids {
+			strictIDs[id] = true
+		}
 		if len(ids) < 3 && nGroups > 1 {
 			if more, err := lexical(ctx, st, relaxed, vaultNames, f); err == nil {
 				for id, sc := range more {
@@ -212,7 +218,22 @@ func Query(ctx context.Context, st *index.Store, cfg *config.Config, activeVault
 			}
 		}
 		for id, sc := range ids {
-			cands[id] = &cand{id: id, bm25: sc, lexical: true}
+			cands[id] = &cand{id: id, bm25: sc, lexical: true, strict: strictIDs[id]}
+		}
+		// Cold-partition fallback: when no live note matches every query term, archived
+		// notes that do (strict AND only) compete at a heavy status penalty, so a fact that
+		// only survives in archive/ is findable without the query saying "archivio", while
+		// a live match keeps the default view strictly current.
+		if !historical && len(strictIDs) == 0 {
+			cf := f
+			cf.coldOnly = true
+			if cold, err := lexical(ctx, st, strict, vaultNames, cf); err == nil {
+				for id, sc := range cold {
+					if _, ok := cands[id]; !ok {
+						cands[id] = &cand{id: id, bm25: sc, lexical: true, strict: true, cold: true}
+					}
+				}
+			}
 		}
 		if len(ids) < 3 {
 			for id, sc := range trigramRescue(ctx, st, qt, vaultNames, f) {
@@ -275,6 +296,18 @@ func Query(ctx context.Context, st *index.Store, cfg *config.Config, activeVault
 	for id, c := range cands {
 		if c.rel == "" || !allowed(c) {
 			delete(cands, id)
+			continue
+		}
+		// Abstention gate: a chunk reached only through the relaxed OR / trigram rescue
+		// (never an all-terms match) must cover about a third of a multi-term query.
+		// Otherwise one incidental shared word ("cost", "codes", "visita") in a 4-5 term
+		// off-topic question turns into a confident-looking hit.
+		if c.lexical && !c.strict && nGroups >= 2 && qt.coverage(c.title+"\n"+c.hpath+"\n"+c.content, c.stems) < minRelaxedCoverage {
+			if !c.hasCos {
+				delete(cands, id)
+			} else {
+				c.lexical, c.bm25 = false, 0 // keep only its dense evidence (gated below)
+			}
 		}
 	}
 
@@ -418,6 +451,7 @@ func clamp01(x float64) float64 {
 // filterSpec holds the temporal / partition filters shared by SQL and Go checks.
 type filterSpec struct {
 	historical       bool
+	coldOnly         bool // archived (cold partition) notes only, live superseded lines still excluded
 	pathPrefix       string
 	since, until     string
 	asOfFrom, asOfTo string // validity must overlap [asOfFrom, asOfTo)
@@ -426,7 +460,9 @@ type filterSpec struct {
 func (f filterSpec) sql() (string, []any) {
 	var w []string
 	var args []any
-	if !f.historical {
+	if f.coldOnly {
+		w = append(w, "d.is_archived = 1")
+	} else if !f.historical {
 		w = append(w, "d.is_archived = 0", "c.is_superseded = 0")
 	}
 	if f.asOfFrom != "" {
@@ -452,7 +488,9 @@ func (f filterSpec) sql() (string, []any) {
 }
 
 func (f filterSpec) keep(c *cand) bool {
-	if !f.historical && (c.archived || c.superseded) {
+	// Outside historical mode the cold partition is reachable only through the lexical
+	// cold fallback (c.cold), which never admits superseded lines of live notes.
+	if !f.historical && !c.cold && (c.superseded || c.archived) {
 		return false
 	}
 	if f.asOfFrom != "" && !(c.validFrom < f.asOfTo && c.validUntil > f.asOfFrom) {
@@ -604,6 +642,7 @@ func hydrate(ctx context.Context, st *index.Store, cands map[int64]*cand) error 
 			}
 			c := cands[id]
 			tmp.id, tmp.bm25, tmp.lexical, tmp.cos, tmp.hasCos = c.id, c.bm25, c.lexical, c.cos, c.hasCos
+			tmp.strict, tmp.cold = c.strict, c.cold
 			tmp.superseded, tmp.archived = sup != 0, arch != 0
 			*c = tmp
 		}
@@ -795,6 +834,13 @@ func fuseRRF(cands map[int64]*cand, k int, gw float64) {
 	}
 }
 
+// coldWeight is the non-historical weight of an archived (cold partition) chunk reached
+// through the lexical cold fallback: it only outranks live notes on a much stronger match.
+var coldWeight = 0.35
+
+// minRelaxedCoverage is the query-term coverage a relaxed-only lexical hit needs.
+var minRelaxedCoverage = 0.3
+
 // statusWeight: active=1.0, unspecified=0.95, parked=0.72, closed=0.40 (flattened
 // in historical mode, where closed / superseded facts are the point).
 func statusWeight(c *cand, historical bool) float64 {
@@ -803,6 +849,9 @@ func statusWeight(c *cand, historical bool) float64 {
 			return 0.9
 		}
 		return 1.0
+	}
+	if c.archived {
+		return coldWeight
 	}
 	w := 0.95
 	switch c.status {

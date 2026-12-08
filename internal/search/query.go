@@ -27,6 +27,8 @@ var (
 		"devo": true, "devi": true, "fammi": true, "dimmi": true, "spiega": true, "please": true, "ricordi": true,
 		"ricorda": true, "remember": true, "tell": true, "know": true, "sai": true, "sapere": true, "mostra": true,
 		"show": true, "find": true, "trova": true, "cerca": true, "search": true, "adesso": true, "ora": true,
+		// quantity question words ("how many", "how much", "quanti") carry no topic
+		"many": true, "much": true, "quanti": true, "quante": true, "quanto": true, "quanta": true,
 	}
 )
 

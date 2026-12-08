@@ -337,6 +337,12 @@ func findVectorCandidatePairs(vaultName, dbPath string, noteByPath map[string]va
 		centroids[p] = embed.Normalize(sumVec)
 	}
 	sort.Strings(paths)
+	noteMin := opts.MinCosine
+	if centerVectors(centroids, expectedDim) {
+		// Centered cosines sit lower across the board; the chunk-level check below still
+		// uses raw vectors and the unshifted MinCosine.
+		noteMin -= centeredCosineShift
+	}
 
 	type scoredNotePair struct {
 		cos float64
@@ -352,7 +358,7 @@ func findVectorCandidatePairs(vaultName, dbPath string, noteByPath map[string]va
 				continue
 			}
 			c := embed.Cosine(centroids[a], centroids[b])
-			if c >= opts.MinCosine {
+			if c >= noteMin {
 				notePairs = append(notePairs, scoredNotePair{cos: c, a: a, b: b})
 			}
 		}
@@ -459,4 +465,37 @@ func shareKeywords(a, b string) bool {
 		}
 	}
 	return false
+}
+
+// minNotesForCentering is the corpus size below which the vault mean is too noisy to remove.
+const minNotesForCentering = 8
+
+// centeredCosineShift lowers the note-centroid threshold once the vault mean is removed
+// (calibrated on the curator-conflicts eval: recall unchanged, benign flags halved).
+const centeredCosineShift = 0.10
+
+// centerVectors subtracts the vault-wide mean note vector and re-normalizes. Every v2 chunk
+// embedding carries a shared structural header ([vault | path | title | section | tags |
+// status]) that lifts the cosine of every pair alike; removing the common direction keeps
+// pair similarity about content, so benign siblings (two server notes in infra/) stop
+// clearing MinCosine just for sharing the header shape.
+func centerVectors(vecs map[string][]float32, dim int) bool {
+	if len(vecs) < minNotesForCentering || dim == 0 {
+		return false
+	}
+	mean := make([]float64, dim)
+	for _, v := range vecs {
+		for k, x := range v {
+			mean[k] += float64(x)
+		}
+	}
+	inv := 1 / float64(len(vecs))
+	for p, v := range vecs {
+		c := make([]float32, dim)
+		for k, x := range v {
+			c[k] = float32(float64(x) - mean[k]*inv)
+		}
+		vecs[p] = embed.Normalize(c)
+	}
+	return true
 }

@@ -245,3 +245,34 @@ func TestFusionModesAndVectorChannel(t *testing.T) {
 		}
 	}
 }
+
+// Off-topic multi-term queries that share one incidental word with a note must abstain
+// instead of returning a confident-looking relaxed (OR) hit.
+func TestRelaxedOnlyHitsNeedQueryCoverage(t *testing.T) {
+	f := setup(t, "none", map[string]string{
+		"infra/backup-nas.md": "# Backup NAS\n\nIl backup automatico del NAS gira ogni notte con restic.\n",
+		"clients/dent.md":     "# Dental Care\n\nPrenotazioni online per lo studio dentistico, promemoria SMS.\n",
+	})
+	if res := f.q(t, "scadenza assicurazione polizza auto", search.Options{TopK: 5}); len(res) != 0 {
+		t.Fatalf("expected abstention, got %v", paths(res))
+	}
+	if res := f.q(t, "backup automatico NAS", search.Options{TopK: 5}); len(res) == 0 || res[0].Path != "infra/backup-nas.md" {
+		t.Fatalf("on-topic query lost: %v", paths(res))
+	}
+}
+
+// With no live note matching every term, an archived note that does is still reachable
+// (penalized), so retired facts are not silently lost from default search.
+func TestColdPartitionFallbackWhenNoLiveMatch(t *testing.T) {
+	f := setup(t, "none", map[string]string{
+		"infra/monitoring.md":       "---\nstatus: active\n---\n# Monitoring\n\nUptime Kuma controlla i servizi.\n",
+		"archivio/infra/grafana.md": "---\nstatus: chiuso\n---\n# Grafana\n\nAlert Telegram con troppi falsi positivi sul disco.\n",
+	})
+	res := f.q(t, "alert telegram falsi positivi disco", search.Options{TopK: 5})
+	if len(res) == 0 || res[0].Path != "archivio/infra/grafana.md" || !res[0].IsArchived {
+		t.Fatalf("archived-only fact unreachable: %v", paths(res))
+	}
+	if res := f.q(t, "uptime kuma servizi", search.Options{TopK: 5}); len(res) != 1 || res[0].Path != "infra/monitoring.md" {
+		t.Fatalf("live match must keep the default view current: %v", paths(res))
+	}
+}

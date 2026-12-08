@@ -11,6 +11,7 @@ import (
 
 	"github.com/memtwig/memtwig/internal/config"
 	"github.com/memtwig/memtwig/internal/index"
+	"github.com/memtwig/memtwig/internal/lint"
 )
 
 // --- helpers -----------------------------------------------------------------------------------
@@ -596,7 +597,7 @@ func TestRememberSafetyPrivateSecretsLoopjackingAndLocks(t *testing.T) {
 			t.Fatalf("%q leaked into memory:\n%s", bad, got)
 		}
 	}
-	if !strings.Contains(got, "[REDACTED]") || !strings.Contains(out.text()+string(out.StructuredContent), "secrets redacted") {
+	if !strings.Contains(got, lint.RedactedSecretPlaceholder) || !strings.Contains(out.text()+string(out.StructuredContent), "secrets redacted") {
 		t.Fatalf("redaction not applied/reported:\n%s\n%s", got, out.StructuredContent)
 	}
 	for _, line := range strings.Split(got, "\n") {
@@ -765,5 +766,51 @@ func TestLegacyToolsStillCallableInCloud(t *testing.T) {
 	out := callTool(t, s, "memory_read", map[string]any{"vault": "personal", "path": "notes/legacy.md"})
 	if out.IsError || !strings.Contains(out.text(), "old connector flow") {
 		t.Fatalf("legacy memory_read must keep working for cached tool lists: %s", out.text())
+	}
+}
+
+// W1 seams: shared lint security in the cloud surface, trust-aware get_context and native
+// engine fields in search structuredContent.
+func TestCloudSurfaceSharedSecurityAndEngineFields(t *testing.T) {
+	s, root := newCloudServer(t, false)
+	writeVaultFile(t, root, "notes/quarantine.md", "# Q\ntrust: quarantined\nQUARANTINEDLINE\n")
+	writeVaultFile(t, root, "projects/kappa.md", "---\nstatus: active\nupdated: 2026-12-01\n---\n# Kappa\n\n## Deploy\n\nKappa deploy uses postgres://admin:SuperSecretPw9@db.internal:5432/app and slack xoxb-123456789012-abcdefghijkl.\n<private>KAPPADIARY</private>\n")
+	writeVaultFile(t, root, "handoffs/latest.md", "# Latest handoff\nKappa next step. password: hunter2\n")
+
+	ctxOut := callTool(t, s, "get_context", map[string]any{})
+	if txt := ctxOut.text(); strings.Contains(txt, "QUARANTINEDLINE") || strings.Contains(txt, "hunter2") {
+		t.Fatalf("get_context leaked quarantined/secret content:\n%s", txt)
+	}
+
+	out := callTool(t, s, "search", map[string]any{"query": "kappa deploy", "topic": "projects"})
+	blob := out.text() + string(out.StructuredContent)
+	for _, bad := range []string{"SuperSecretPw9", "xoxb-123456789012", "KAPPADIARY"} {
+		if strings.Contains(blob, bad) {
+			t.Fatalf("search leaked %q:\n%s", bad, blob)
+		}
+	}
+	if !strings.Contains(out.text(), "<memtwig_note_data") {
+		t.Fatalf("search text must be wrapped as untrusted data:\n%s", out.text())
+	}
+	var sc struct {
+		Results []map[string]any `json:"results"`
+	}
+	if err := json.Unmarshal(out.StructuredContent, &sc); err != nil || len(sc.Results) == 0 {
+		t.Fatalf("no results: %s", out.StructuredContent)
+	}
+	r := sc.Results[0]
+	if r["status"] != "active" || !strings.HasPrefix(r["updated_at"].(string), "2026-12-01") || r["heading_path"] == nil || r["line_start"] == nil {
+		t.Fatalf("structuredContent missing engine fields: %+v", r)
+	}
+
+	f := callTool(t, s, "fetch", map[string]any{"ids": []string{"projects/kappa.md"}})
+	fb := f.text() + string(f.StructuredContent)
+	for _, bad := range []string{"SuperSecretPw9", "KAPPADIARY"} {
+		if strings.Contains(fb, bad) {
+			t.Fatalf("fetch leaked %q:\n%s", bad, fb)
+		}
+	}
+	if !strings.Contains(f.text(), "<memtwig_note_data") {
+		t.Fatalf("fetch text must be wrapped as untrusted data:\n%s", f.text())
 	}
 }

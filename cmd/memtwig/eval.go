@@ -1,11 +1,7 @@
 package main
 
-// `memtwig eval`: regression & benchmark harness (internal/eval).
-//
-// The command self-registers from init() instead of being listed in main(): main builds
-// the cobra root locally, and keeping this wiring in its own file means parallel
-// branches that add commands to main.go never conflict with it. When main.go next
-// changes, the dispatcher can be replaced by `withGroup("govern", cmdEval())`.
+// `memtwig eval`: regression & benchmark harness (internal/eval), registered in main.go
+// under the "govern" group.
 
 import (
 	"context"
@@ -27,52 +23,10 @@ import (
 // report has already been printed, so only the exit code matters.
 var errEvalGate = errors.New("eval gate failed")
 
-func init() {
-	if !argsSelectEval(os.Args[1:]) {
-		return
-	}
-	root := &cobra.Command{
-		Use:           "memtwig",
-		Version:       version,
-		SilenceUsage:  true,
-		SilenceErrors: true,
-	}
-	root.PersistentFlags().StringVar(&cfgPath, "config", "", "path to config.toml (default ~/.config/memtwig/config.toml)")
-	root.PersistentFlags().StringVar(&dbPath, "db", "", "unused by eval (each run indexes a temp vault)")
-	root.PersistentFlags().StringVar(&vaultFlag, "vault", "", "unused by eval")
-	root.PersistentFlags().StringVar(&cwdFlag, "cwd", "", "unused by eval")
-	root.AddCommand(cmdEval())
-	root.SetArgs(os.Args[1:])
-	err := root.Execute()
-	switch {
-	case err == nil:
-		os.Exit(0)
-	case errors.Is(err, errEvalGate):
-		os.Exit(1)
-	default:
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(2)
-	}
-}
-
-// argsSelectEval reports whether the first positional argument is "eval", skipping the
-// root persistent flags (and their values when given as separate arguments).
-func argsSelectEval(args []string) bool {
-	valued := map[string]bool{"--config": true, "--db": true, "--vault": true, "--cwd": true}
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			return false
-		}
-		if strings.HasPrefix(a, "-") {
-			if valued[a] {
-				i++
-			}
-			continue
-		}
-		return a == "eval"
-	}
-	return false
+// gateFailed silences cobra's "Error:" line for a failed gate: the report is the message.
+func gateFailed(cmd *cobra.Command) error {
+	cmd.SilenceErrors = true
+	return errEvalGate
 }
 
 func cmdEval() *cobra.Command {
@@ -111,7 +65,12 @@ Compare two JSON reports and fail on regressions:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			w := cmd.OutOrStdout()
 			if compare {
-				return runEvalCompare(w, args[0], args[1], failOn, asJSON)
+				if err := runEvalCompare(w, args[0], args[1], failOn, asJSON); errors.Is(err, errEvalGate) {
+					return gateFailed(cmd)
+				} else if err != nil {
+					return err
+				}
+				return nil
 			}
 			opts := eval.Options{Mode: mode, Embeddings: embeddings, TopK: topK}
 			if err := applyUserEmbeddings(&opts); err != nil {
@@ -148,7 +107,7 @@ Compare two JSON reports and fail on regressions:
 				}
 			}
 			if rep.Failed() {
-				return errEvalGate
+				return gateFailed(cmd)
 			}
 			return nil
 		},

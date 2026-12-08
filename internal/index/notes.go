@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/memtwig/memtwig/internal/graph"
+	"github.com/memtwig/memtwig/internal/lint"
 	"github.com/memtwig/memtwig/internal/vault"
 )
 
@@ -118,18 +119,24 @@ func bodyLineOffset(n vault.Note) int {
 	return 0
 }
 
+// ChunkFormat versions what text enters chunks, FTS5 and embeddings. Bump it whenever
+// buildDocRecord changes the indexed text so RebuildOrUpdate re-chunks unchanged files.
+// "2.1": <private> blocks stripped at index time; `updated` dropped from ContextHeader.
+const ChunkFormat = "2.1"
+
 // ContextHeader builds the zero-LLM structural contextualization prefix.
-func ContextHeader(vaultName, relPath, title, headingPath string, tags []string, status, updated string) string {
+//
+// The note's `updated` date is deliberately NOT part of the header: it is hashed into
+// chunk_sha256, so including it would invalidate every chunk's embedding_cache entry each
+// time one bullet is edited on a new day. Recency already lives in documents.updated_at
+// and feeds the recency scorer directly.
+func ContextHeader(vaultName, relPath, title, headingPath string, tags []string, status string) string {
 	st := status
 	if st == "" {
 		st = "unspecified"
 	}
-	up := updated
-	if up == "" {
-		up = "unknown"
-	}
 	tg := strings.Join(tags, ", ")
-	return "[vault: " + vaultName + " | path: " + relPath + " | title: " + title + " | section: " + headingPath + " | tags: " + tg + " | status: " + st + " | updated: " + up + "]"
+	return "[vault: " + vaultName + " | path: " + relPath + " | title: " + title + " | section: " + headingPath + " | tags: " + tg + " | status: " + st + "]"
 }
 
 // ChunkSHA hashes the canonical contextualized embed text.
@@ -140,6 +147,10 @@ func ChunkSHA(embedText string) string {
 
 // buildDocRecord parses a note into its document and chunk records.
 func buildDocRecord(vaultName string, n vault.Note, archived bool, chunkChars int, today string) docRecord {
+	// <private>...</private> spans never reach chunks, FTS5, stems, graph edges or
+	// embeddings (newlines are kept so chunk line ranges still match the file).
+	n.Raw = lint.BlankPrivateBlocks(n.Raw)
+	n.Body = lint.BlankPrivateBlocks(n.Body)
 	d := docRecord{note: n, archived: archived, trust: "human"}
 	rel := n.RelPath
 	if i := strings.Index(rel, "/"); i >= 0 {
@@ -236,7 +247,7 @@ func buildDocRecord(vaultName string, n vault.Note, archived bool, chunkChars in
 		if isHeaderOnly(sec.Content) {
 			continue
 		}
-		embedText := ContextHeader(vaultName, rel, n.Title, sec.HeadingPath, d.tags, n.Status, n.Updated) + "\n" + sec.Content
+		embedText := ContextHeader(vaultName, rel, n.Title, sec.HeadingPath, d.tags, n.Status) + "\n" + sec.Content
 		c := chunkRecord{
 			sec:        sec,
 			embedText:  embedText,

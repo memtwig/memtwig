@@ -44,6 +44,13 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 	if err := s.setMeta(s.DB, "embed_signature", embedSig); err != nil {
 		return stats, err
 	}
+	// A chunk-format change (what text enters chunks/FTS5/embeddings) must re-chunk
+	// every note even when its file sha256 is unchanged; vectors still come from
+	// carry-over and embedding_cache wherever the chunk hash is stable.
+	formatChanged := s.Meta("chunk_format") != ChunkFormat
+	if formatChanged {
+		full = true
+	}
 	prov := embed.New(cfg.Embeddings)
 	useEmbed := prov.Name() != "none"
 	chunkChars := cfg.Retrieval.ChunkChars
@@ -160,6 +167,11 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 	}
 	if err := s.refreshCodes(ctx, sigChanged); err != nil {
 		return stats, fmt.Errorf("rabitq codes: %w", err)
+	}
+	if formatChanged {
+		if err := s.setMeta(s.DB, "chunk_format", ChunkFormat); err != nil {
+			return stats, err
+		}
 	}
 	return stats, nil
 }
