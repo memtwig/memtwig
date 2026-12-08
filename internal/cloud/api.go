@@ -67,6 +67,9 @@ func NewCloudServer(cfg ServerConfig) (*CloudServer, error) {
 	if cfg.Workers != nil {
 		mcpCfg.OnTenantMutated = cfg.Workers.OnTenantMutated
 	}
+	if cfg.Sessions != nil {
+		mcpCfg.AppBaseURL = cfg.Sessions.appBaseURL
+	}
 	mcpHandler, err := NewMCPHandler(mcpCfg)
 	if err != nil {
 		return nil, err
@@ -122,6 +125,8 @@ func (s *CloudServer) registerRoutes() {
 	s.mux.HandleFunc("/.well-known/oauth-protected-resource", s.oauth.HandleProtectedResourceMetadata)
 	s.mux.HandleFunc("/.well-known/oauth-protected-resource/mcp", s.oauth.HandleProtectedResourceMetadata)
 	s.mux.HandleFunc("/.well-known/oauth-authorization-server", s.oauth.HandleAuthServerMetadata)
+	// OIDC-style discovery alias: some connectors probe only this path.
+	s.mux.HandleFunc("/.well-known/openid-configuration", s.oauth.HandleAuthServerMetadata)
 	s.mux.HandleFunc("/.well-known/jwks.json", s.oauth.HandleJWKS)
 	s.mux.HandleFunc("/oauth/register", s.oauth.HandleRegister)
 	s.mux.HandleFunc("/oauth/authorize", s.oauth.HandleAuthorize)
@@ -176,6 +181,13 @@ func (s *CloudServer) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/curator/revert", s.handleCuratorRevert)
 	s.mux.HandleFunc("/api/v1/curator/runs", s.handleCuratorRuns)
 	s.mux.HandleFunc("/api/v1/curator/run", s.handleCuratorRun)
+
+	// 30-second paste-in bootstrap, personalized magic test prompt & 1-click undo
+	s.mux.HandleFunc("/api/v1/onboarding/bootstrap-prompt", s.handleBootstrapPrompt)
+	s.mux.HandleFunc("/api/v1/onboarding/magic-prompt", s.handleMagicPrompt)
+	s.mux.HandleFunc("/api/v1/bootstrap/paste", s.handleBootstrapPaste)
+	s.mux.HandleFunc("/api/v1/history", s.handleHistory)
+	s.mux.HandleFunc("/api/v1/undo/", s.handleUndo)
 
 	// Embedded Cloud Panel SPA (catch-all for GET/HEAD app routes; JSON 404 for unknown /api/*)
 	s.mux.HandleFunc("/", s.handleWebUI)

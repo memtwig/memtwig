@@ -58,7 +58,7 @@ func (m *TenantManager) ExportZIP(ctx context.Context, tenantID string, w io.Wri
 				return nil
 			}
 
-			f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+			f, err := os.OpenFile(path, os.O_RDONLY|openNoFollow, 0)
 			if err != nil {
 				if errors.Is(err, syscall.ELOOP) {
 					return nil

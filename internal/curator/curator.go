@@ -157,6 +157,60 @@ func decisionAlreadyIn(vaultRoot, relPath, decText string) bool {
 	return false
 }
 
+func init() {
+	proposal.RegisterApplier("invalidate", applyInvalidateProposal)
+}
+
+// minInvalidateNeedle is the shortest needle an invalidate proposal may use, so a
+// vague snippet cannot archive half a note.
+const minInvalidateNeedle = 8
+
+// applyInvalidateProposal archives the superseded line(s) named by an approved
+// invalidate proposal. proposal.Approve has already refused stale proposals (BaseHash).
+func applyInvalidateProposal(vaultRoot string, p proposal.Proposal) error {
+	needle := p.InvalidateNeedle()
+	if strings.Contains(needle, "\n") || len(needle) < minInvalidateNeedle {
+		return fmt.Errorf("invalidate proposal %s needs a single-line needle of at least %d characters", p.ID, minInvalidateNeedle)
+	}
+	reason := strings.Join(strings.Fields(p.Reason), " ")
+	if reason == "" {
+		reason = "superseded"
+	}
+	if len(reason) > 160 {
+		reason = truncateUTF8(reason, 160)
+	}
+	_, _, err := Invalidate(vaultRoot, p.Path, needle, reason)
+	return err
+}
+
+// CountNeedleLines returns how many lines of raw contain needle (case-insensitive),
+// and whether any of them is a top-of-file header or frontmatter line.
+func CountNeedleLines(raw, needle string) (int, bool) {
+	lower := strings.ToLower(strings.TrimSpace(needle))
+	if lower == "" {
+		return 0, false
+	}
+	n, header := 0, false
+	inFrontmatter := strings.HasPrefix(raw, "---\n") || strings.HasPrefix(raw, "---\r\n")
+	for i, l := range strings.Split(raw, "\n") {
+		t := strings.TrimSpace(l)
+		if inFrontmatter && i > 0 && t == "---" {
+			inFrontmatter = false
+			continue
+		}
+		if !strings.Contains(strings.ToLower(l), lower) {
+			continue
+		}
+		n++
+		if (inFrontmatter && i > 0) || i == 0 || strings.HasPrefix(t, "#") || reHeaderLine.MatchString(t) {
+			header = true
+		}
+	}
+	return n, header
+}
+
+var reHeaderLine = regexp.MustCompile(`(?i)^(?:status|stato|updated|aggiornato|owner|proprietario|trust|valido dal)\s*:`)
+
 // Invalidate moves lines matching needle from a live note into <dir>/archive/<file> (append-only)
 // and leaves a dated pointer in the live note.
 func Invalidate(vaultRoot, relPath, needle, reason string) (int, string, error) {

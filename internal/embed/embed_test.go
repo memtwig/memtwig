@@ -49,17 +49,23 @@ func TestNoneProvider(t *testing.T) {
 	}
 }
 
-func TestOllamaProvider(t *testing.T) {
+func TestOllamaProviderLegacyFallback(t *testing.T) {
+	var batchHits int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			t.Errorf("expected POST, got %s", r.Method)
+		}
+		if r.URL.Path == "/api/embed" {
+			batchHits++
+			http.NotFound(w, r) // old Ollama: no batched endpoint
+			return
 		}
 		var req map[string]string
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Fatal(err)
 		}
-		if req["model"] != "bge-m3" || req["prompt"] == "" {
-			t.Errorf("unexpected ollama payload: %+v", req)
+		if r.URL.Path != "/api/embeddings" || req["model"] != "bge-m3" || req["prompt"] == "" {
+			t.Errorf("unexpected ollama legacy call %s: %+v", r.URL.Path, req)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"embedding": []float32{3, 4},
@@ -70,18 +76,62 @@ func TestOllamaProvider(t *testing.T) {
 	p := New(config.EmbeddingsConfig{
 		Provider:  "ollama",
 		Model:     "bge-m3",
-		Endpoint:  srv.URL,
+		Endpoint:  srv.URL + "/api/embeddings",
 		TimeoutMS: 2000,
 	})
 	if p.Name() != "ollama" {
 		t.Fatalf("Name() = %q, want ollama", p.Name())
 	}
-	vecs, err := p.Embed(context.Background(), []string{"hello", "world"})
-	if err != nil {
-		t.Fatalf("Ollama Embed failed: %v", err)
+	for i := 0; i < 2; i++ {
+		vecs, err := p.Embed(context.Background(), []string{"hello", "world"})
+		if err != nil {
+			t.Fatalf("Ollama Embed failed: %v", err)
+		}
+		if len(vecs) != 2 || math.Abs(float64(vecs[0][0]-0.6)) > 1e-5 {
+			t.Fatalf("unexpected ollama vecs: %+v", vecs)
+		}
 	}
-	if len(vecs) != 2 || math.Abs(float64(vecs[0][0]-0.6)) > 1e-5 {
-		t.Fatalf("unexpected ollama vecs: %+v", vecs)
+	if batchHits != 1 {
+		t.Fatalf("legacy fallback should be remembered, /api/embed hit %d times", batchHits)
+	}
+}
+
+func TestOllamaProviderBatched(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/api/embed" {
+			t.Errorf("expected /api/embed, got %s", r.URL.Path)
+		}
+		var req struct {
+			Model      string   `json:"model"`
+			Input      []string `json:"input"`
+			Dimensions int      `json:"dimensions"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		if req.Model != "qwen3-embedding:0.6b" || req.Dimensions != 2 {
+			t.Errorf("unexpected batched payload: %+v", req)
+		}
+		out := make([][]float32, len(req.Input))
+		for i := range out {
+			out[i] = []float32{3, 4, 99}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"embeddings": out})
+	}))
+	defer srv.Close()
+	p := New(config.EmbeddingsConfig{Provider: "ollama", Model: "qwen3-embedding:0.6b", Dimensions: 2, Endpoint: srv.URL, TimeoutMS: 2000})
+	texts := make([]string, 70)
+	for i := range texts {
+		texts[i] = "t"
+	}
+	vecs, err := p.Embed(context.Background(), texts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || len(vecs) != 70 || len(vecs[0]) != 2 || math.Abs(float64(vecs[0][1]-0.8)) > 1e-5 {
+		t.Fatalf("calls=%d len=%d vec=%v", calls, len(vecs), vecs[0])
 	}
 }
 

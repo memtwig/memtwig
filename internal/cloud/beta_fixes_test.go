@@ -74,9 +74,9 @@ func TestRegression_VeraV1_ConsentCSPAllowsRedirectOrigin(t *testing.T) {
 func TestRegression_VeraV1_ConsentCSPRejectsInjection(t *testing.T) {
 	cases := map[string]string{
 		"https://chatgpt.com/connector_platform_oauth_redirect": "form-action 'self' https://chatgpt.com;",
-		"http://127.0.0.1:8765/cb":                             "form-action 'self' http://127.0.0.1:8765;",
-		"javascript:alert(1)":                                  "form-action 'self';",
-		"https://a.example;script-src *":                       "form-action 'self';",
+		"http://127.0.0.1:8765/cb":                              "form-action 'self' http://127.0.0.1:8765;",
+		"javascript:alert(1)":                                   "form-action 'self';",
+		"https://a.example;script-src *":                        "form-action 'self';",
 	}
 	for in, want := range cases {
 		if got := consentCSP(in); !strings.Contains(got, want) {

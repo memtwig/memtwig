@@ -437,8 +437,9 @@ func TestStreamableHTTPMCP(t *testing.T) {
 	if sessID == "" {
 		t.Fatal("expected Mcp-Session-Id header on initialize")
 	}
-	if proto := recInit.Header().Get(cloud.HeaderProtocolVersion); proto != mcp.ProtocolVersionLatest {
-		t.Fatalf("expected MCP-Protocol-Version %q, got %q", mcp.ProtocolVersionLatest, proto)
+	// A supported requested revision is echoed back (dual-era negotiation).
+	if proto := recInit.Header().Get(cloud.HeaderProtocolVersion); proto != mcp.ProtocolVersionDefault {
+		t.Fatalf("expected MCP-Protocol-Version %q, got %q", mcp.ProtocolVersionDefault, proto)
 	}
 	if strings.Contains(recInit.Body.String(), "memtwig curate") {
 		t.Fatalf("cloud MCP initialize must not include CLI instructions: %s", recInit.Body.String())
@@ -454,14 +455,15 @@ func TestStreamableHTTPMCP(t *testing.T) {
 		t.Fatalf("expected 202 empty body, got status=%d body=%q", recNotif.Code, recNotif.Body.String())
 	}
 
-	// 4. Cross-tenant session use is rejected with 404.
+	// 4. Stateless sessions: the JWT is the boundary. Another tenant presenting alice's
+	// session id is served as bob (never alice) and the foreign id is not echoed back.
 	reqCross := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"ping"}`))
 	reqCross.Header.Set("Authorization", "Bearer token-bob")
 	reqCross.Header.Set(cloud.HeaderSessionID, sessID)
 	recCross := httptest.NewRecorder()
 	h.ServeHTTP(recCross, reqCross)
-	if recCross.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 on cross-tenant session, got %d", recCross.Code)
+	if recCross.Code != http.StatusOK || recCross.Header().Get(cloud.HeaderSessionID) == sessID {
+		t.Fatalf("expected 200 without echoing alice's session to bob, got %d sess=%q", recCross.Code, recCross.Header().Get(cloud.HeaderSessionID))
 	}
 
 	// 5. Write tool triggers OnTenantMutated.
@@ -487,7 +489,8 @@ func TestStreamableHTTPMCP(t *testing.T) {
 		t.Fatalf("expected readonly write error, got status=%d body=%s", recRO.Code, recRO.Body.String())
 	}
 
-	// 7. DELETE /mcp terminates session; subsequent POST with same session returns 404.
+	// 7. DELETE /mcp terminates the session with 204; a later POST with the same id is
+	// accepted transparently (no fatal session_not_found after redeploys or DELETE).
 	reqDel := httptest.NewRequest(http.MethodDelete, "/mcp", nil)
 	reqDel.Header.Set("Authorization", "Bearer token-alice")
 	reqDel.Header.Set(cloud.HeaderSessionID, sessID)
@@ -502,7 +505,7 @@ func TestStreamableHTTPMCP(t *testing.T) {
 	reqAfterDel.Header.Set(cloud.HeaderSessionID, sessID)
 	recAfterDel := httptest.NewRecorder()
 	h.ServeHTTP(recAfterDel, reqAfterDel)
-	if recAfterDel.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 after session delete, got %d", recAfterDel.Code)
+	if recAfterDel.Code != http.StatusOK || recAfterDel.Header().Get(cloud.HeaderSessionID) != sessID {
+		t.Fatalf("expected 200 with adopted session after delete, got %d sess=%q", recAfterDel.Code, recAfterDel.Header().Get(cloud.HeaderSessionID))
 	}
 }

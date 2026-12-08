@@ -26,7 +26,103 @@ type Config struct {
 	Retrieval  RetrievalConfig        `toml:"retrieval"`
 	LLM        LLMConfig              `toml:"llm"`
 	Server     ServerConfig           `toml:"server"`
+	Reranker   RerankerConfig         `toml:"reranker,omitempty" json:"reranker,omitempty"`
+	Hook       HookConfig             `toml:"hook,omitempty" json:"hook,omitempty"`
 	Vaults     map[string]VaultConfig `toml:"vaults"`
+}
+
+// Reranker defaults. Every field is optional: the zero value keeps the reranker off
+// (zero-LLM, zero network) and the accessors below resolve the effective values.
+const (
+	DefaultRerankerModel      = "Qwen/Qwen3-Reranker-0.6B"
+	DefaultRerankerTimeoutMS  = 1500
+	DefaultRerankerTopN       = 20
+	DefaultRerankerMarginSkip = 0.22
+)
+
+// RerankerConfig enables the optional confidence-gated cross-encoder reranker.
+// Provider is "none" (default) | "deepinfra" | "jina" | "openai_compat".
+type RerankerConfig struct {
+	Provider   string  `toml:"provider,omitempty" json:"provider,omitempty"`
+	Model      string  `toml:"model,omitempty" json:"model,omitempty"`
+	Endpoint   string  `toml:"endpoint,omitempty" json:"endpoint,omitempty"`
+	APIKeyEnv  string  `toml:"api_key_env,omitempty" json:"api_key_env,omitempty"`
+	TimeoutMS  int     `toml:"timeout_ms,omitempty" json:"timeout_ms,omitempty"`
+	TopN       int     `toml:"top_n,omitempty" json:"top_n,omitempty"`
+	MarginSkip float64 `toml:"margin_skip,omitempty" json:"margin_skip,omitempty"`
+}
+
+// Enabled reports whether a reranker provider is configured.
+func (r RerankerConfig) Enabled() bool {
+	p := strings.ToLower(strings.TrimSpace(r.Provider))
+	return p != "" && p != "none"
+}
+
+// EffectiveModel returns Model or the multilingual Qwen3-Reranker-0.6B default.
+func (r RerankerConfig) EffectiveModel() string {
+	if m := strings.TrimSpace(r.Model); m != "" {
+		return m
+	}
+	return DefaultRerankerModel
+}
+
+// EffectiveTimeoutMS returns TimeoutMS or 1500.
+func (r RerankerConfig) EffectiveTimeoutMS() int {
+	if r.TimeoutMS > 0 {
+		return r.TimeoutMS
+	}
+	return DefaultRerankerTimeoutMS
+}
+
+// EffectiveTopN returns TopN or 20.
+func (r RerankerConfig) EffectiveTopN() int {
+	if r.TopN > 0 {
+		return r.TopN
+	}
+	return DefaultRerankerTopN
+}
+
+// EffectiveMarginSkip returns MarginSkip or 0.22.
+func (r RerankerConfig) EffectiveMarginSkip() float64 {
+	if r.MarginSkip > 0 {
+		return r.MarginSkip
+	}
+	return DefaultRerankerMarginSkip
+}
+
+// Hook defaults (zero-LLM adaptive UserPromptSubmit pipeline).
+const (
+	DefaultHookMaxInjectTokens = 450
+	DefaultHookDedupTurns      = 8
+)
+
+// HookConfig tunes the adaptive prompt hook. Zero values keep the defaults.
+type HookConfig struct {
+	// IncludeL0Map appends a compact deterministic vault map to SessionStart (default true).
+	IncludeL0Map *bool `toml:"include_l0_map,omitempty" json:"include_l0_map,omitempty"`
+	// MaxInjectTokens caps the per-turn injected recall (default 450 tokens ~ 1,800 chars).
+	MaxInjectTokens int `toml:"max_inject_tokens,omitempty" json:"max_inject_tokens,omitempty"`
+	// DedupTurns is the window in which an already injected chunk is not re-injected (default 8).
+	DedupTurns int `toml:"dedup_turns,omitempty" json:"dedup_turns,omitempty"`
+}
+
+// L0MapEnabled reports whether SessionStart appends the L0 vault map.
+func (h HookConfig) L0MapEnabled() bool { return h.IncludeL0Map == nil || *h.IncludeL0Map }
+
+// EffectiveMaxInjectTokens returns MaxInjectTokens or 450.
+func (h HookConfig) EffectiveMaxInjectTokens() int {
+	if h.MaxInjectTokens > 0 {
+		return h.MaxInjectTokens
+	}
+	return DefaultHookMaxInjectTokens
+}
+
+// EffectiveDedupTurns returns DedupTurns or 8.
+func (h HookConfig) EffectiveDedupTurns() int {
+	if h.DedupTurns > 0 {
+		return h.DedupTurns
+	}
+	return DefaultHookDedupTurns
 }
 
 type SecurityConfig struct {
@@ -88,12 +184,22 @@ type EmbeddingsConfig struct {
 	Dimensions      int     `toml:"dimensions" json:"dimensions"`
 	TimeoutMS       int     `toml:"timeout_ms" json:"timeout_ms"`
 	CosineThreshold float64 `toml:"cosine_threshold" json:"cosine_threshold"`
+	// CompactVectors (optional, default false) stops writing the legacy float32
+	// chunks.embedding column: only SQ8 + RaBitQ codes are stored (~4x smaller DB).
+	// Keep false when other components read chunks.embedding directly.
+	CompactVectors bool `toml:"compact_vectors,omitempty" json:"compact_vectors,omitempty"`
 }
 
 type RetrievalConfig struct {
 	DefaultTopK     int `toml:"default_top_k" json:"default_top_k"`
 	MaxSnippetChars int `toml:"max_snippet_chars" json:"max_snippet_chars"`
 	RRFK            int `toml:"rrf_k" json:"rrf_k"`
+	// Fusion selects hybrid fusion: "cc" (calibrated convex combination, default) or "rrf".
+	Fusion string `toml:"fusion,omitempty" json:"fusion,omitempty"`
+	// GraphWeight scales the PPR graph signal in fusion (0 = default 0.15, <0 disables).
+	GraphWeight float64 `toml:"graph_weight,omitempty" json:"graph_weight,omitempty"`
+	// ChunkChars is the AST chunk target size (0 = default 1400).
+	ChunkChars int `toml:"chunk_chars,omitempty" json:"chunk_chars,omitempty"`
 }
 
 type VaultConfig struct {

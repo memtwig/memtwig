@@ -47,6 +47,7 @@ services:
       MEMTWIG_CLOUD_WORKERS: "${MEMTWIG_CLOUD_WORKERS:-2}"
       MEMTWIG_CLOUD_ISSUER: "${MEMTWIG_CLOUD_ISSUER:-https://staging.memtwig.com}"
       MEMTWIG_CLOUD_RESOURCE_URL: "${MEMTWIG_CLOUD_RESOURCE_URL:-https://staging.memtwig.com/mcp}"
+      MEMTWIG_CLOUD_EXTRA_RESOURCE_URLS: "${MEMTWIG_CLOUD_EXTRA_RESOURCE_URLS:-}"
       MEMTWIG_CLOUD_APP_URL: "${MEMTWIG_CLOUD_APP_URL:-https://staging.memtwig.com}"
       MEMTWIG_CLOUD_RP_ID: "${MEMTWIG_CLOUD_RP_ID:-staging.memtwig.com}"
       MEMTWIG_CLOUD_RP_ORIGINS: "${MEMTWIG_CLOUD_RP_ORIGINS:-https://staging.memtwig.com}"

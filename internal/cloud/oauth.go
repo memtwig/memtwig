@@ -19,17 +19,20 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
-	DefaultAccessTokenTTL  = 15 * time.Minute
-	DefaultRefreshTokenTTL = 30 * 24 * time.Hour
+	DefaultAccessTokenTTL  = 60 * time.Minute
+	DefaultRefreshTokenTTL = 90 * 24 * time.Hour // sliding: every rotation restarts the window
 	DefaultAuthCodeTTL     = 5 * time.Minute
-	DefaultRefreshGrace    = 15 * time.Second
-	oauthCSRFCookieName    = "memtwig_oauth_csrf"
-	maxCIMDResponseBytes   = 64 * 1024
-	maxOAuthFormBodyBytes  = 32 * 1024
+	// DefaultRefreshGrace is the window in which a concurrent refresh with the just-rotated
+	// token replays the same token pair (200) instead of failing; reuse after it revokes the family.
+	DefaultRefreshGrace   = 30 * time.Second
+	oauthCSRFCookieName   = "memtwig_oauth_csrf"
+	maxCIMDResponseBytes  = 64 * 1024
+	maxOAuthFormBodyBytes = 32 * 1024
 )
 
 var DefaultAllowedRedirectHosts = []string{
@@ -57,24 +60,27 @@ var allowedOAuthScopes = map[string]bool{
 }
 
 type OAuthConfig struct {
-	Store                ControlPlaneStore
-	Sessions             *SessionManager
-	RateLimiter          *RateLimiter
-	Issuer               string // e.g. https://app.memtwig.com
-	ResourceURL          string // e.g. https://app.memtwig.com/mcp
-	LoginURL             string // optional e.g. https://app.memtwig.com/login
-	AllowedRedirectHosts []string
-	SigningKey           ed25519.PrivateKey
-	KeyID                string
-	AccessTokenTTL       time.Duration
-	RefreshTokenTTL      time.Duration
-	RefreshGraceWindow   time.Duration
-	AuthCodeTTL          time.Duration
-	SecureCookie         bool
-	CIMDClient           *http.Client // optional override for tests; default uses SSRF-safe dialer
-	MaxDCRPerNetPerHour  int          // new DCR rows per IPv4 /24 or IPv6 /48 (0 = default, <0 = off)
-	DCRAlertPerHour      int          // global new DCR rows per hour before a [cloud-alert] log (0 = default, <0 = off)
-	Now                  func() time.Time
+	Store       ControlPlaneStore
+	Sessions    *SessionManager
+	RateLimiter *RateLimiter
+	Issuer      string // e.g. https://app.memtwig.com
+	ResourceURL string // e.g. https://app.memtwig.com/mcp
+	// AdditionalResourceURLs are extra accepted audiences/resources during a domain
+	// migration (e.g. https://mcp.memtwig.com/mcp next to https://app.memtwig.com/mcp).
+	AdditionalResourceURLs []string
+	LoginURL               string // optional e.g. https://app.memtwig.com/login
+	AllowedRedirectHosts   []string
+	SigningKey             ed25519.PrivateKey
+	KeyID                  string
+	AccessTokenTTL         time.Duration
+	RefreshTokenTTL        time.Duration
+	RefreshGraceWindow     time.Duration
+	AuthCodeTTL            time.Duration
+	SecureCookie           bool
+	CIMDClient             *http.Client // optional override for tests; default uses SSRF-safe dialer
+	MaxDCRPerNetPerHour    int          // new DCR rows per IPv4 /24 or IPv6 /48 (0 = default, <0 = off)
+	DCRAlertPerHour        int          // global new DCR rows per hour before a [cloud-alert] log (0 = default, <0 = off)
+	Now                    func() time.Time
 }
 
 type OAuthServer struct {
@@ -85,6 +91,7 @@ type OAuthServer struct {
 	dcrPerNet            int
 	issuer               string
 	resourceURL          string
+	extraResources       map[string]bool
 	loginURL             string
 	allowedRedirectHosts map[string]bool
 	privKey              ed25519.PrivateKey
@@ -97,6 +104,19 @@ type OAuthServer struct {
 	secureCookie         bool
 	cimdClient           *http.Client
 	now                  func() time.Time
+
+	replayMu sync.Mutex
+	replays  map[string]refreshReplay
+}
+
+// refreshReplay remembers the token pair issued for a rotated refresh token for the grace
+// window, so a concurrent or retried refresh gets the same answer (idempotent 200).
+type refreshReplay struct {
+	clientID     string
+	accessToken  string
+	refreshToken string
+	scope        string
+	expiresAt    time.Time
 }
 
 func NewOAuthServer(cfg OAuthConfig) (*OAuthServer, error) {
@@ -168,6 +188,12 @@ func NewOAuthServer(cfg OAuthConfig) (*OAuthServer, error) {
 	if dcrPerNet == 0 {
 		dcrPerNet = DefaultMaxDCRPerNetPerHour
 	}
+	extraResources := make(map[string]bool, len(cfg.AdditionalResourceURLs))
+	for _, ru := range cfg.AdditionalResourceURLs {
+		if ru = strings.TrimRight(strings.TrimSpace(ru), "/"); ru != "" && ru != resourceURL {
+			extraResources[ru] = true
+		}
+	}
 	return &OAuthServer{
 		store:                cfg.Store,
 		sessions:             cfg.Sessions,
@@ -176,6 +202,7 @@ func NewOAuthServer(cfg OAuthConfig) (*OAuthServer, error) {
 		dcrPerNet:            dcrPerNet,
 		issuer:               issuer,
 		resourceURL:          resourceURL,
+		extraResources:       extraResources,
 		loginURL:             strings.TrimSpace(cfg.LoginURL),
 		allowedRedirectHosts: allowedHosts,
 		privKey:              priv,
@@ -188,7 +215,39 @@ func NewOAuthServer(cfg OAuthConfig) (*OAuthServer, error) {
 		secureCookie:         cfg.SecureCookie,
 		cimdClient:           cimdClient,
 		now:                  nowFn,
+		replays:              make(map[string]refreshReplay),
 	}, nil
+}
+
+// acceptsResource reports whether res is the primary resource or an accepted migration alias.
+func (s *OAuthServer) acceptsResource(res string) bool {
+	res = strings.TrimRight(strings.TrimSpace(res), "/")
+	return res == s.resourceURL || s.extraResources[res]
+}
+
+// Issuer returns the authorization server issuer identifier.
+func (s *OAuthServer) Issuer() string { return s.issuer }
+
+func (s *OAuthServer) storeReplay(oldHash string, rp refreshReplay) {
+	s.replayMu.Lock()
+	defer s.replayMu.Unlock()
+	now := s.now()
+	for k, v := range s.replays {
+		if !now.Before(v.expiresAt) {
+			delete(s.replays, k)
+		}
+	}
+	s.replays[oldHash] = rp
+}
+
+func (s *OAuthServer) lookupReplay(oldHash, clientID string) (refreshReplay, bool) {
+	s.replayMu.Lock()
+	defer s.replayMu.Unlock()
+	rp, ok := s.replays[oldHash]
+	if !ok || rp.clientID != clientID || !s.now().Before(rp.expiresAt) {
+		return refreshReplay{}, false
+	}
+	return rp, true
 }
 
 // ParseOrGenerateEd25519Key decodes a base64 (std or raw URL) 32-byte seed or 64-byte private key,
@@ -292,7 +351,7 @@ func (s *OAuthServer) VerifyAccessToken(tokenStr string) (jwtClaims, error) {
 	if claims.Issuer != s.issuer {
 		return jwtClaims{}, ErrUnauthorized
 	}
-	if strings.TrimRight(claims.Audience, "/") != s.resourceURL {
+	if !s.acceptsResource(claims.Audience) {
 		return jwtClaims{}, ErrUnauthorized
 	}
 	if claims.Subject == "" || claims.TenantID == "" {
@@ -334,10 +393,11 @@ func (s *OAuthServer) Authenticate(r *http.Request) (Principal, error) {
 	}
 	readOnly := tenant.IsReadOnly() || !hasWriteScope
 	return Principal{
-		TenantID: tenant.ID,
-		UserID:   claims.Subject,
-		ReadOnly: readOnly,
-		Scopes:   scopes,
+		TenantID:      tenant.ID,
+		UserID:        claims.Subject,
+		ReadOnly:      readOnly,
+		ScopeReadOnly: !hasWriteScope,
+		Scopes:        scopes,
 	}, nil
 }
 
@@ -364,18 +424,19 @@ func (s *OAuthServer) HandleAuthServerMetadata(w http.ResponseWriter, r *http.Re
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"issuer":                                s.issuer,
-		"authorization_endpoint":                s.issuer + "/oauth/authorize",
-		"token_endpoint":                        s.issuer + "/oauth/token",
-		"revocation_endpoint":                   s.issuer + "/oauth/revoke",
-		"registration_endpoint":                 s.issuer + "/oauth/register",
-		"jwks_uri":                              s.issuer + "/.well-known/jwks.json",
-		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"none"},
-		"scopes_supported":                      []string{"mcp:read", "mcp:write"},
-		"client_id_metadata_document_supported": true,
+		"issuer":                                         s.issuer,
+		"authorization_endpoint":                         s.issuer + "/oauth/authorize",
+		"token_endpoint":                                 s.issuer + "/oauth/token",
+		"revocation_endpoint":                            s.issuer + "/oauth/revoke",
+		"registration_endpoint":                          s.issuer + "/oauth/register",
+		"jwks_uri":                                       s.issuer + "/.well-known/jwks.json",
+		"response_types_supported":                       []string{"code"},
+		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
+		"code_challenge_methods_supported":               []string{"S256"},
+		"token_endpoint_auth_methods_supported":          []string{"none"},
+		"scopes_supported":                               []string{"mcp:read", "mcp:write"},
+		"client_id_metadata_document_supported":          true,
+		"authorization_response_iss_parameter_supported": true,
 	})
 }
 
@@ -1000,9 +1061,11 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	if resource == "" {
 		resource = s.resourceURL
-	} else if strings.TrimRight(resource, "/") != s.resourceURL {
+	} else if !s.acceptsResource(resource) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "resource mismatch")
 		return
+	} else {
+		resource = strings.TrimRight(resource, "/")
 	}
 
 	// Authenticate web session BEFORE resolving CIMD URLs so unauthenticated requests cannot trigger outbound fetches (Ugo M6).
@@ -1147,7 +1210,8 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	q := url.Values{"code": {rawCode}}
+	// RFC 9207: tell the client which issuer produced the response (mix-up defence).
+	q := url.Values{"code": {rawCode}, "iss": {s.issuer}}
 	if state != "" {
 		q.Set("state", state)
 	}
@@ -1261,13 +1325,28 @@ func (s *OAuthServer) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Req
 	}
 
 	now := s.now().UTC()
+	oldHash := hashToken(rawRefresh)
 	nextRaw := randomToken(32)
 	nextTok := OAuthRefreshToken{
 		TokenHash: hashToken(nextRaw),
 		ExpiresAt: now.Add(s.refreshTokenTTL),
 		CreatedAt: now,
 	}
-	old, err := s.store.RotateOAuthRefreshToken(r.Context(), hashToken(rawRefresh), clientID, resource, nextTok, s.refreshGrace, now)
+	old, err := s.store.RotateOAuthRefreshToken(r.Context(), oldHash, clientID, resource, nextTok, s.refreshGrace, now)
+	if errors.Is(err, ErrConcurrentRefresh) {
+		// Inside the grace window: replay the pair already issued for this token (idempotent).
+		if rp, ok := s.lookupReplay(oldHash, clientID); ok {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, map[string]any{
+				"access_token":  rp.accessToken,
+				"token_type":    "Bearer",
+				"expires_in":    int(s.accessTokenTTL.Seconds()),
+				"refresh_token": rp.refreshToken,
+				"scope":         rp.scope,
+			})
+			return
+		}
+	}
 	switch {
 	case errors.Is(err, ErrClientMismatch):
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "client_id mismatch")
@@ -1291,6 +1370,13 @@ func (s *OAuthServer) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Req
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to sign access token")
 		return
 	}
+	s.storeReplay(oldHash, refreshReplay{
+		clientID:     clientID,
+		accessToken:  accessToken,
+		refreshToken: nextRaw,
+		scope:        old.Scope,
+		expiresAt:    now.Add(s.refreshGrace),
+	})
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"access_token":  accessToken,

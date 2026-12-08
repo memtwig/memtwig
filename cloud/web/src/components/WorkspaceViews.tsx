@@ -1,7 +1,7 @@
 import * as React from "react";
 import { toast } from "sonner";
 import { ArrowCounterClockwise, ArrowUpRight, Copy } from "@phosphor-icons/react";
-import { api, errorMessage, type CuratorRun } from "@/lib/api";
+import { api, errorMessage, type CuratorRun, type HistoryEntry } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace";
 import { ServiceIcon } from "@/components/ServiceIcons";
@@ -50,6 +50,18 @@ export function CuratorView({
   const [running, setRunning] = React.useState(false);
   const [confirmRevert, setConfirmRevert] = React.useState(false);
   const [reverting, setReverting] = React.useState(false);
+  const [history, setHistory] = React.useState<HistoryEntry[] | null>(null);
+  const [undoTarget, setUndoTarget] = React.useState<HistoryEntry | null>(null);
+  const [undoing, setUndoing] = React.useState(false);
+
+  const loadHistory = React.useCallback(async () => {
+    try {
+      const res = await api.history(30);
+      setHistory(res.commits ?? []);
+    } catch {
+      setHistory([]);
+    }
+  }, []);
 
   const load = React.useCallback(async () => {
     try {
@@ -59,7 +71,8 @@ export function CuratorView({
     } catch {
       setFailed(true);
     }
-  }, []);
+    void loadHistory();
+  }, [loadHistory]);
 
   React.useEffect(() => {
     void load();
@@ -78,6 +91,20 @@ export function CuratorView({
       toast.error(errorMessage(err));
     } finally {
       setRunning(false);
+    }
+  }
+
+  async function undoCommit(entry: HistoryEntry) {
+    setUndoing(true);
+    try {
+      await api.undo(entry.sha);
+      toast.success("Change undone");
+      setUndoTarget(null);
+      await Promise.all([load(), reloadNotes()]);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setUndoing(false);
     }
   }
 
@@ -199,6 +226,88 @@ export function CuratorView({
           </ol>
         )}
       </section>
+
+      <section aria-labelledby="cur-history" className="flex flex-col gap-3">
+        <h2 id="cur-history" className="text-[0.9375rem] font-medium text-foreground">
+          Change history
+        </h2>
+        {history === null && (
+          <div className="space-y-2" aria-busy="true">
+            <Skeleton className="h-12 rounded-lg bg-secondary" />
+          </div>
+        )}
+        {history && history.length === 0 && (
+          <p className="text-[0.875rem] text-muted-foreground">
+            Changes made by Memtwig (curator runs, remembered notes, imports, paste-in) show up here, each one undoable.
+          </p>
+        )}
+        {history && history.length > 0 && (
+          <ol className="flex flex-col">
+            {history.map((h, i) => (
+              <li
+                key={h.sha}
+                className={cn(
+                  "grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1 border-border py-3 sm:grid-cols-[150px_1fr_auto]",
+                  i > 0 && "border-t",
+                )}
+              >
+                <div className="col-span-2 sm:col-span-1">
+                  <p className="text-[0.8125rem] text-foreground">{formatDateTime(h.date)}</p>
+                  <p className="mt-0.5 font-mono text-[0.6875rem] text-faint">
+                    {h.kind} · {h.short}
+                  </p>
+                </div>
+                <p
+                  className={cn(
+                    "min-w-0 truncate text-[0.8125rem]",
+                    h.reverted ? "text-faint line-through" : "text-muted-foreground",
+                  )}
+                  title={h.subject}
+                >
+                  {h.subject}
+                </p>
+                {h.reverted ? (
+                  <span className="text-xs text-faint">Undone</span>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={readOnly || undoing}
+                    onClick={() => setUndoTarget(h)}
+                    className="h-7 gap-1.5 rounded-md px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+                  >
+                    <ArrowCounterClockwise className="size-3.5" />
+                    Undo
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      <AlertDialog open={undoTarget !== null} onOpenChange={(o) => !undoing && !o && setUndoTarget(null)}>
+        <AlertDialogContent className="sm:max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="font-medium">Undo this change?</AlertDialogTitle>
+            <AlertDialogDescription className="break-words">
+              {undoTarget?.subject}. Your own later edits stay untouched; if they overlap, nothing is changed.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={undoing}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={undoing}
+              onClick={(e) => {
+                e.preventDefault();
+                if (undoTarget) void undoCommit(undoTarget);
+              }}
+            >
+              {undoing ? "Undoing…" : "Undo change"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={confirmRevert} onOpenChange={(o) => !reverting && setConfirmRevert(o)}>
         <AlertDialogContent className="sm:max-w-md">

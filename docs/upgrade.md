@@ -17,10 +17,13 @@ Check: manual
 
 ## 1.7.0
 
-### update-routine: Update the nightly routine to revision v2
-The nightly curator now decides every open proposal and splits every oversize note on each run.
+### update-routine: Update the nightly routine to revision v3
+The nightly curator decides every open proposal and splits every oversize note on each run. v3
+orients on the deterministic Sleep Packet (`memtwig curate --brief --json`), exits in one turn
+when the vault is clean, resolves contradictions with invalidate proposals, anchors relative
+dates and refreshes profile and hub dossiers with prediction-error deltas only.
 Copy the current prompt into each scheduled agent routine (Claude Code, Codex, OpenBot, T3 Code).
-Routine revision: v2
+Routine revision: v3
 Command: `memtwig curate --print-routine`
 Check: routine
 

@@ -548,7 +548,7 @@ func (s *CloudServer) handleSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 func embedPanelQuery(ctx context.Context, tenantID string, cfg config.EmbeddingsConfig, query string) ([]float32, bool) {
-	ctx, cancel := context.WithTimeout(ctx, queryEmbedTimeout)
+	ctx, cancel := context.WithTimeout(ctx, queryEmbedHardTimeout)
 	defer cancel()
 	vecs, err := embed.New(cfg).Embed(ctx, []string{query})
 	if err != nil || len(vecs) != 1 || len(vecs[0]) == 0 {

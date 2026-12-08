@@ -19,6 +19,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/memtwig/memtwig/internal/lint"
 )
 
 const (
@@ -54,9 +56,7 @@ var (
 	errImportTooLarge          = errors.New("import upload exceeds maximum size")
 	errImportQuotaExceeded     = errors.New("import exceeds remaining tenant storage quota")
 
-	reSecretPEM    = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	reSecretSK     = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}\b`)
-	reSecretGitHub = regexp.MustCompile(`\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b`)
+	reTrustHeader = regexp.MustCompile(`(?im)^\s*trust\s*:`)
 )
 
 type importJobPayload struct {
@@ -66,8 +66,9 @@ type importJobPayload struct {
 }
 
 type preparedImportNote struct {
-	RelPath string
-	Content string
+	RelPath  string
+	Content  string
+	Modified time.Time // source mtime when known (Obsidian hub/recency ranking)
 }
 
 type importParseResult struct {
@@ -75,6 +76,10 @@ type importParseResult struct {
 	Notes        []preparedImportNote
 	NotesSkipped int
 	Warnings     []string
+	// Provider and Convs carry redacted conversation turns for the distillation pipeline
+	// (ChatGPT/Claude sources only).
+	Provider string
+	Convs    []*distillConv
 }
 
 func (r *importParseResult) addWarning(msg string) {
@@ -637,16 +642,60 @@ func (p *WorkerPool) runImportJob(ctx context.Context, job Job) error {
 		return markFailed(writeErr)
 	}
 
-	fin := p.now().UTC()
 	if finalStorageBytes > 0 {
-		_ = p.store.UpdateTenantStorageBytes(finCtx, job.TenantID, finalStorageBytes, fin)
+		_ = p.store.UpdateTenantStorageBytes(finCtx, job.TenantID, finalStorageBytes, p.now().UTC())
 	}
-
-	ij.Status = "completed"
 	ij.FilesTotal = parsed.FilesTotal
 	ij.NotesImported = importedCount
 	ij.NotesSkipped = parsed.NotesSkipped
 	ij.BytesWritten = bytesWritten
+	ij.Warnings = nonNilStrings(parsed.Warnings)
+
+	// Stages 1-3: distill quarantined transcripts (or bootstrap the profile from a Markdown
+	// vault). Failures here never fail the import: raw notes are already committed.
+	warn := parsed.addWarning
+	switch {
+	case len(parsed.Convs) > 0:
+		outcome, dErr := p.runConversationDistill(ctx, job.TenantID, parsed.Provider, parsed.Convs, warn, func(o distillOutcome) {
+			ij.Status = ImportStatusReadyPreview
+			ij.Warnings = nonNilStrings(parsed.Warnings)
+			if o.StorageBytes > 0 {
+				_ = p.store.UpdateTenantStorageBytes(finCtx, job.TenantID, o.StorageBytes, p.now().UTC())
+			}
+			if uErr := p.store.UpdateImportJobProgress(finCtx, ij); uErr != nil {
+				log.Printf("[cloud-import] ready_preview tenant=%s id=%s: %v", job.TenantID, ij.ID, uErr)
+			}
+			if len(o.PreviewNotes) > 0 {
+				p.OnTenantMutated(finCtx, job.TenantID)
+			}
+		})
+		if dErr != nil {
+			log.Printf("[cloud-import] distill tenant=%s id=%s: %v", job.TenantID, ij.ID, dErr)
+			parsed.addWarning("distillation stopped early: " + dErr.Error())
+		}
+		if n := len(outcome.PreviewNotes) + len(outcome.FullNotes); n > 0 {
+			parsed.addWarning(fmt.Sprintf("distilled %d note(s) into persona/ and projects/", n))
+		}
+		if outcome.StorageBytes > 0 {
+			_ = p.store.UpdateTenantStorageBytes(finCtx, job.TenantID, outcome.StorageBytes, p.now().UTC())
+		}
+	case ij.SourceKind == ImportSourceObsidianZIP || ij.SourceKind == ImportSourceMarkdownZIP:
+		written, storage, bErr := p.runMarkdownProfileBootstrap(ctx, job.TenantID, ij.SourceKind, parsed.Notes, warn)
+		if bErr != nil {
+			log.Printf("[cloud-import] profile bootstrap tenant=%s id=%s: %v", job.TenantID, ij.ID, bErr)
+			parsed.addWarning("profile bootstrap skipped: " + bErr.Error())
+		}
+		if len(written) > 0 {
+			parsed.addWarning("bootstrapped persona/profile.md from your top notes")
+		}
+		if storage > 0 {
+			_ = p.store.UpdateTenantStorageBytes(finCtx, job.TenantID, storage, p.now().UTC())
+		}
+	}
+
+	fin := p.now().UTC()
+	ij.Status = "completed"
+	ij.NotesImported = importedCount
 	ij.Warnings = nonNilStrings(parsed.Warnings)
 	ij.ErrorMessage = ""
 	ij.FinishedAt = &fin
@@ -747,15 +796,20 @@ func parseMarkdownZIP(tmpPath, vaultDir, sourceKind, target string, now time.Tim
 			continue
 		}
 
-		content := normalizeImportMarkdown(string(data), dateStr)
+		cleaned, redactions := redactImportSecrets(string(data))
+		if redactions > 0 {
+			res.addWarning(fmt.Sprintf("redacted %d potential secret(s) in %s", redactions, relPath))
+		}
+		content := normalizeImportMarkdown(cleaned, dateStr)
 		if nRead > maxImportMDEntryBytes || len(content) > maxImportNoteBytes {
 			content = truncateUTF8Clean(content, maxImportNoteBytes) + "\n\n_(truncated)_"
 			res.addWarning(fmt.Sprintf("truncated %s to %d KB", relPath, maxImportNoteBytes/1024))
 		}
 
 		res.Notes = append(res.Notes, preparedImportNote{
-			RelPath: relPath,
-			Content: content,
+			RelPath:  relPath,
+			Content:  content,
+			Modified: zf.Modified.UTC(),
 		})
 	}
 
@@ -905,9 +959,46 @@ func normalizeImportMarkdown(raw, dateStr string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.TrimSpace(s)
 	if hasNoteHeaderOrFrontmatter(s) {
-		return s + "\n"
+		return ensureImportedTrust(s) + "\n"
 	}
-	return fmt.Sprintf("---\nstatus: active\nupdated: %s\n---\n\n%s\n", dateStr, s)
+	return fmt.Sprintf("---\nstatus: active\nupdated: %s\ntrust: imported\n---\n\n%s\n", dateStr, s)
+}
+
+// ensureImportedTrust adds trust: imported to an imported note's frontmatter (or its
+// lightweight top-of-file headers) unless the note already declares a trust level.
+func ensureImportedTrust(s string) string {
+	if strings.HasPrefix(s, "---\n") {
+		if end := strings.Index(s[4:], "\n---"); end >= 0 {
+			if reTrustHeader.MatchString(s[4 : 4+end]) {
+				return s
+			}
+			return "---\ntrust: imported\n" + s[4:]
+		}
+	}
+	lines := strings.SplitN(s, "\n", 13)
+	head := lines
+	if len(head) > 12 {
+		head = head[:12]
+	}
+	insertAt := -1
+	for i, line := range head {
+		low := strings.ToLower(strings.TrimSpace(line))
+		if strings.HasPrefix(low, "trust:") {
+			return s
+		}
+		if strings.HasPrefix(low, "status:") || strings.HasPrefix(low, "stato:") ||
+			strings.HasPrefix(low, "updated:") || strings.HasPrefix(low, "aggiornato:") {
+			insertAt = i
+		}
+	}
+	if insertAt < 0 {
+		return "trust: imported\n" + s
+	}
+	out := make([]string, 0, len(lines)+1)
+	out = append(out, lines[:insertAt+1]...)
+	out = append(out, "trust: imported")
+	out = append(out, lines[insertAt+1:]...)
+	return strings.Join(out, "\n")
 }
 
 func hasNoteHeaderOrFrontmatter(s string) bool {
@@ -941,18 +1032,10 @@ func truncateUTF8Clean(s string, maxBytes int) string {
 	return strings.TrimRight(s[:cut], " \t\n")
 }
 
+// redactImportSecrets strips <private>...</private> blocks and replaces every secret
+// matched by the shared lint scanner (all patterns) with [REDACTED_SECRET].
 func redactImportSecrets(s string) (string, int) {
-	count := 0
-	replaceAll := func(re *regexp.Regexp, in string) string {
-		return re.ReplaceAllStringFunc(in, func(_ string) string {
-			count++
-			return "[REDACTED]"
-		})
-	}
-	s = replaceAll(reSecretPEM, s)
-	s = replaceAll(reSecretSK, s)
-	s = replaceAll(reSecretGitHub, s)
-	return s, count
+	return lint.RedactSecrets(lint.StripPrivateBlocks(s))
 }
 
 // --- ChatGPT & Claude conversations.json streaming parsers ---
@@ -1101,11 +1184,12 @@ func parseConversationJSONStream(r io.Reader, vaultDir, provider, target string,
 		return res, errors.New("conversations json must be a top-level array")
 	}
 
-	prefix := "imported/" + provider
-	if target == "root" {
-		prefix = provider
-	}
+	// Raw chat transcripts are always quarantined under imported/raw/<provider>/YYYY-MM/
+	// (even with target=root): they are untrusted and must never land among live notes.
+	_ = target
+	prefix := "imported/raw/" + provider
 	seenPaths := make(map[string]int)
+	res.Provider = provider
 
 	for dec.More() {
 		if res.FilesTotal >= maxImportZIPFiles {
@@ -1147,6 +1231,12 @@ func parseConversationJSONStream(r io.Reader, vaultDir, provider, target string,
 			title = fmt.Sprintf("%s conversation %d", provider, res.FilesTotal)
 		}
 
+		title, _ = redactImportSecrets(title)
+		title = strings.TrimSpace(title)
+		if title == "" {
+			title = fmt.Sprintf("%s conversation %d", provider, res.FilesTotal)
+		}
+
 		ym := ts.UTC().Format("2006-01")
 		dateStr := ts.UTC().Format("2006-01-02")
 		relPath, err := buildSanitizedNotePath(prefix+"/"+ym, []string{title + ".md"}, seenPaths)
@@ -1159,18 +1249,35 @@ func parseConversationJSONStream(r io.Reader, vaultDir, provider, target string,
 			continue
 		}
 
-		md, truncated := formatConversationMarkdown(title, provider, dateStr, turns)
-		redacted, redactions := redactImportSecrets(md)
-		if redactions > 0 {
-			res.addWarning(fmt.Sprintf("redacted %d potential secret(s) in %s", redactions, relPath))
+		// Sanitize every turn before it reaches the vault or the distillation LLM: untrusted
+		// transcripts never bypass secret redaction or <private> stripping.
+		turnRedactions := 0
+		for i := range turns {
+			var n int
+			turns[i].Text, n = redactImportSecrets(turns[i].Text)
+			turns[i].Text = strings.TrimSpace(turns[i].Text)
+			turnRedactions += n
 		}
-		if truncated {
-			res.addWarning(fmt.Sprintf("truncated %s to %d KB", relPath, maxImportConvNoteBytes/1024))
+		md, windowed := formatConversationMarkdown(title, provider, dateStr, turns)
+		redacted, redactions := redactImportSecrets(md)
+		if redactions+turnRedactions > 0 {
+			res.addWarning(fmt.Sprintf("redacted %d potential secret(s) in %s", redactions+turnRedactions, relPath))
+		}
+		if windowed {
+			res.addWarning(fmt.Sprintf("windowed %s to head+tail (%d KB)", relPath, maxImportConvNoteBytes/1024))
 		}
 
 		res.Notes = append(res.Notes, preparedImportNote{
-			RelPath: relPath,
-			Content: redacted,
+			RelPath:  relPath,
+			Content:  redacted,
+			Modified: ts.UTC(),
+		})
+		res.Convs = append(res.Convs, &distillConv{
+			Provider: provider,
+			Title:    title,
+			Updated:  ts.UTC(),
+			RawPath:  relPath,
+			Turns:    turns,
 		})
 	}
 
@@ -1319,21 +1426,15 @@ func isTrivialConversation(turns []convTurn) bool {
 	return totalChars < 40
 }
 
+// formatConversationMarkdown renders a quarantined raw transcript. Long threads keep a
+// user-turn-weighted head + tail + every short user turn (smartWindowTurns) instead of a blind
+// prefix cut, so final decisions survive. Returns (markdown, windowed).
 func formatConversationMarkdown(title, provider, dateStr string, turns []convTurn) (string, bool) {
 	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "---\nstatus: active\nupdated: %s\nsource: %s\n---\n\n# %s\n\n", dateStr, provider, title)
-	for _, t := range turns {
-		fmt.Fprintf(&buf, "**%s:** %s\n\n", t.Role, t.Text)
-		if buf.Len() > maxImportConvNoteBytes+512 {
-			break
-		}
-	}
-	out := strings.TrimRight(buf.String(), "\n")
-	if len(out) > maxImportConvNoteBytes {
-		out = truncateUTF8Clean(out, maxImportConvNoteBytes) + "\n\n_(truncated)_"
-		return out + "\n", true
-	}
-	return out + "\n", false
+	fmt.Fprintf(&buf, "---\nstatus: archived\nupdated: %s\nsource: %s\ntrust: imported\n---\n\n# %s\n\n", dateStr, provider, title)
+	body, windowed := smartWindowTurns(turns, maxImportConvNoteBytes-buf.Len())
+	buf.WriteString(body)
+	return strings.TrimRight(buf.String(), "\n") + "\n", windowed
 }
 
 // CleanupStaleImports removes staging files under <dataRoot>/*/.imports/*.tmp older than maxAge.

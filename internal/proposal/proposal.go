@@ -17,7 +17,7 @@ import (
 
 type Proposal struct {
 	ID        string `json:"id"`
-	Kind      string `json:"kind"`    // update | create | append | delete | split (legacy: archive | review)
+	Kind      string `json:"kind"`    // update | create | append | delete | split | invalidate (legacy: archive | review)
 	Path      string `json:"path"`    // relative path inside vault
 	Content   string `json:"content"` // proposed content or section
 	Reason    string `json:"reason"`  // why the agent proposed this
@@ -36,6 +36,18 @@ type Proposal struct {
 	DecisionReason string `json:"decision_reason,omitempty"`
 	// MaxBytes is the size cap a split proposal was planned for.
 	MaxBytes int `json:"max_bytes,omitempty"`
+	// Needle is the verbatim superseded snippet an invalidate proposal archives.
+	// When empty, InvalidateNeedle falls back to Content.
+	Needle string `json:"needle,omitempty"`
+}
+
+// InvalidateNeedle returns the snippet an invalidate proposal moves to archive/:
+// Needle when set, otherwise the trimmed Content.
+func (p Proposal) InvalidateNeedle() string {
+	if n := strings.TrimSpace(p.Needle); n != "" {
+		return n
+	}
+	return strings.TrimSpace(p.Content)
 }
 
 const (
@@ -473,6 +485,22 @@ func Get(vaultRoot, id string) (Proposal, bool, error) {
 func FormatDiff(vaultRoot string, p Proposal) string {
 	var sb strings.Builder
 	switch p.Kind {
+	case "invalidate":
+		sb.WriteString(fmt.Sprintf("--- a/%s\n+++ b/%s\n@@ invalidate: move lines matching %q to archive/ @@\n", p.Path, p.Path, p.InvalidateNeedle()))
+		if raw, err := os.ReadFile(filepath.Join(vaultRoot, filepath.FromSlash(p.Path))); err == nil {
+			needle := strings.ToLower(p.InvalidateNeedle())
+			for _, l := range strings.Split(string(raw), "\n") {
+				if needle != "" && strings.Contains(strings.ToLower(l), needle) {
+					sb.WriteString("- " + l + "\n")
+				}
+			}
+		}
+		if strings.TrimSpace(p.Needle) != "" && strings.TrimSpace(p.Content) != "" {
+			for _, l := range strings.Split(strings.TrimRight(p.Content, "\n"), "\n") {
+				sb.WriteString("  " + l + "\n")
+			}
+		}
+		return sb.String()
 	case "split", "review", "archive":
 		// Plan-type proposals: the content describes the change, it is not the new file.
 		sb.WriteString(fmt.Sprintf("--- a/%s\n+++ b/%s\n@@ %s plan @@\n", p.Path, p.Path, p.Kind))

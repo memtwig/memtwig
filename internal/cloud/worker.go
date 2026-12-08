@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -17,6 +18,7 @@ import (
 	"github.com/memtwig/memtwig/internal/curator"
 	"github.com/memtwig/memtwig/internal/embed"
 	"github.com/memtwig/memtwig/internal/index"
+	"github.com/memtwig/memtwig/internal/split"
 )
 
 const (
@@ -37,6 +39,12 @@ type WorkerPoolConfig struct {
 	WorkerID       string
 	MaxTenantBytes int64
 	Now            func() time.Time
+	// MaxMonthlyCurationCalls caps LLM curation calls (profile, adjudication, dossiers) per
+	// tenant per calendar month. 0 = DefaultMaxMonthlyCurationCalls; negative disables AI
+	// curation entirely (deterministic fallback only).
+	MaxMonthlyCurationCalls int
+	// MaxAdjudicationsPerRun caps conflict pairs sent to the LLM per run (0 = default).
+	MaxAdjudicationsPerRun int
 }
 
 type WorkerPool struct {
@@ -52,6 +60,9 @@ type WorkerPool struct {
 	workerID       string
 	maxTenantBytes int64
 	now            func() time.Time
+
+	maxMonthlyCalls  int
+	maxAdjudications int
 
 	wg sync.WaitGroup
 }
@@ -91,6 +102,14 @@ func NewWorkerPool(cfg WorkerPoolConfig) (*WorkerPool, error) {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	monthly := cfg.MaxMonthlyCurationCalls
+	if monthly == 0 {
+		monthly = DefaultMaxMonthlyCurationCalls
+	}
+	maxAdj := cfg.MaxAdjudicationsPerRun
+	if maxAdj <= 0 {
+		maxAdj = DefaultMaxAdjudicationsPerRun
+	}
 	return &WorkerPool{
 		store:          cfg.Store,
 		tenants:        cfg.Tenants,
@@ -104,6 +123,9 @@ func NewWorkerPool(cfg WorkerPoolConfig) (*WorkerPool, error) {
 		workerID:       workerID,
 		maxTenantBytes: cfg.MaxTenantBytes,
 		now:            nowFn,
+
+		maxMonthlyCalls:  monthly,
+		maxAdjudications: maxAdj,
 	}, nil
 }
 
@@ -379,55 +401,160 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 	var commitSHA string
 	var summary string
 
-	// Optional Phase 1B auto-updated user profile using a 3-step lock-free HTTP pattern:
-	// 1) Inside WithTenant: read recent context and current persona/profile.md + SHA-256.
-	// 2) Outside lock: call LLM synthesis (20s timeout; graceful skip on error).
-	// 3) Inside WithTenant: verify SHA-256 unchanged, merge auto section, write, and commit with curator delta.
+	// Sleep-time curation v3 uses a 3-step lock-free pattern so slow LLM calls never hold
+	// the tenant lock:
+	// 1) Inside WithTenant: snapshot inputs (profile, dirty conflict candidates, hub dossiers,
+	//    note SHA-256s) and the monthly AI budget.
+	// 2) Outside the lock: LLM calls (profile delta, pair adjudication, hub dossiers), each
+	//    charged against the per-tenant monthly budget; deterministic fallback otherwise.
+	// 3) Inside WithTenant: re-verify every SHA-256, apply only lossless operations
+	//    (verbatim archive moves, oversize splits, auto-marker blocks), and commit them as a
+	//    single revertible curator: commit.
+	llmProv := strings.ToLower(strings.TrimSpace(p.llm.Provider))
+	llmOn := llmProv != "" && llmProv != "none"
+
 	var (
 		profileBaseSHA string
-		profileAutoMD  string
-		profileSynthOK bool
+		profileCurAuto string
+		profileRecent  string
+		profileLocked  bool
+		profileExists  bool
+		cands          []curator.CandidatePair
+		hubs           []hubPlan
+		budget         curationBudget
 	)
-	llmProv := strings.ToLower(strings.TrimSpace(p.llm.Provider))
-	if llmProv != "" && llmProv != "none" {
-		var currentAuto, recentNotes string
-		var profileLocked bool
-		readErr := p.tenants.WithTenant(ctx, tenant.ID, TenantOptions{}, func(tc *TenantContext) error {
-			profileAbs := filepath.Join(tc.VaultDir, filepath.FromSlash(curator.ProfileRelPath))
-			raw, rErr := readRegularFileIfExists(profileAbs)
-			if rErr != nil {
-				return rErr
-			}
-			profileBaseSHA = sha256Hex(raw)
-			if curator.IsProfileLocked(string(raw)) {
-				profileLocked = true
-				return nil
-			}
+	dirtySince := tenant.DirtySince.Add(-time.Hour)
+	readErr := p.tenants.WithTenant(ctx, tenant.ID, TenantOptions{}, func(tc *TenantContext) error {
+		budget = loadCurationBudget(tc.RootDir, startedAt)
+		profileAbs := filepath.Join(tc.VaultDir, filepath.FromSlash(curator.ProfileRelPath))
+		raw, rErr := readRegularFileIfExists(profileAbs)
+		if rErr != nil {
+			return rErr
+		}
+		profileExists = raw != nil
+		profileBaseSHA = sha256Hex(raw)
+		profileLocked = curator.IsProfileLocked(string(raw))
+		if !profileLocked && llmOn {
 			since := startedAt.Add(-7 * 24 * time.Hour)
 			if curator.ExtractProfileAutoSection(string(raw)) == "" {
 				since = time.Time{}
-			} else if tenant.DirtySince != nil && tenant.DirtySince.Before(since) {
-				since = tenant.DirtySince.Add(-time.Hour)
+			} else if dirtySince.Before(since) {
+				since = dirtySince
 			}
 			var cErr error
-			currentAuto, recentNotes, cErr = curator.BuildProfileContext(tc.VaultDir, since, curator.DefaultProfileCtxChars)
-			return cErr
-		})
-		if readErr != nil {
-			log.Printf("[cloud-worker] tenant=%s profile context read failed: %v", tenant.ID, readErr)
-		} else if !profileLocked && recentNotes != "" {
+			profileCurAuto, profileRecent, cErr = curator.BuildProfileContext(tc.VaultDir, since, curator.DefaultProfileCtxChars)
+			if cErr != nil {
+				log.Printf("[cloud-worker] tenant=%s profile context read failed: %v", tenant.ID, cErr)
+			}
+		} else if !profileLocked {
+			profileCurAuto = curator.ExtractProfileAutoSection(string(raw))
+		}
+
+		if llmOn {
+			pairs, cErr := curator.FindCandidatePairs(DefaultVaultName, tc.VaultDir, curator.CandidateOptions{
+				DBPath:     tc.DBPath,
+				MaxPairs:   p.maxAdjudications,
+				DirtySince: dirtySince,
+			})
+			if cErr != nil {
+				log.Printf("[cloud-worker] tenant=%s conflict candidates failed: %v", tenant.ID, cErr)
+			}
+			cands = pairs
+		}
+
+		sel, hErr := curator.SelectDossierHubs(tc.VaultDir, dirtySince, maxDossierHubsPerRun)
+		if hErr != nil {
+			log.Printf("[cloud-worker] tenant=%s hub selection failed: %v", tenant.ID, hErr)
+		}
+		for _, h := range sel {
+			hubAbs := filepath.Join(tc.VaultDir, filepath.FromSlash(h.RelPath))
+			hraw, rErr := readRegularFileIfExists(hubAbs)
+			if rErr != nil || hraw == nil {
+				continue
+			}
+			cur, body, ev, bErr := curator.BuildHubDossierContext(tc.VaultDir, h.RelPath, curator.DefaultDossierCtxChars)
+			if bErr != nil {
+				continue
+			}
+			hubs = append(hubs, hubPlan{cand: h, baseSHA: sha256Hex(hraw), currentAuto: cur, body: body, evidence: ev})
+		}
+		return nil
+	})
+	if readErr != nil {
+		log.Printf("[cloud-worker] tenant=%s curate context read failed: %v", tenant.ID, readErr)
+	}
+
+	// Step 2: LLM work outside the lock, under the monthly budget.
+	var (
+		profileAutoMD string
+		profileSynth  bool
+		adjs          []curator.Adjudication
+		judgedPairs   []curator.CandidatePair
+		budgetSkipped int
+	)
+	if readErr == nil && !profileLocked {
+		if llmOn && profileRecent != "" && budget.allow(p.maxMonthlyCalls) {
+			budget.charge()
 			synthCtx, synthCancel := context.WithTimeout(ctx, 20*time.Second)
-			autoMD, changed, sErr := curator.SynthesizeProfileAutoSection(synthCtx, p.llm, currentAuto, recentNotes)
+			autoMD, changed, sErr := curator.SynthesizeProfileAutoSectionAt(synthCtx, p.llm, profileCurAuto, profileRecent, startedAt)
 			synthCancel()
 			if sErr != nil {
 				log.Printf("[cloud-worker] tenant=%s profile synthesis skipped: %v", tenant.ID, sErr)
 			} else if changed && autoMD != "" {
-				profileAutoMD = autoMD
-				profileSynthOK = true
+				profileAutoMD, profileSynth = autoMD, true
+			}
+		} else if profileExists && profileCurAuto != "" {
+			// Zero-LLM fallback: prune expired foresight items deterministically.
+			if pruned, changed := curator.PruneExpiredForesightInAuto(profileCurAuto, startedAt); changed {
+				profileAutoMD, profileSynth = pruned, true
+			}
+		}
+	}
+	for _, c := range cands {
+		if !budget.allow(p.maxMonthlyCalls) {
+			budgetSkipped++
+			continue
+		}
+		budget.charge()
+		adjCtx, adjCancel := context.WithTimeout(ctx, 20*time.Second)
+		adj, aErr := curator.AdjudicatePair(adjCtx, p.llm, c)
+		adjCancel()
+		if aErr != nil {
+			log.Printf("[cloud-worker] tenant=%s adjudication skipped %s <-> %s: %v", tenant.ID, c.NoteA, c.NoteB, aErr)
+			continue
+		}
+		judgedPairs = append(judgedPairs, c)
+		adjs = append(adjs, adj)
+	}
+	for i := range hubs {
+		h := &hubs[i]
+		if llmOn && budget.allow(p.maxMonthlyCalls) {
+			budget.charge()
+			dCtx, dCancel := context.WithTimeout(ctx, 20*time.Second)
+			auto, changed, dErr := curator.SynthesizeHubDossier(dCtx, p.llm, h.cand.RelPath, h.cand.Title, h.currentAuto, h.body, h.evidence, startedAt)
+			dCancel()
+			if dErr != nil {
+				log.Printf("[cloud-worker] tenant=%s dossier %s skipped: %v", tenant.ID, h.cand.RelPath, dErr)
+				continue
+			}
+			if changed {
+				h.newAuto = auto
+			}
+			continue
+		}
+		if llmOn {
+			budgetSkipped++
+		}
+		// Deterministic fallback refreshes only hubs that already opted in to an auto block.
+		if h.cand.HasAuto {
+			if auto := curator.DeterministicHubDossier(h.currentAuto, h.evidence, startedAt); auto != "" && auto != strings.TrimSpace(h.currentAuto) {
+				h.newAuto = auto
 			}
 		}
 	}
 
+	var stats curateStats
+	stats.budgetSkipped = budgetSkipped
 	curErr := p.tenants.WithTenant(ctx, tenant.ID, TenantOptions{}, func(tc *TenantContext) error {
 		// 1. Snapshot pending user changes under a non-curator commit first.
 		if _, err := gitCommitAll(ctx, tc.GitDir, tc.VaultDir, "user: snapshot before curate"); err != nil {
@@ -446,9 +573,60 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 			return err
 		}
 
-		// 3. Apply auto-updated profile if synthesized and persona/profile.md was not concurrently modified.
-		profileUpdated := false
-		if profileSynthOK {
+		// 3. Lossless auto-apply of adjudicated conflicts (verbatim archive move + pointer),
+		//    only when both notes are unchanged since adjudication and the guard allows it.
+		for i, adj := range adjs {
+			c := judgedPairs[i]
+			switch adj.Verdict {
+			case curator.VerdictSupersede, curator.VerdictMergeDup:
+			case curator.VerdictFlagConflict:
+				stats.flagged++
+				continue
+			default:
+				continue
+			}
+			if !noteSHAMatches(tc.VaultDir, c.NoteA, c.HashA) || !noteSHAMatches(tc.VaultDir, c.NoteB, c.HashB) {
+				stats.staleSkipped++
+				continue
+			}
+			if why := curator.AutoApplyGuard(tc.VaultDir, adj); why != "" {
+				stats.guarded++
+				continue
+			}
+			n, aErr := curator.ApplyAdjudication(tc.VaultDir, adj)
+			if aErr != nil {
+				log.Printf("[cloud-worker] tenant=%s invalidate %s failed: %v", tenant.ID, adj.StaleNote, aErr)
+				continue
+			}
+			if n > 0 {
+				stats.archivedLines += n
+				stats.archivedNotes = appendUnique(stats.archivedNotes, adj.StaleNote)
+			}
+		}
+		if len(judgedPairs) > 0 {
+			if mErr := curator.MarkPairsJudged(tc.VaultDir, judgedPairs); mErr != nil {
+				log.Printf("[cloud-worker] tenant=%s mark judged failed: %v", tenant.ID, mErr)
+			}
+		}
+
+		// 4. Deterministic lossless split of oversize notes (owner-locked notes get proposals).
+		srep, sErr := split.All(tc.VaultDir, split.AllOptions{
+			Options:     split.Options{MaxBytes: 8192},
+			DirectWrite: true,
+			Author:      "curator",
+		})
+		if sErr != nil {
+			log.Printf("[cloud-worker] tenant=%s split failed: %v", tenant.ID, sErr)
+		} else {
+			for _, r := range srep.Split {
+				stats.splitNotes = appendUnique(stats.splitNotes, r.Path)
+				stats.splitArchived += r.ArchivedLines
+			}
+			stats.splitProposed = len(srep.Proposed)
+		}
+
+		// 5. Apply auto-updated profile if persona/profile.md was not concurrently modified.
+		if profileSynth {
 			profileAbs := filepath.Join(tc.VaultDir, filepath.FromSlash(curator.ProfileRelPath))
 			curRaw, rErr := readRegularFileIfExists(profileAbs)
 			if rErr == nil && sha256Hex(curRaw) == profileBaseSHA {
@@ -460,23 +638,39 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 					if wErr := os.WriteFile(profileAbs, []byte(merged), 0o644); wErr != nil {
 						return fmt.Errorf("write profile: %w", wErr)
 					}
-					profileUpdated = true
+					stats.profileUpdated = true
 				}
 			}
 		}
 
-		// 4. Refresh SQLite index.
+		// 6. Hub dossiers (auto-marker blocks only, optimistic SHA check, locks honored).
+		for _, h := range hubs {
+			if h.newAuto == "" {
+				continue
+			}
+			ok, hErr := curator.ApplyHubDossier(tc.VaultDir, h.cand.RelPath, h.newAuto, h.baseSHA)
+			if hErr != nil {
+				log.Printf("[cloud-worker] tenant=%s dossier %s not applied: %v", tenant.ID, h.cand.RelPath, hErr)
+				continue
+			}
+			if ok {
+				stats.dossiers = append(stats.dossiers, h.cand.RelPath)
+			}
+		}
+
+		// 7. Persist the monthly budget outside the vault (no git noise).
+		if bErr := saveCurationBudget(tc.RootDir, budget); bErr != nil {
+			log.Printf("[cloud-worker] tenant=%s budget save failed: %v", tenant.ID, bErr)
+		}
+
+		// 8. Refresh SQLite index.
 		if _, err := tc.Store.EnsureFresh(ctx, tc.Cfg); err != nil {
 			return err
 		}
 
-		// 5. Commit ONLY the curator delta under a curator:-prefixed commit.
-		summary = fmt.Sprintf("indexed %d notes, %d proposals created, %d stale, %d oversize",
-			report.IndexNotes, report.ProposalsCreated, report.StaleNotes, report.OversizeNotes)
-		if profileUpdated {
-			summary += ", profile updated"
-		}
-		commitSHA, err = gitCommitAll(ctx, tc.GitDir, tc.VaultDir, formatCuratorCommitMsg(summary))
+		// 9. Commit ONLY the curator delta under a single revertible curator:-prefixed commit.
+		summary = stats.summary(report)
+		commitSHA, err = gitCommitAll(ctx, tc.GitDir, tc.VaultDir, formatCuratorCommitMsg(stats.commitMessage(report)))
 		return err
 	})
 
@@ -497,12 +691,175 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 	run.FinishedAt = &fin
 	run.CommitSHA = commitSHA
 	run.NotesTouched = report.IndexNotes
-	run.ProposalsOpened = report.ProposalsCreated
+	run.ProposalsOpened = report.ProposalsCreated + stats.splitProposed
 	run.SummaryMD = summary
 	if err := p.store.FinishCuratorRun(finCtx, run); err != nil {
 		return err
 	}
 	return p.store.ClearTenantDirty(finCtx, tenant.ID, startedAt, fin)
+}
+
+const (
+	// DefaultMaxMonthlyCurationCalls caps per-tenant LLM curation calls per calendar month.
+	DefaultMaxMonthlyCurationCalls = 300
+	// DefaultMaxAdjudicationsPerRun caps conflict pairs adjudicated per nightly run.
+	DefaultMaxAdjudicationsPerRun = 6
+	maxDossierHubsPerRun          = 3
+	curationBudgetFile            = "curation_budget.json"
+)
+
+type hubPlan struct {
+	cand        curator.HubCandidate
+	baseSHA     string
+	currentAuto string
+	body        string
+	evidence    []curator.HubEvidence
+	newAuto     string
+}
+
+// curationBudget tracks LLM curation calls for the current UTC month. It lives in the
+// tenant root (next to index.db), never inside the git-tracked vault.
+type curationBudget struct {
+	Month string `json:"month"`
+	Calls int    `json:"calls"`
+}
+
+func loadCurationBudget(rootDir string, now time.Time) curationBudget {
+	month := now.UTC().Format("2006-01")
+	b := curationBudget{Month: month}
+	raw, err := os.ReadFile(filepath.Join(rootDir, curationBudgetFile))
+	if err != nil {
+		return b
+	}
+	var cur curationBudget
+	if json.Unmarshal(raw, &cur) == nil && cur.Month == month && cur.Calls >= 0 {
+		return cur
+	}
+	return b
+}
+
+func saveCurationBudget(rootDir string, b curationBudget) error {
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(rootDir, curationBudgetFile+".tmp")
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(rootDir, curationBudgetFile))
+}
+
+// allow reports whether one more LLM call fits the monthly cap (limit < 0 disables AI curation).
+func (b *curationBudget) allow(limit int) bool { return limit >= 0 && b.Calls < limit }
+func (b *curationBudget) charge()              { b.Calls++ }
+
+type curateStats struct {
+	archivedLines  int
+	archivedNotes  []string
+	flagged        int
+	guarded        int
+	staleSkipped   int
+	budgetSkipped  int
+	splitNotes     []string
+	splitArchived  int
+	splitProposed  int
+	profileUpdated bool
+	dossiers       []string
+}
+
+func (s curateStats) summary(r curator.CurateReport) string {
+	parts := []string{fmt.Sprintf("indexed %d notes, %d proposals created, %d stale, %d oversize",
+		r.IndexNotes, r.ProposalsCreated, r.StaleNotes, r.OversizeNotes)}
+	if len(s.splitNotes) > 0 {
+		parts = append(parts, fmt.Sprintf("%d notes split", len(s.splitNotes)))
+	}
+	if s.archivedLines > 0 {
+		parts = append(parts, fmt.Sprintf("%d stale lines archived", s.archivedLines))
+	}
+	if s.flagged > 0 {
+		parts = append(parts, fmt.Sprintf("%d conflicts flagged", s.flagged))
+	}
+	if s.profileUpdated {
+		parts = append(parts, "profile updated")
+	}
+	if len(s.dossiers) > 0 {
+		parts = append(parts, fmt.Sprintf("%d dossiers updated", len(s.dossiers)))
+	}
+	if s.budgetSkipped > 0 {
+		parts = append(parts, fmt.Sprintf("%d AI steps skipped (monthly budget)", s.budgetSkipped))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// commitMessage is the human-readable curator: commit (subject + per-operation body) that
+// Studio shows next to the 1-click Undo.
+func (s curateStats) commitMessage(r curator.CurateReport) string {
+	var subj []string
+	if len(s.splitNotes) > 0 {
+		subj = append(subj, plural(len(s.splitNotes), "note split", "notes split"))
+	}
+	if s.archivedLines > 0 {
+		subj = append(subj, plural(s.archivedLines, "stale line archived", "stale lines archived"))
+	}
+	if len(s.dossiers) > 0 || s.profileUpdated {
+		n := len(s.dossiers)
+		if s.profileUpdated {
+			n++
+		}
+		subj = append(subj, plural(n, "dossier updated", "dossiers updated"))
+	}
+	if len(subj) == 0 {
+		subj = append(subj, "nightly pass")
+	}
+	var b strings.Builder
+	b.WriteString("curator: " + strings.Join(subj, ", ") + "\n\n")
+	if len(s.splitNotes) > 0 {
+		fmt.Fprintf(&b, "Split (lossless, %d superseded lines archived): %s\n", s.splitArchived, strings.Join(s.splitNotes, ", "))
+	}
+	if s.archivedLines > 0 {
+		fmt.Fprintf(&b, "Archived stale lines verbatim to archive/ from: %s\n", strings.Join(s.archivedNotes, ", "))
+	}
+	if s.profileUpdated {
+		b.WriteString("Profile: persona/profile.md auto section refreshed\n")
+	}
+	if len(s.dossiers) > 0 {
+		fmt.Fprintf(&b, "Dossiers: %s\n", strings.Join(s.dossiers, ", "))
+	}
+	if s.flagged > 0 {
+		fmt.Fprintf(&b, "Conflicts left for review: %d\n", s.flagged)
+	}
+	fmt.Fprintf(&b, "Index: %d notes, %d proposals created, %d stale, %d oversize\n", r.IndexNotes, r.ProposalsCreated, r.StaleNotes, r.OversizeNotes)
+	if s.budgetSkipped > 0 {
+		fmt.Fprintf(&b, "AI steps skipped by the monthly budget: %d\n", s.budgetSkipped)
+	}
+	b.WriteString("Undo: git revert this commit")
+	return b.String()
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+func appendUnique(list []string, v string) []string {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
+}
+
+// noteSHAMatches reports whether the vault note still has the given SHA-256 (empty = skip).
+func noteSHAMatches(vaultDir, rel, want string) bool {
+	if want == "" {
+		return true
+	}
+	raw, err := readRegularFileIfExists(filepath.Join(vaultDir, filepath.FromSlash(rel)))
+	return err == nil && raw != nil && sha256Hex(raw) == want
 }
 
 func readRegularFileIfExists(abs string) ([]byte, error) {

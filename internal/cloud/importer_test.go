@@ -19,11 +19,11 @@ import (
 )
 
 type zipTestEntry struct {
-	Name    string
-	Body    []byte
-	Mode    fs.FileMode
-	Method  uint16
-	NoMode  bool
+	Name   string
+	Body   []byte
+	Mode   fs.FileMode
+	Method uint16
+	NoMode bool
 }
 
 func buildTestZIP(t *testing.T, entries []zipTestEntry) []byte {
@@ -199,7 +199,7 @@ func TestImportObsidianZIPEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read alpha note: %v", err)
 	}
-	if !strings.Contains(string(alphaBytes), "status: active") || !strings.Contains(string(alphaBytes), "Ship cold-start import.") {
+	if !strings.Contains(string(alphaBytes), "status: active") || !strings.Contains(string(alphaBytes), "trust: imported") || !strings.Contains(string(alphaBytes), "Ship cold-start import.") {
 		t.Fatalf("unexpected alpha note content:\n%s", string(alphaBytes))
 	}
 
@@ -208,13 +208,15 @@ func TestImportObsidianZIPEndToEnd(t *testing.T) {
 		t.Fatalf("expected binary file not to be imported")
 	}
 
-	// Verify single atomic git commit with expected message.
-	logOut, err := runGit(ctx, gitDir, vaultDir, "log", "-n", "1", "--format=%s")
+	// Verify the atomic import commit, followed by the single profile bootstrap commit
+	// (Stage 0 import never shares a commit with the bootstrap, so each is undoable alone).
+	logOut, err := runGit(ctx, gitDir, vaultDir, "log", "-n", "2", "--format=%s")
 	if err != nil {
 		t.Fatalf("git log: %v", err)
 	}
-	if got := strings.TrimSpace(logOut); got != "import: obsidian_zip (2 notes)" {
-		t.Fatalf("unexpected git commit message: %q", got)
+	subjects := strings.Split(strings.TrimSpace(logOut), "\n")
+	if len(subjects) != 2 || subjects[1] != "import: obsidian_zip (2 notes)" || !strings.HasPrefix(subjects[0], "import-distill: obsidian_zip profile bootstrap") {
+		t.Fatalf("unexpected git commit messages: %q", subjects)
 	}
 
 	// Verify async embed job was queued by OnTenantMutated.
@@ -390,7 +392,7 @@ func TestImportChatGPTAndClaudeStreamingAndRedaction(t *testing.T) {
 	}
 
 	_, vaultDir, _, _, _ := tm.tenantDirs(tenant.ID)
-	gptPath := filepath.Join(vaultDir, "imported/chatgpt/2025-12/api-key-architecture.md")
+	gptPath := filepath.Join(vaultDir, "imported/raw/chatgpt/2025-12/api-key-architecture.md")
 	gptNote, err := os.ReadFile(gptPath)
 	if err != nil {
 		t.Fatalf("read chatgpt note: %v", err)
@@ -402,7 +404,7 @@ func TestImportChatGPTAndClaudeStreamingAndRedaction(t *testing.T) {
 	if strings.Contains(gptText, "ABANDONED BRANCH") {
 		t.Fatalf("abandoned ChatGPT branch should not be included:\n%s", gptText)
 	}
-	if !strings.Contains(gptText, "[REDACTED]") || !strings.Contains(gptText, "architecture decision cleanly") {
+	if !strings.Contains(gptText, "[REDACTED_SECRET]") || !strings.Contains(gptText, "architecture decision cleanly") {
 		t.Fatalf("unexpected ChatGPT note content:\n%s", gptText)
 	}
 
@@ -453,12 +455,13 @@ func TestImportChatGPTAndClaudeStreamingAndRedaction(t *testing.T) {
 		t.Fatalf("unexpected claude import job: %+v", ijClaude)
 	}
 
-	claudePath := filepath.Join(vaultDir, "imported/claude/2026-11/postgres-migration-plan.md")
+	claudePath := filepath.Join(vaultDir, "imported/raw/claude/2026-11/postgres-migration-plan.md")
 	claudeNote, err := os.ReadFile(claudePath)
 	if err != nil {
 		t.Fatalf("read claude note: %v", err)
 	}
-	if !strings.Contains(string(claudeNote), "idempotent Postgres migrations") || !strings.Contains(string(claudeNote), "source: claude") {
+	if !strings.Contains(string(claudeNote), "idempotent Postgres migrations") || !strings.Contains(string(claudeNote), "source: claude") ||
+		!strings.Contains(string(claudeNote), "status: archived") || !strings.Contains(string(claudeNote), "trust: imported") {
 		t.Fatalf("unexpected claude note:\n%s", string(claudeNote))
 	}
 }

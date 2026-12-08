@@ -72,11 +72,11 @@ func (s StripeSubscriptionSnapshot) PriceID() string {
 }
 
 type BillingConfig struct {
-	Store                ControlPlaneStore
-	Sessions             *SessionManager
-	StripeSecretKey      string
-	StripeWebhookSecret  string
-	StripeAPIBase        string
+	Store                      ControlPlaneStore
+	Sessions                   *SessionManager
+	StripeSecretKey            string
+	StripeWebhookSecret        string
+	StripeAPIBase              string
 	DefaultPricePersonal       string
 	PricePersonalAnnual        string
 	PricePro                   string
@@ -88,9 +88,9 @@ type BillingConfig struct {
 	PolarAPIBase               string
 	PolarSandbox               bool
 	SuccessURL                 string
-	CancelURL            string
-	PortalReturnURL      string
-	HTTPClient           *http.Client
+	CancelURL                  string
+	PortalReturnURL            string
+	HTTPClient                 *http.Client
 	// FetchSubscription optionally overrides GET /v1/subscriptions/{id} (useful in offline tests).
 	FetchSubscription func(ctx context.Context, subID string) (StripeSubscriptionSnapshot, error)
 	// Stub replaces every Stripe call with local simulated checkout/portal pages
@@ -100,11 +100,11 @@ type BillingConfig struct {
 }
 
 type BillingService struct {
-	store                ControlPlaneStore
-	sessions             *SessionManager
-	secretKey            string
-	webhookSecret        string
-	apiBase              string
+	store                      ControlPlaneStore
+	sessions                   *SessionManager
+	secretKey                  string
+	webhookSecret              string
+	apiBase                    string
 	defaultPricePersonal       string
 	pricePersonalAnnual        string
 	pricePro                   string
@@ -115,12 +115,12 @@ type BillingService struct {
 	polarProductPro            string
 	polarAPIBase               string
 	successURL                 string
-	cancelURL            string
-	portalReturnURL      string
-	httpClient           *http.Client
-	fetchSubscription    func(ctx context.Context, subID string) (StripeSubscriptionSnapshot, error)
-	stub                 *billingStub
-	now                  func() time.Time
+	cancelURL                  string
+	portalReturnURL            string
+	httpClient                 *http.Client
+	fetchSubscription          func(ctx context.Context, subID string) (StripeSubscriptionSnapshot, error)
+	stub                       *billingStub
+	now                        func() time.Time
 }
 
 func NewBillingService(cfg BillingConfig) (*BillingService, error) {
@@ -148,11 +148,11 @@ func NewBillingService(cfg BillingConfig) (*BillingService, error) {
 		nowFn = time.Now
 	}
 	b := &BillingService{
-		store:                cfg.Store,
-		sessions:             cfg.Sessions,
-		secretKey:            strings.TrimSpace(cfg.StripeSecretKey),
-		webhookSecret:        strings.TrimSpace(cfg.StripeWebhookSecret),
-		apiBase:              apiBase,
+		store:                      cfg.Store,
+		sessions:                   cfg.Sessions,
+		secretKey:                  strings.TrimSpace(cfg.StripeSecretKey),
+		webhookSecret:              strings.TrimSpace(cfg.StripeWebhookSecret),
+		apiBase:                    apiBase,
 		defaultPricePersonal:       strings.TrimSpace(cfg.DefaultPricePersonal),
 		pricePersonalAnnual:        strings.TrimSpace(cfg.PricePersonalAnnual),
 		pricePro:                   strings.TrimSpace(cfg.PricePro),
@@ -163,11 +163,11 @@ func NewBillingService(cfg BillingConfig) (*BillingService, error) {
 		polarProductPro:            strings.TrimSpace(cfg.PolarProductPro),
 		polarAPIBase:               polarAPIBase,
 		successURL:                 nonEmpty(cfg.SuccessURL, "https://app.memtwig.com/billing?status=success"),
-		cancelURL:            nonEmpty(cfg.CancelURL, "https://app.memtwig.com/billing?status=cancel"),
-		portalReturnURL:      nonEmpty(cfg.PortalReturnURL, "https://app.memtwig.com/billing"),
-		httpClient:           client,
-		fetchSubscription:    cfg.FetchSubscription,
-		now:                  nowFn,
+		cancelURL:                  nonEmpty(cfg.CancelURL, "https://app.memtwig.com/billing?status=cancel"),
+		portalReturnURL:            nonEmpty(cfg.PortalReturnURL, "https://app.memtwig.com/billing"),
+		httpClient:                 client,
+		fetchSubscription:          cfg.FetchSubscription,
+		now:                        nowFn,
 	}
 	if cfg.Stub {
 		b.enableStub()
