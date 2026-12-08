@@ -716,6 +716,10 @@ func TestOAuth21FullFlowAndSecurity(t *testing.T) {
 	}
 	loc, _ := url.Parse(rec.Header().Get("Location"))
 	authCode := loc.Query().Get("code")
+	// RFC 9207: the authorization response names its issuer.
+	if iss := loc.Query().Get("iss"); iss != "https://mcp.memtwig.com" {
+		t.Fatalf("expected iss=https://mcp.memtwig.com in redirect, got %q", iss)
+	}
 
 	// Trial must still be pending BEFORE token exchange
 	beforeTok, _ := st.store.GetTenantByID(ctx, tenant.ID)
@@ -796,18 +800,23 @@ func TestOAuth21FullFlowAndSecurity(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &tokResp2)
 	rt2 := tokResp2.RefreshToken
 
-	// Parallel refresh within 15s grace window returns 409 WITHOUT revoking family (Ugo M3)
+	// Parallel refresh within the 30s grace window replays the same pair (idempotent 200)
+	// WITHOUT revoking the family (Ugo M3 + consumer resilience).
 	st.now = st.now.Add(5 * time.Second)
 	graceReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(refForm.Encode()))
 	graceReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	st.server.ServeHTTP(rec, graceReq)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("expected 409 in grace window, got %d %s", rec.Code, rec.Body.String())
+	var graceResp struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &graceResp)
+	if rec.Code != http.StatusOK || graceResp.RefreshToken != rt2 {
+		t.Fatalf("expected idempotent 200 replay of rt2 in grace window, got %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Advance past 15s grace window -> replaying rt1 triggers family revocation!
-	st.now = st.now.Add(20 * time.Second)
+	// Advance past the 30s grace window -> replaying rt1 triggers family revocation!
+	st.now = st.now.Add(30 * time.Second)
 	reuseReq := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(refForm.Encode()))
 	reuseReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()

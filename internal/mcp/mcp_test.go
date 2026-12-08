@@ -318,7 +318,7 @@ func TestMCPProfilesAndProtocolNegotiation(t *testing.T) {
 		t.Fatalf("local profile instructions should keep CLI commands: %s", rLocal.Result.Instructions)
 	}
 
-	// Cloud profile strips CLI commands and negotiates 2025-03-26.
+	// Cloud profile strips CLI commands and echoes the supported 2025-03-26 revision.
 	cloudSrv := &mcp.Server{Cfg: config.Default(), Version: "1.7.1-test", Profile: mcp.ProfileCloud}
 	rawCloud, isNotif, err := cloudSrv.HandleMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`))
 	if err != nil || isNotif {
@@ -328,15 +328,16 @@ func TestMCPProfilesAndProtocolNegotiation(t *testing.T) {
 	if err := json.Unmarshal(rawCloud, &rCloud); err != nil {
 		t.Fatal(err)
 	}
-	if rCloud.Result.ProtocolVersion != mcp.ProtocolVersionLatest {
-		t.Fatalf("expected protocolVersion %q, got %q", mcp.ProtocolVersionLatest, rCloud.Result.ProtocolVersion)
+	if rCloud.Result.ProtocolVersion != mcp.ProtocolVersionDefault {
+		t.Fatalf("expected protocolVersion %q, got %q", mcp.ProtocolVersionDefault, rCloud.Result.ProtocolVersion)
 	}
 	for _, forbidden := range []string{"memtwig curate", "memtwig split"} {
 		if strings.Contains(strings.ToLower(rCloud.Result.Instructions), forbidden) {
 			t.Fatalf("cloud profile instructions must not contain %q: %s", forbidden, rCloud.Result.Instructions)
 		}
 	}
-	for _, required := range []string{"Second Brain", "memory_search", "memory_propose"} {
+	// Cloud instructions steer consumer hosts to the 5-tool surface.
+	for _, required := range []string{"Second Brain", "get_context", "search", "remember", "forget"} {
 		if !strings.Contains(rCloud.Result.Instructions, required) {
 			t.Fatalf("cloud profile instructions missing %q: %s", required, rCloud.Result.Instructions)
 		}
@@ -429,7 +430,8 @@ func TestMCPProfileInjectionAndResources(t *testing.T) {
 	if err := json.Unmarshal(rawList, &listResp); err != nil {
 		t.Fatal(err)
 	}
-	if len(listResp.Result.Resources) != 1 ||
+	// Cloud lists the profile first, then the two MCP Apps UI resources.
+	if len(listResp.Result.Resources) != 3 ||
 		listResp.Result.Resources[0].URI != mcp.ProfileResourceURI ||
 		listResp.Result.Resources[0].Name != "User Profile" ||
 		listResp.Result.Resources[0].MimeType != "text/markdown" {

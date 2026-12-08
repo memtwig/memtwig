@@ -67,6 +67,9 @@ func NewCloudServer(cfg ServerConfig) (*CloudServer, error) {
 	if cfg.Workers != nil {
 		mcpCfg.OnTenantMutated = cfg.Workers.OnTenantMutated
 	}
+	if cfg.Sessions != nil {
+		mcpCfg.AppBaseURL = cfg.Sessions.appBaseURL
+	}
 	mcpHandler, err := NewMCPHandler(mcpCfg)
 	if err != nil {
 		return nil, err
@@ -118,6 +121,8 @@ func (s *CloudServer) registerRoutes() {
 	s.mux.HandleFunc("/.well-known/oauth-protected-resource", s.oauth.HandleProtectedResourceMetadata)
 	s.mux.HandleFunc("/.well-known/oauth-protected-resource/mcp", s.oauth.HandleProtectedResourceMetadata)
 	s.mux.HandleFunc("/.well-known/oauth-authorization-server", s.oauth.HandleAuthServerMetadata)
+	// OIDC-style discovery alias: some connectors probe only this path.
+	s.mux.HandleFunc("/.well-known/openid-configuration", s.oauth.HandleAuthServerMetadata)
 	s.mux.HandleFunc("/.well-known/jwks.json", s.oauth.HandleJWKS)
 	s.mux.HandleFunc("/oauth/register", s.oauth.HandleRegister)
 	s.mux.HandleFunc("/oauth/authorize", s.oauth.HandleAuthorize)

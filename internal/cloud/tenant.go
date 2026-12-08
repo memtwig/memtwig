@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"container/list"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,19 +14,36 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/memtwig/memtwig/internal/config"
 	"github.com/memtwig/memtwig/internal/embed"
 	"github.com/memtwig/memtwig/internal/index"
+	"github.com/memtwig/memtwig/internal/mcp"
+)
+
+// SQLite DSN pragmas for the split per-tenant pool (modernc.org/sqlite, pure Go).
+// The write handle is the only writer (MaxOpenConns 1, BEGIN IMMEDIATE); the read-only
+// handle serves concurrent searches under the tenant read lock.
+const (
+	tenantWritePragmas = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)" +
+		"&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(500)&_pragma=journal_size_limit(8388608)" +
+		"&_pragma=cache_size(-2000)&_pragma=mmap_size(33554432)&_pragma=temp_store(MEMORY)&_txlock=immediate"
+	tenantReadPragmas = "mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)" +
+		"&_pragma=cache_size(-1000)&_pragma=mmap_size(33554432)&_pragma=temp_store(MEMORY)"
+	tenantReadMaxConns = 4
+	// snapshotMaxAge bounds a cached working snapshot: its windows (7-day decisions,
+	// handoff freshness) move with the clock even without writes.
+	snapshotMaxAge = 5 * time.Minute
 )
 
 const (
-	DefaultMaxOpenTenants  = 128
-	DefaultIdleTTL         = 15 * time.Minute
-	DefaultVaultName       = "personal"
-	DefaultMaxTenantBytes  = 100 * 1024 * 1024 // 100 MiB per tenant
+	DefaultMaxOpenTenants = 128
+	DefaultIdleTTL        = 15 * time.Minute
+	DefaultVaultName      = "personal"
+	DefaultMaxTenantBytes = 100 * 1024 * 1024 // 100 MiB per tenant
 )
 
 var (
@@ -63,6 +81,33 @@ type TenantContext struct {
 	DBPath   string
 	Cfg      *config.Config
 	Store    *index.Store
+	// IndexFresh is true when the caller may skip EnsureFresh (read path, clean index).
+	IndexFresh bool
+
+	entry *poolEntry
+	now   func() time.Time
+}
+
+// WorkingSnapshot returns the cached get_context snapshot, rebuilding it when stale.
+func (tc *TenantContext) WorkingSnapshot() string {
+	if tc == nil || tc.entry == nil {
+		if tc == nil {
+			return ""
+		}
+		return mcp.BuildWorkingSnapshot(tc.VaultDir, time.Now())
+	}
+	return tc.entry.cachedSnapshot(tc.now())
+}
+
+// ProfileSnippet returns the cached persona/profile.md (fallback SOUL.md) snippet.
+func (tc *TenantContext) ProfileSnippet() string {
+	if tc == nil {
+		return ""
+	}
+	if tc.entry == nil {
+		return loadTenantProfileSnippet(tc)
+	}
+	return tc.entry.cachedProfile(tc)
 }
 
 type poolEntry struct {
@@ -71,11 +116,60 @@ type poolEntry struct {
 	vaultDir     string
 	gitDir       string
 	dbPath       string
-	store        *index.Store
+	store        *index.Store // write handle (MaxOpenConns 1, _txlock=immediate)
+	readStore    *index.Store // read-only handle (mode=ro, MaxOpenConns 4); may equal store
 	lastUsed     time.Time
 	inUse        int
 	closeOnLeave bool
 	elem         *list.Element
+
+	// dirtyIndex is set by every exclusive (write) section and cleared after EnsureFresh,
+	// so clean reads skip the vault directory walk entirely.
+	dirtyIndex atomic.Bool
+
+	cacheMu       sync.Mutex
+	snapshot      string
+	snapshotAt    time.Time
+	snapshotValid bool
+	profile       string
+	profileValid  bool
+}
+
+func (e *poolEntry) invalidateCaches() {
+	e.cacheMu.Lock()
+	e.snapshotValid = false
+	e.profileValid = false
+	e.snapshot, e.profile = "", ""
+	e.cacheMu.Unlock()
+}
+
+func (e *poolEntry) cachedSnapshot(now time.Time) string {
+	e.cacheMu.Lock()
+	defer e.cacheMu.Unlock()
+	if e.snapshotValid && now.Sub(e.snapshotAt) < snapshotMaxAge && !now.Before(e.snapshotAt) {
+		return e.snapshot
+	}
+	e.snapshot = mcp.BuildWorkingSnapshot(e.vaultDir, now)
+	e.snapshotAt = now
+	e.snapshotValid = true
+	return e.snapshot
+}
+
+func (e *poolEntry) cachedProfile(tc *TenantContext) string {
+	e.cacheMu.Lock()
+	defer e.cacheMu.Unlock()
+	if !e.profileValid {
+		e.profile = loadTenantProfileSnippet(tc)
+		e.profileValid = true
+	}
+	return e.profile
+}
+
+// tenantLock is a per-tenant RWMutex with a reference count so idle entries can be pruned
+// without two goroutines ever holding different locks for the same tenant.
+type tenantLock struct {
+	rw   sync.RWMutex
+	refs int
 }
 
 // TenantManager manages isolated per-tenant vaults, SQLite WAL indexes, local git repos
@@ -91,7 +185,7 @@ type TenantManager struct {
 	closed bool
 	pool   map[string]*poolEntry
 	lru    *list.List // front = most recently used, back = least recently used
-	locks  map[string]*sync.Mutex
+	locks  map[string]*tenantLock
 }
 
 func NewTenantManager(cfg TenantManagerConfig) (*TenantManager, error) {
@@ -132,7 +226,7 @@ func NewTenantManager(cfg TenantManagerConfig) (*TenantManager, error) {
 		now:        nowFn,
 		pool:       make(map[string]*poolEntry),
 		lru:        list.New(),
-		locks:      make(map[string]*sync.Mutex),
+		locks:      make(map[string]*tenantLock),
 	}, nil
 }
 
@@ -159,7 +253,8 @@ func (m *TenantManager) tenantDirs(tenantID string) (rootDir, vaultDir, gitDir, 
 	return cleanRoot, vaultDir, gitDir, dbPath, nil
 }
 
-func (m *TenantManager) tenantLock(tenantID string) (*sync.Mutex, error) {
+// acquireLock returns the tenant's lock with its reference count raised; pair with releaseLock.
+func (m *TenantManager) acquireLock(tenantID string) (*tenantLock, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -167,10 +262,35 @@ func (m *TenantManager) tenantLock(tenantID string) (*sync.Mutex, error) {
 	}
 	lk, ok := m.locks[tenantID]
 	if !ok {
-		lk = &sync.Mutex{}
+		lk = &tenantLock{}
 		m.locks[tenantID] = lk
 	}
+	lk.refs++
 	return lk, nil
+}
+
+func (m *TenantManager) releaseLock(lk *tenantLock) {
+	m.mu.Lock()
+	lk.refs--
+	m.mu.Unlock()
+}
+
+// pruneLocksLocked drops lock entries nobody references for tenants with no pooled store.
+func (m *TenantManager) pruneLocksLocked() {
+	for id, lk := range m.locks {
+		if lk.refs == 0 {
+			if _, open := m.pool[id]; !open {
+				delete(m.locks, id)
+			}
+		}
+	}
+}
+
+// LockCount returns the number of tracked per-tenant lock entries (for tests and metrics).
+func (m *TenantManager) LockCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.locks)
 }
 
 func (m *TenantManager) buildTenantConfig(vaultDir string, readOnly bool) *config.Config {
@@ -200,36 +320,171 @@ func (m *TenantManager) EnsureTenant(ctx context.Context, tenantID string) error
 	})
 }
 
-// WithTenant acquires the per-tenant lock, opens or reuses the tenant's pooled SQLite store,
-// ensures the vault directory and isolated git repo exist, and runs fn.
+// WithTenant acquires the per-tenant write lock, opens or reuses the tenant's pooled SQLite
+// write store, ensures the vault directory and isolated git repo exist, and runs fn.
+// Every exclusive section marks the index dirty and drops the cached working snapshot,
+// since writes, imports, curation and git reverts all change the vault behind the index.
 func (m *TenantManager) WithTenant(ctx context.Context, tenantID string, opts TenantOptions, fn func(*TenantContext) error) error {
 	rootDir, vaultDir, gitDir, dbPath, err := m.tenantDirs(tenantID)
 	if err != nil {
 		return err
 	}
-	lk, err := m.tenantLock(tenantID)
+	lk, err := m.acquireLock(tenantID)
 	if err != nil {
 		return err
 	}
-	lk.Lock()
-	defer lk.Unlock()
+	defer m.releaseLock(lk)
+	lk.rw.Lock()
+	defer lk.rw.Unlock()
 
 	entry, err := m.acquireEntry(ctx, tenantID, rootDir, vaultDir, gitDir, dbPath)
 	if err != nil {
 		return err
 	}
 	defer m.releaseEntry(entry)
+	defer func() {
+		entry.dirtyIndex.Store(true)
+		entry.invalidateCaches()
+	}()
+	return fn(m.newTenantContext(entry, opts, entry.store, false))
+}
 
-	tc := &TenantContext{
-		TenantID: tenantID,
-		RootDir:  entry.rootDir,
-		VaultDir: entry.vaultDir,
-		GitDir:   entry.gitDir,
-		DBPath:   entry.dbPath,
-		Cfg:      m.buildTenantConfig(entry.vaultDir, opts.ReadOnly),
-		Store:    entry.store,
+// WithTenantRead runs fn under the tenant's shared read lock with the read-only SQLite handle.
+// When the index is dirty (or the tenant is not pooled yet) it first takes the write lock once,
+// refreshes the index with the write handle and runs fn there; afterwards reads are lock-shared
+// and skip EnsureFresh (TenantContext.IndexFresh=true). fn must not write to the vault.
+func (m *TenantManager) WithTenantRead(ctx context.Context, tenantID string, opts TenantOptions, fn func(*TenantContext) error) error {
+	rootDir, vaultDir, gitDir, dbPath, err := m.tenantDirs(tenantID)
+	if err != nil {
+		return err
 	}
-	return fn(tc)
+	lk, err := m.acquireLock(tenantID)
+	if err != nil {
+		return err
+	}
+	defer m.releaseLock(lk)
+
+	lk.rw.RLock()
+	if entry, ok := m.peekEntry(tenantID); ok {
+		if !entry.dirtyIndex.Load() {
+			defer lk.rw.RUnlock()
+			defer m.releaseEntry(entry)
+			return fn(m.newTenantContext(entry, opts, entry.readStore, true))
+		}
+		m.releaseEntry(entry)
+	}
+	lk.rw.RUnlock()
+
+	// Slow path: exclusive refresh, then serve this read with the fresh write handle.
+	lk.rw.Lock()
+	defer lk.rw.Unlock()
+	entry, err := m.acquireEntry(ctx, tenantID, rootDir, vaultDir, gitDir, dbPath)
+	if err != nil {
+		return err
+	}
+	defer m.releaseEntry(entry)
+	fresh := !entry.dirtyIndex.Load()
+	if !fresh {
+		cfg := m.buildTenantConfig(entry.vaultDir, true)
+		if _, ferr := entry.store.EnsureFresh(ctx, cfg); ferr == nil {
+			entry.dirtyIndex.Store(false)
+			fresh = true
+		}
+	}
+	return fn(m.newTenantContext(entry, opts, entry.store, fresh))
+}
+
+func (m *TenantManager) newTenantContext(entry *poolEntry, opts TenantOptions, st *index.Store, fresh bool) *TenantContext {
+	return &TenantContext{
+		TenantID:   entry.tenantID,
+		RootDir:    entry.rootDir,
+		VaultDir:   entry.vaultDir,
+		GitDir:     entry.gitDir,
+		DBPath:     entry.dbPath,
+		Cfg:        m.buildTenantConfig(entry.vaultDir, opts.ReadOnly),
+		Store:      st,
+		IndexFresh: fresh,
+		entry:      entry,
+		now:        m.now,
+	}
+}
+
+// MarkTenantDirty forces the next read to refresh the tenant index and snapshot
+// (for writers that bypass WithTenant).
+func (m *TenantManager) MarkTenantDirty(tenantID string) {
+	m.mu.Lock()
+	e, ok := m.pool[tenantID]
+	m.mu.Unlock()
+	if ok {
+		e.dirtyIndex.Store(true)
+		e.invalidateCaches()
+	}
+}
+
+// peekEntry pins an already pooled entry without opening anything.
+func (m *TenantManager) peekEntry(tenantID string) (*poolEntry, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, false
+	}
+	e, ok := m.pool[tenantID]
+	if !ok {
+		return nil, false
+	}
+	e.inUse++
+	e.lastUsed = m.now()
+	m.lru.MoveToFront(e.elem)
+	return e, true
+}
+
+// openTenantStores opens the write handle (schema via index.Open, then the tuned DSN)
+// and the read-only handle; the read handle falls back to the write one on failure.
+func openTenantStores(ctx context.Context, dbPath string) (*index.Store, *index.Store, error) {
+	st, err := index.Open(dbPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	_ = st.DB.Close()
+	writeDB, err := sql.Open("sqlite", dbPath+"?"+tenantWritePragmas)
+	if err != nil {
+		return nil, nil, err
+	}
+	writeDB.SetMaxOpenConns(1)
+	writeDB.SetMaxIdleConns(1)
+	if err := writeDB.PingContext(ctx); err != nil {
+		_ = writeDB.Close()
+		return nil, nil, err
+	}
+	writeStore := &index.Store{DB: writeDB, Path: dbPath}
+
+	readDB, err := sql.Open("sqlite", "file:"+dbPath+"?"+tenantReadPragmas)
+	if err == nil {
+		readDB.SetMaxOpenConns(tenantReadMaxConns)
+		readDB.SetMaxIdleConns(tenantReadMaxConns)
+		if err = readDB.PingContext(ctx); err != nil {
+			_ = readDB.Close()
+		}
+	}
+	if err != nil {
+		return writeStore, writeStore, nil
+	}
+	return writeStore, &index.Store{DB: readDB, Path: dbPath}, nil
+}
+
+// closeEntryStores truncates the WAL (so idle tenants do not carry WAL bytes against the
+// quota) and closes both handles.
+func closeEntryStores(e *poolEntry) error {
+	if e == nil || e.store == nil {
+		return nil
+	}
+	if e.readStore != nil && e.readStore != e.store {
+		_ = e.readStore.Close()
+	}
+	if e.store.DB != nil {
+		_, _ = e.store.DB.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	}
+	return e.store.Close()
 }
 
 func (m *TenantManager) acquireEntry(ctx context.Context, tenantID, rootDir, vaultDir, gitDir, dbPath string) (*poolEntry, error) {
@@ -256,37 +511,45 @@ func (m *TenantManager) acquireEntry(ctx context.Context, tenantID, rootDir, vau
 	if err := recoverInterruptedRevert(ctx, gitDir, vaultDir); err != nil {
 		return nil, err
 	}
-	st, err := index.Open(dbPath)
+	st, readSt, err := openTenantStores(ctx, dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("open tenant index: %w", err)
 	}
-	// Keep a single connection per tenant SQLite DB so PRAGMA busy_timeout applies consistently.
-	st.DB.SetMaxOpenConns(1)
-	_, _ = st.DB.ExecContext(ctx, `PRAGMA busy_timeout = 5000`)
 
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		_ = st.Close()
+		_ = closeEntryStores(&poolEntry{store: st, readStore: readSt})
 		return nil, ErrManagerClosed
 	}
-	e := &poolEntry{
-		tenantID: tenantID,
-		rootDir:  rootDir,
-		vaultDir: vaultDir,
-		gitDir:   gitDir,
-		dbPath:   dbPath,
-		store:    st,
-		lastUsed: m.now(),
-		inUse:    1,
+	if existing, ok := m.pool[tenantID]; ok {
+		// Another caller pooled this tenant while we were opening: keep theirs.
+		existing.inUse++
+		existing.lastUsed = m.now()
+		m.lru.MoveToFront(existing.elem)
+		m.mu.Unlock()
+		_ = closeEntryStores(&poolEntry{store: st, readStore: readSt})
+		return existing, nil
 	}
+	e := &poolEntry{
+		tenantID:  tenantID,
+		rootDir:   rootDir,
+		vaultDir:  vaultDir,
+		gitDir:    gitDir,
+		dbPath:    dbPath,
+		store:     st,
+		readStore: readSt,
+		lastUsed:  m.now(),
+		inUse:     1,
+	}
+	e.dirtyIndex.Store(true) // a freshly opened index may lag the vault
 	e.elem = m.lru.PushFront(e)
 	m.pool[tenantID] = e
 	toClose := m.evictLocked()
 	m.mu.Unlock()
 
 	for _, victim := range toClose {
-		_ = victim.store.Close()
+		_ = closeEntryStores(victim)
 	}
 	return e, nil
 }
@@ -303,17 +566,19 @@ func (m *TenantManager) releaseEntry(e *poolEntry) {
 	m.mu.Unlock()
 
 	for _, victim := range toClose {
-		_ = victim.store.Close()
+		_ = closeEntryStores(victim)
 	}
 }
 
-// EvictIdle closes pooled SQLite stores that have been idle longer than IdleTTL.
+// EvictIdle closes pooled SQLite stores that have been idle longer than IdleTTL
+// (checkpointing their WAL to zero bytes) and prunes unused per-tenant lock entries.
 func (m *TenantManager) EvictIdle() int {
 	m.mu.Lock()
 	toClose := m.evictLocked()
+	m.pruneLocksLocked()
 	m.mu.Unlock()
 	for _, victim := range toClose {
-		_ = victim.store.Close()
+		_ = closeEntryStores(victim)
 	}
 	return len(toClose)
 }
@@ -377,7 +642,7 @@ func (m *TenantManager) Close() error {
 
 	var firstErr error
 	for _, e := range toClose {
-		if err := e.store.Close(); err != nil && firstErr == nil {
+		if err := closeEntryStores(e); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
