@@ -23,6 +23,9 @@ type ServerConfig struct {
 	ActiveStubs    []string
 	Version        string
 	Now            func() time.Time
+	// MCPAllowedOriginHosts overrides DefaultMCPAllowedOriginHosts for the /mcp Origin check
+	// (empty = default list).
+	MCPAllowedOriginHosts []string
 }
 
 // CloudServer wires all Memtwig Cloud HTTP routes: MCP Streamable HTTP, OAuth 2.1,
@@ -63,6 +66,7 @@ func NewCloudServer(cfg ServerConfig) (*CloudServer, error) {
 		ProtectedResourceMetadataURL: cfg.OAuth.issuer + "/.well-known/oauth-protected-resource",
 		MaxTenantBytes:               cfg.MaxTenantBytes,
 		Now:                          cfg.Now,
+		AllowedOriginHosts:           cfg.MCPAllowedOriginHosts,
 	}
 	if cfg.Workers != nil {
 		mcpCfg.OnTenantMutated = cfg.Workers.OnTenantMutated

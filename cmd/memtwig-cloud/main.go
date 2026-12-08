@@ -64,6 +64,8 @@ func main() {
 	rpOrigins := splitCSV(envOr("MEMTWIG_CLOUD_RP_ORIGINS", appURL))
 	redirectFromHosts := splitCSV(os.Getenv("MEMTWIG_CLOUD_REDIRECT_FROM_HOSTS"))
 	allowedRedirectHosts := splitCSV(os.Getenv("MEMTWIG_CLOUD_ALLOWED_REDIRECT_HOSTS"))
+	// Hostnames accepted in the Origin header of /mcp requests (empty = built-in default list).
+	allowedMCPOriginHosts := splitCSV(os.Getenv("MEMTWIG_CLOUD_ALLOWED_MCP_ORIGIN_HOSTS"))
 	secureCookie := envBool("MEMTWIG_CLOUD_SECURE_COOKIE", true)
 
 	if err := validateAuthHostCoherence(issuer, appURL); err != nil {
@@ -258,6 +260,8 @@ func main() {
 		MaxImportBytes: maxImportBytes,
 		ActiveStubs:    stubFlags.Active(),
 		Version:        version,
+
+		MCPAllowedOriginHosts: allowedMCPOriginHosts,
 	})
 	if err != nil {
 		log.Fatalf("init cloud server: %v", err)
