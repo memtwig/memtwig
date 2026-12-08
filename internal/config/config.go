@@ -88,12 +88,22 @@ type EmbeddingsConfig struct {
 	Dimensions      int     `toml:"dimensions" json:"dimensions"`
 	TimeoutMS       int     `toml:"timeout_ms" json:"timeout_ms"`
 	CosineThreshold float64 `toml:"cosine_threshold" json:"cosine_threshold"`
+	// CompactVectors (optional, default false) stops writing the legacy float32
+	// chunks.embedding column: only SQ8 + RaBitQ codes are stored (~4x smaller DB).
+	// Keep false when other components read chunks.embedding directly.
+	CompactVectors bool `toml:"compact_vectors,omitempty" json:"compact_vectors,omitempty"`
 }
 
 type RetrievalConfig struct {
 	DefaultTopK     int `toml:"default_top_k" json:"default_top_k"`
 	MaxSnippetChars int `toml:"max_snippet_chars" json:"max_snippet_chars"`
 	RRFK            int `toml:"rrf_k" json:"rrf_k"`
+	// Fusion selects hybrid fusion: "cc" (calibrated convex combination, default) or "rrf".
+	Fusion string `toml:"fusion,omitempty" json:"fusion,omitempty"`
+	// GraphWeight scales the PPR graph signal in fusion (0 = default 0.15, <0 disables).
+	GraphWeight float64 `toml:"graph_weight,omitempty" json:"graph_weight,omitempty"`
+	// ChunkChars is the AST chunk target size (0 = default 1400).
+	ChunkChars int `toml:"chunk_chars,omitempty" json:"chunk_chars,omitempty"`
 }
 
 type VaultConfig struct {
