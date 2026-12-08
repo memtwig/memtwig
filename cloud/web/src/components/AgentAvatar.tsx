@@ -14,7 +14,7 @@ export function AgentAvatar({
   size = "sm",
   className,
 }: {
-  agent: AgentId;
+  agent: AgentId | "cursor";
   size?: keyof typeof SIZES;
   className?: string;
 }) {

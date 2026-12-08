@@ -15,7 +15,45 @@ const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").t
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+const escAttr = (s: string) => esc(s).replace(/"/g, "&quot;");
+
+/** `[YYYY-MM-DD · source] text` or `[YYYY-MM-DD HH:MM · source] text` (the memtwig dated-bullet convention). */
+const DATED_RE = /^\[(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s*·\s*([^\]]+)\]\s*(.*)$/;
+
+const SESSION_SELECTOR = "div[data-agent-session]";
+
+const isSession = (el: Element | null | undefined): boolean => !!el && el.matches(SESSION_SELECTOR);
+
+/** Plain (non-task) bullet lists and agent session cards serialize as adjacent `- ` lines. */
+const isBulletBlock = (el: Element | null | undefined) =>
+  !!el && (isSession(el) || (el.tagName === "UL" && el.getAttribute("data-type") !== "taskList"));
+
+/** Sources that represent the human rather than an agent. */
+export const isHumanSource = (source: string) => /^(you|user)$/i.test(source.trim());
+
+/** Each list item (or other block) inside a session card, as plain inline Markdown. */
+function sessionItems(card: Element, render: (el: Element) => string): string[] {
+  const items: string[] = [];
+  for (const child of Array.from(card.children)) {
+    const tag = child.tagName;
+    if (tag === "UL" || tag === "OL") {
+      for (const li of Array.from(child.children)) {
+        const text = clean(render(li));
+        if (text) items.push(text);
+      }
+    } else {
+      const text = clean(render(child));
+      if (text) items.push(text);
+    }
+  }
+  return items;
+}
+
 function blockLines(el: Element): { text: string; ai: boolean }[] {
+  if (isSession(el)) {
+    const ai = !isHumanSource(el.getAttribute("data-source") ?? "");
+    return sessionItems(el, (child) => child.textContent ?? "").map((text) => ({ text, ai }));
+  }
   const tag = el.tagName.toLowerCase();
   if (tag === "ul" || tag === "ol") {
     const task = el.getAttribute("data-type") === "taskList";
@@ -92,15 +130,37 @@ export function toMarkdown(title: string, html: string, metaHeader?: string): st
   if (metaHeader && metaHeader.trim()) {
     out.push(metaHeader.trim());
   }
+  let prev: Element | null = null;
   for (const el of Array.from(body.children)) {
     const tag = el.tagName;
+    const before: Element | null = prev;
+    prev = el;
+    if (isSession(el)) {
+      const date = (el.getAttribute("data-date") ?? "").trim();
+      const source = (el.getAttribute("data-source") ?? "").trim();
+      const items = sessionItems(el, inline);
+      if (!items.length) {
+        prev = before;
+        continue;
+      }
+      // A card split out of a contiguous bullet run stays tight against its neighbours, unless the
+      // source Markdown had a blank line there (recorded as data-gap-before / data-gap-after).
+      const tight =
+        isBulletBlock(before) &&
+        el.getAttribute("data-gap-before") !== "true" &&
+        !(isSession(before) && before!.getAttribute("data-gap-after") === "true");
+      if (!tight) out.push("");
+      for (const text of items) out.push(date && source ? `- [${date} · ${source}] ${text}` : `- ${text}`);
+      continue;
+    }
     if (tag === "H2" || tag === "H3") {
       out.push("", `${tag === "H2" ? "##" : "###"} ${clean(inline(el))}`);
     } else if (tag === "PRE") {
       out.push("", "```", (el.textContent ?? "").replace(/\n$/, ""), "```");
     } else if (tag === "UL" || tag === "OL") {
       const task = el.getAttribute("data-type") === "taskList";
-      out.push("");
+      const tight = tag === "UL" && !task && isSession(before) && before!.getAttribute("data-gap-after") !== "true";
+      if (!tight) out.push("");
       Array.from(el.children).forEach((li, i) => {
         const text = clean(inline(li));
         if (!text) return;
@@ -186,6 +246,9 @@ export function markdownBodyToHtml(md: string): string {
   const lines = md.replace(/\r\n/g, "\n").split("\n");
   const out: string[] = [];
   let i = 0;
+  // Output indexes of the most recent plain-bullet/card block and card, to detect blank-line gaps.
+  let lastBullet = -2;
+  let lastCard = -2;
 
   while (i < lines.length) {
     const line = lines[i];
@@ -244,12 +307,36 @@ export function markdownBodyToHtml(md: string): string {
     }
 
     if (/^[-*]\s+/.test(trimmed)) {
-      const items: string[] = [];
+      // Split the run into segments: consecutive bullets sharing the same `[date · source]` become one
+      // agent session card; unattributed bullets stay a regular list between cards.
+      type Segment = { key: string | null; date: string; source: string; items: string[] };
+      const segments: Segment[] = [];
       while (i < lines.length && /^[-*]\s+/.test(lines[i].trim()) && !/^[-*]\s+\[[ xX]\]\s+/.test(lines[i].trim())) {
-        items.push(`<li><p>${inlineMdToHtml(lines[i].trim().replace(/^[-*]\s+/, ""))}</p></li>`);
+        const text = lines[i].trim().replace(/^[-*]\s+/, "");
+        const dated = DATED_RE.exec(text);
+        const key = dated ? `${dated[1]}\u0000${dated[2].trim()}` : null;
+        const item = `<li><p>${inlineMdToHtml(dated ? dated[3] : text)}</p></li>`;
+        const last = segments[segments.length - 1];
+        if (last && last.key === key) last.items.push(item);
+        else segments.push({ key, date: dated?.[1] ?? "", source: dated?.[2].trim() ?? "", items: [item] });
         i++;
       }
-      out.push(`<ul>${items.join("")}</ul>`);
+      // A blank line between this run and a previous bullet block is remembered on the card so
+      // toMarkdown can restore it exactly.
+      const gap = lastBullet === out.length - 1;
+      segments.forEach((seg, n) => {
+        if (seg.key === null) {
+          if (n === 0 && gap && lastCard === out.length - 1) out[lastCard] = out[lastCard].replace("<div ", '<div data-gap-after="true" ');
+          out.push(`<ul>${seg.items.join("")}</ul>`);
+          return;
+        }
+        const gapBefore = n === 0 && gap ? ' data-gap-before="true"' : "";
+        out.push(
+          `<div data-agent-session="true" data-source="${escAttr(seg.source)}" data-date="${escAttr(seg.date)}"${gapBefore}><ul>${seg.items.join("")}</ul></div>`,
+        );
+        lastCard = out.length - 1;
+      });
+      lastBullet = out.length - 1;
       continue;
     }
 

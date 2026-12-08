@@ -41,6 +41,8 @@ export function NotePage({
 }) {
   const isAi = note.source !== "you";
   const words = React.useMemo(() => wordCount(note.content), [note.content]);
+  // Session cards already name their author, so the top author chip would only repeat it.
+  const hasSessions = React.useMemo(() => note.content.includes("data-agent-session"), [note.content]);
   const localEditor = React.useRef<NoteEditorHandle | null>(null);
 
   const setEditor = React.useCallback(
@@ -75,7 +77,7 @@ export function NotePage({
       />
 
       <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-[0.8125rem] text-muted-foreground">
-        {isAi ? (
+        {hasSessions ? null : isAi ? (
           <span className="flex items-center gap-2">
             <AgentAvatar agent={note.source as Exclude<PortalNote["source"], "you">} size="sm" />
             <span className="text-ai">Saved by {AGENTS[note.source as keyof typeof AGENTS].name}</span>
@@ -87,7 +89,7 @@ export function NotePage({
             <span className="text-foreground/80">You</span>
           </span>
         )}
-        <span className="tabular">{note.updatedLabel}</span>
+        {(!hasSessions || note.updatedLabel) && <span className="tabular">{note.updatedLabel}</span>}
         <span className="tabular">{words} words</span>
       </div>
 

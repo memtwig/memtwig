@@ -7,6 +7,7 @@ import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { CheckSquare, Code, TextB, TextHTwo, TextItalic, TextStrikethrough } from "@phosphor-icons/react";
+import { AgentSession } from "@/components/AgentSession";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { MEETING_TEMPLATE_HTML } from "@/lib/portal-types";
@@ -144,6 +145,7 @@ export function NoteEditor({
       }),
       TaskList,
       TaskItem.configure({ nested: true }),
+      AgentSession,
       Authorship,
       Placeholder.configure({
         showOnlyCurrent: true,

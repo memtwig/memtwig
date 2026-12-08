@@ -303,6 +303,65 @@ body {
 .note-editor .tiptap li::marker {
   color: var(--faint);
 }
+/* Agent session cards: a run of `- [date · source]` bullets rendered as one glass card. */
+.note-editor .tiptap .agent-session {
+  --session-bg: rgb(255 255 255 / 0.78);
+  --session-border: rgb(23 25 24 / 0.08);
+  --session-hairline: rgb(23 25 24 / 0.07);
+  --session-shadow: 0 1px 1px rgb(23 25 24 / 0.03), 0 6px 18px -8px rgb(23 25 24 / 0.1);
+  --session-pill: rgb(23 25 24 / 0.04);
+  margin: 1.1em 0;
+  border: 1px solid var(--session-border);
+  border-radius: 10px;
+  background: var(--session-bg);
+  box-shadow: var(--session-shadow);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  backdrop-filter: blur(14px) saturate(1.1);
+}
+.dark .note-editor .tiptap .agent-session {
+  --session-bg: rgb(16 25 21 / 0.72);
+  --session-border: rgb(185 235 205 / 0.09);
+  --session-hairline: rgb(185 235 205 / 0.07);
+  --session-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  --session-pill: rgb(255 255 255 / 0.05);
+}
+.note-editor .tiptap .node-agentSession + .node-agentSession .agent-session {
+  margin-top: 0.75em;
+}
+.note-editor .tiptap .agent-session__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.8rem 0.5rem 0.7rem;
+  border-bottom: 1px solid var(--session-hairline);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+.note-editor .tiptap .agent-session__date {
+  flex-shrink: 0;
+  border-radius: 999px;
+  padding: 0.0625rem 0.55rem;
+  background: var(--session-pill);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  letter-spacing: 0.005em;
+}
+.note-editor .tiptap .agent-session__body {
+  padding: 0.6rem 0.95rem 0.7rem;
+}
+.note-editor .tiptap .agent-session__body > * {
+  margin: 0;
+}
+.note-editor .tiptap .agent-session__body > * + * {
+  margin-top: 0.5em;
+}
+.note-editor .tiptap .agent-session__body li + li {
+  margin-top: 0.4em;
+}
+.note-editor .tiptap .agent-session__body li::marker {
+  color: color-mix(in oklab, var(--faint) 75%, transparent);
+}
 .note-editor .tiptap ul[data-type="taskList"] {
   list-style: none;
   padding-left: 0;
