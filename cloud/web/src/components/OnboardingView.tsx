@@ -26,7 +26,7 @@ import {
   type NoteSummary,
   type PasteSource,
 } from "@/lib/api";
-import { APP_INSTRUCTIONS } from "@/lib/app-instructions";
+import { APP_INSTRUCTIONS, INSTRUCTIONS_SETTINGS_URLS } from "@/lib/app-instructions";
 import { importStatusLabel, isArchiveOrJson, useImportJob } from "@/lib/useImport";
 import { cn } from "@/lib/utils";
 
@@ -81,6 +81,8 @@ function buildClients(mcpUrl: string): Array<{
   openLabel?: string;
   /** Where the paste-ready APP_INSTRUCTIONS go so the assistant uses memtwig without @-mentions. */
   instructionsWhere: string;
+  /** Settings page opened by "Copy & open settings" (documented URLs only, see app-instructions.ts). */
+  instructionsUrl?: string;
 }> {
   return [
     {
@@ -89,7 +91,8 @@ function buildClients(mcpUrl: string): Array<{
       agentId: "claude",
       value: mcpUrl,
       where: "Customize → Connectors → Add custom connector · set tools to Always allow",
-      instructionsWhere: 'Settings → Profile → "What personal preferences should Claude consider in responses?"',
+      instructionsWhere: "Settings → Your Claude → Instructions",
+      instructionsUrl: INSTRUCTIONS_SETTINGS_URLS.claude,
       copyLabel: "Copy URL",
       openUrl: "https://claude.ai/customize/connectors",
       openLabel: "Open Claude Connectors",
@@ -101,6 +104,7 @@ function buildClients(mcpUrl: string): Array<{
       value: mcpUrl,
       where: "Apps → Create custom connector (or Settings → Apps & Connectors)",
       instructionsWhere: "Settings → Personalization → Custom instructions",
+      instructionsUrl: INSTRUCTIONS_SETTINGS_URLS.chatgpt,
       copyLabel: "Copy URL",
       openUrl: "https://chatgpt.com/apps",
       openLabel: "Open ChatGPT Apps",
@@ -111,7 +115,8 @@ function buildClients(mcpUrl: string): Array<{
       agentId: "gemini",
       value: mcpUrl,
       where: "Connected apps → Add MCP server",
-      instructionsWhere: "Settings → Saved info (gemini.google.com/saved-info)",
+      instructionsWhere: "Settings → Personal context → Your instructions for Gemini",
+      instructionsUrl: INSTRUCTIONS_SETTINGS_URLS.gemini,
       copyLabel: "Copy URL",
       openUrl: "https://gemini.google.com/apps",
       openLabel: "Open Gemini Apps",
@@ -980,26 +985,42 @@ export function OnboardingView({
 
                 {/* Paste-once custom instructions: memtwig becomes the default memory, no @-mentions */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs font-medium text-foreground">Make it automatic</span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void copyText(APP_INSTRUCTIONS, "instructions", "Instructions copied")}
-                      className="h-7 gap-1.5 rounded-md px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
-                    >
-                      {copiedKey === "instructions" ? <Check className="size-3.5 text-brand" /> : <Copy className="size-3.5" />}
-                      <span>{copiedKey === "instructions" ? "Copied" : "Copy instructions"}</span>
-                    </Button>
-                  </div>
+                  <span className="block text-xs font-medium text-foreground">Make it automatic</span>
                   <p className="text-xs text-muted-foreground">
-                    Paste this once into {activeClient.label}&apos;s instructions so it loads, searches and saves memory in memtwig on its own, without you tagging it in every chat.
+                    Paste once into {activeClient.label}&apos;s instructions so it loads, searches and saves memory in memtwig on its own, without you tagging it in every chat.
                   </p>
-                  <pre className="max-h-44 overflow-auto rounded-lg border border-black/[0.08] bg-[#f4f4f3] px-3.5 py-3 font-mono text-[0.75rem] leading-relaxed whitespace-pre-wrap text-foreground dark:border-white/[0.08] dark:bg-[#16161a]">
-                    {APP_INSTRUCTIONS}
-                  </pre>
-                  <p className="text-xs text-muted-foreground">{activeClient.instructionsWhere}</p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      const url = activeClient.instructionsUrl;
+                      void copyText(
+                        APP_INSTRUCTIONS,
+                        "instructions",
+                        url ? `Copied. Paste it in ${activeClient.instructionsWhere}` : "Instructions copied",
+                      ).finally(() => {
+                        if (url) window.open(url, "_blank", "noopener,noreferrer");
+                      });
+                    }}
+                    className="h-9 w-full gap-1.5 rounded-md text-[0.8125rem] sm:w-auto"
+                  >
+                    {copiedKey === "instructions" ? <Check className="size-4 text-brand" /> : <Copy className="size-4" />}
+                    <span>
+                      {copiedKey === "instructions"
+                        ? "Copied"
+                        : activeClient.instructionsUrl
+                          ? `Copy & open ${activeClient.label} settings`
+                          : "Copy instructions"}
+                    </span>
+                    {activeClient.instructionsUrl && <ArrowUpRight className="size-3.5" />}
+                  </Button>
+                  <p className="text-xs text-muted-foreground">Paste it in {activeClient.instructionsWhere}.</p>
+                  <details className="text-xs text-muted-foreground">
+                    <summary className="cursor-pointer select-none hover:text-foreground">See the text</summary>
+                    <pre className="mt-2 max-h-44 overflow-auto rounded-lg border border-black/[0.08] bg-[#f4f4f3] px-3.5 py-3 font-mono text-[0.75rem] leading-relaxed whitespace-pre-wrap text-foreground dark:border-white/[0.08] dark:bg-[#16161a]">
+                      {APP_INSTRUCTIONS}
+                    </pre>
+                  </details>
                 </div>
 
                 {/* Live OAuth status card */}

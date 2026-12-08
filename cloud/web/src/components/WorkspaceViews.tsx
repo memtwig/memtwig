@@ -506,7 +506,7 @@ export function ConnectView({
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          Paste this once into your AI app&apos;s instructions so it loads, searches and saves memory in memtwig on its own, without tagging it in every chat. Claude: Settings → Profile → personal preferences. ChatGPT: Settings → Personalization → Custom instructions. Gemini: Settings → Saved info.
+          Paste this once into your AI app&apos;s instructions so it loads, searches and saves memory in memtwig on its own, without tagging it in every chat. Claude: Settings → Your Claude → Instructions. ChatGPT: Settings → Personalization → Custom instructions. Gemini: Settings → Personal context → Your instructions for Gemini.
         </p>
         <pre className="glass overflow-x-auto rounded-xl px-4 py-3.5 font-mono text-[0.75rem] leading-relaxed whitespace-pre-wrap text-foreground">
           {APP_INSTRUCTIONS}

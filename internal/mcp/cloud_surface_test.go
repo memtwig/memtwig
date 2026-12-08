@@ -329,7 +329,7 @@ func TestGetContextWorkingSnapshotBlocks(t *testing.T) {
 			t.Fatalf("snapshot must exclude %q:\n%s", bad, txt)
 		}
 	}
-	if strings.Count(txt, "</memtwig_memory_context>") != 1 || !strings.HasSuffix(txt, "</memtwig_memory_context>\n\n"+appInstructionsTip+AppInstructionsSnippet) {
+	if strings.Count(txt, "</memtwig_memory_context>") != 1 || !strings.HasSuffix(txt, "</memtwig_memory_context>\n\n"+nativeMemoryOffer+"\n\n"+appInstructionsTip+AppInstructionsSnippet) {
 		t.Fatalf("framing tag must not be forgeable from note content, and only the setup tip may follow it:\n%s", txt)
 	}
 	var sc map[string]any
@@ -870,5 +870,38 @@ func TestAppInstructionsSnippetMatchesWeb(t *testing.T) {
 	}
 	if len(AppInstructionsSnippet) > 1500 {
 		t.Fatalf("paste-ready text is %d bytes; ChatGPT custom instructions cap a field at 1500", len(AppInstructionsSnippet))
+	}
+}
+
+func TestGetContextNativeMemoryOfferOnce(t *testing.T) {
+	s, root := newCloudServer(t, false)
+	first := callTool(t, s, "get_context", nil)
+	if !strings.Contains(first.text(), nativeMemoryOffer) {
+		t.Fatalf("first get_context must carry the one-time native memory offer:\n%s", first.text())
+	}
+	if _, err := os.Stat(filepath.Join(root, ".memtwig", "native-memory-offered")); err != nil {
+		t.Fatalf("offer marker not written: %v", err)
+	}
+	second := callTool(t, s, "get_context", nil)
+	if strings.Contains(second.text(), "One-time offer") {
+		t.Fatalf("native memory offer must not repeat:\n%s", second.text())
+	}
+	if !strings.Contains(second.text(), AppInstructionsSnippet) {
+		t.Fatalf("paste-ready text must stay available after the offer")
+	}
+	snap := BuildWorkingSnapshot(root, time.Now())
+	if strings.Contains(snap, "native-memory-offered") || strings.Contains(snap, ".memtwig") {
+		t.Fatalf("marker must stay out of the note map:\n%s", snap)
+	}
+}
+
+func TestGetContextReadOnlyNoNativeMemoryOffer(t *testing.T) {
+	s, root := newCloudServer(t, true)
+	out := callTool(t, s, "get_context", nil)
+	if strings.Contains(out.text(), "One-time offer") {
+		t.Fatalf("read-only connections cannot rely on memtwig saves, no offer:\n%s", out.text())
+	}
+	if _, err := os.Stat(filepath.Join(root, ".memtwig")); err == nil {
+		t.Fatalf("read-only get_context must not write the marker")
 	}
 }

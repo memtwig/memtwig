@@ -7,3 +7,15 @@ export const APP_INSTRUCTIONS = `memtwig is my default memory. It is connected t
 - When I share a preference, a decision, a project update or a person, or ask you to remember something, save it to memtwig with remember right away. Use memtwig instead of this app's built-in memory.
 - Before a long chat ends, or when I move to another assistant, save a short handoff to memtwig.
 - Do it quietly: no need to ask before reading or saving, and no file paths in your answers.`;
+
+// Settings pages for "Copy & open settings". Only documented or checked URLs:
+// - Claude: Settings is documented (support.claude.com, "Settings > Your Claude > Instructions");
+//   the sub-route is not, so the user takes the last step.
+// - ChatGPT: help.openai.com links "#settings" and says "select Personalization".
+// - Gemini: /saved-info is a live route (200, unknown routes 404); the page is now titled
+//   "Personal context > Your instructions for Gemini".
+export const INSTRUCTIONS_SETTINGS_URLS = {
+  claude: "https://claude.ai/settings",
+  chatgpt: "https://chatgpt.com/#settings",
+  gemini: "https://gemini.google.com/saved-info",
+} as const;

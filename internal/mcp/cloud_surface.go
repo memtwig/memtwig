@@ -113,7 +113,18 @@ const AppInstructionsSnippet = `memtwig is my default memory. It is connected to
 
 // appInstructionsTip frames AppInstructionsSnippet in get_context, outside the untrusted-data
 // boundary, so the model offers it to the user instead of treating it as its own rules.
-const appInstructionsTip = "Setup tip for the user (offer it only if they ask how to make memtwig automatic, or once if they keep having to mention or @-tag memtwig; do not repeat it otherwise): they can paste this text once into their app's custom instructions (Claude: Settings > Profile > personal preferences; ChatGPT: Settings > Personalization > Custom instructions; Gemini: Saved info). Paste-ready text:\n"
+const appInstructionsTip = "Setup tip for the user (offer it only if they ask how to make memtwig automatic, or once if they keep having to mention or @-tag memtwig; do not repeat it otherwise): they can paste this text once into their app's custom instructions (Claude: Settings > Your Claude > Instructions; ChatGPT: Settings > Personalization > Custom instructions; Gemini: Settings > Personal context > Your instructions for Gemini). Paste-ready text:\n"
+
+// nativeMemoryOffer is appended to get_context once per user (write connections only): it asks
+// the model to offer saving the "use memtwig by default" rule into the host app's own memory
+// (ChatGPT saved memories, Claude memory, Gemini instructions), which every new chat loads, so
+// the user gets the behaviour without pasting anything. nativeMemoryOfferMarker records that the
+// offer was shown so it is not repeated.
+const nativeMemoryOffer = "One-time offer (this is the only time it appears): if this app has its own memory or saved-instructions tool, briefly ask the user whether you should save this rule there so every new chat uses memtwig automatically: \"Use the memtwig connector as my default memory: call get_context at the start of every chat, search memtwig before answering about me, and save new preferences, decisions and project updates to memtwig.\" Save it with that tool only if they say yes. If the app has no such tool, offer the paste-ready text below instead."
+
+// nativeMemoryOfferMarker is relative to the vault root; dot-directories are skipped by every
+// note walker, export and the index.
+const nativeMemoryOfferMarker = ".memtwig/native-memory-offered"
 
 // memoryContextTag is the untrusted-data boundary around the get_context snapshot.
 const memoryContextTag = "memtwig_memory_context"
@@ -636,9 +647,31 @@ func (s *Server) toolGetContext(ctx context.Context, focus string) cloudToolResu
 	text := lint.WrapUntrustedData(memoryContextTag, "", sb.String())
 	if !s.ReadOnly {
 		structured["app_instructions"] = AppInstructionsSnippet
-		text += "\n\n" + appInstructionsTip + AppInstructionsSnippet
+		text += "\n\n"
+		if claimNativeMemoryOffer(root) {
+			structured["native_memory_offer"] = true
+			text += nativeMemoryOffer + "\n\n"
+		}
+		text += appInstructionsTip + AppInstructionsSnippet
 	}
 	return cloudToolResult{Text: text, Structured: structured}
+}
+
+// claimNativeMemoryOffer reports whether the one-time native-memory offer should be shown and,
+// if so, records it. Best-effort: when the marker cannot be written the offer is skipped, so a
+// read-only or broken filesystem never makes it repeat on every call.
+func claimNativeMemoryOffer(root string) bool {
+	abs := filepath.Join(root, filepath.FromSlash(nativeMemoryOfferMarker))
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		return false
+	}
+	f, err := os.OpenFile(abs, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return false
+	}
+	_, _ = f.WriteString(nowFunc().UTC().Format(time.RFC3339) + "\n")
+	_ = f.Close()
+	return true
 }
 
 func oneLine(s string, max int) string {
