@@ -49,6 +49,7 @@ var DefaultAllowedRedirectHosts = []string{
 	"oauth-redirect-sandbox.google.com",
 	"gemini.google.com",
 	"vertexaisearch.cloud.google.com",
+	"agent.meta.ai",
 	"localhost",
 	"127.0.0.1",
 	"::1",
