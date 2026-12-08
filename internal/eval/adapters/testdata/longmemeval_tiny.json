@@ -1,0 +1,649 @@
+[
+ {
+  "question_id": "q01",
+  "question_type": "single-session-user",
+  "question": "What breed is my dog Pepe?",
+  "answer": "x",
+  "question_date": "2023/06/01 (Thu) 10:00",
+  "haystack_session_ids": [
+   "q01_s0",
+   "q01_s1",
+   "q01_s2",
+   "q01_s3"
+  ],
+  "haystack_dates": [
+   "2023/05/10 (Wed) 09:00",
+   "2023/05/11 (Wed) 09:00",
+   "2023/05/12 (Wed) 09:00",
+   "2023/05/13 (Wed) 09:00"
+  ],
+  "haystack_sessions": [
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "Can you give me a recipe for tortellini in brodo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "My dog Pepe is a Lagotto Romagnolo, he loves truffle hunting.",
+     "has_answer": true
+    },
+    {
+     "role": "assistant",
+     "content": "Noted, thanks for sharing."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ]
+  ],
+  "answer_session_ids": [
+   "q01_s2"
+  ]
+ },
+ {
+  "question_id": "q02",
+  "question_type": "single-session-assistant",
+  "question": "Which bike shop in Bologna did you recommend?",
+  "answer": "x",
+  "question_date": "2023/06/01 (Thu) 10:00",
+  "haystack_session_ids": [
+   "q02_s0",
+   "q02_s1",
+   "q02_s2",
+   "q02_s3"
+  ],
+  "haystack_dates": [
+   "2023/05/10 (Wed) 09:00",
+   "2023/05/11 (Wed) 09:00",
+   "2023/05/12 (Wed) 09:00",
+   "2023/05/13 (Wed) 09:00"
+  ],
+  "haystack_sessions": [
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "Can you give me a recipe for tortellini in brodo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "I recommended Ciclofficina Navile in Bologna for your gravel bike service.",
+     "has_answer": true
+    },
+    {
+     "role": "assistant",
+     "content": "Noted, thanks for sharing."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ]
+  ],
+  "answer_session_ids": [
+   "q02_s2"
+  ]
+ },
+ {
+  "question_id": "q03",
+  "question_type": "temporal-reasoning",
+  "question": "When did I start learning the cello?",
+  "answer": "x",
+  "question_date": "2023/06/01 (Thu) 10:00",
+  "haystack_session_ids": [
+   "q03_s0",
+   "q03_s1",
+   "q03_s2",
+   "q03_s3"
+  ],
+  "haystack_dates": [
+   "2023/05/10 (Wed) 09:00",
+   "2023/05/11 (Wed) 09:00",
+   "2023/05/12 (Wed) 09:00",
+   "2023/05/13 (Wed) 09:00"
+  ],
+  "haystack_sessions": [
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "Can you give me a recipe for tortellini in brodo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "I started cello lessons with a teacher in Modena last March.",
+     "has_answer": true
+    },
+    {
+     "role": "assistant",
+     "content": "Noted, thanks for sharing."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ]
+  ],
+  "answer_session_ids": [
+   "q03_s2"
+  ]
+ },
+ {
+  "question_id": "q04",
+  "question_type": "knowledge-update",
+  "question": "Where do I work now?",
+  "answer": "x",
+  "question_date": "2023/06/01 (Thu) 10:00",
+  "haystack_session_ids": [
+   "q04_s0",
+   "q04_s1",
+   "q04_s2",
+   "q04_s3"
+  ],
+  "haystack_dates": [
+   "2023/05/10 (Wed) 09:00",
+   "2023/05/11 (Wed) 09:00",
+   "2023/05/12 (Wed) 09:00",
+   "2023/05/13 (Wed) 09:00"
+  ],
+  "haystack_sessions": [
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "Can you give me a recipe for tortellini in brodo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "Update: I left the bank and now work at a logistics startup in Parma.",
+     "has_answer": true
+    },
+    {
+     "role": "assistant",
+     "content": "Noted, thanks for sharing."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ]
+  ],
+  "answer_session_ids": [
+   "q04_s2"
+  ]
+ },
+ {
+  "question_id": "q05",
+  "question_type": "multi-session",
+  "question": "How many marathons have I run in total?",
+  "answer": "x",
+  "question_date": "2023/06/01 (Thu) 10:00",
+  "haystack_session_ids": [
+   "q05_s0",
+   "q05_s1",
+   "q05_s2",
+   "q05_s3"
+  ],
+  "haystack_dates": [
+   "2023/05/10 (Wed) 09:00",
+   "2023/05/11 (Wed) 09:00",
+   "2023/05/12 (Wed) 09:00",
+   "2023/05/13 (Wed) 09:00"
+  ],
+  "haystack_sessions": [
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "Can you give me a recipe for tortellini in brodo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "I just finished my third marathon, in Florence this time.",
+     "has_answer": true
+    },
+    {
+     "role": "assistant",
+     "content": "Noted, thanks for sharing."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ]
+  ],
+  "answer_session_ids": [
+   "q05_s2"
+  ]
+ },
+ {
+  "question_id": "q06",
+  "question_type": "single-session-preference",
+  "question": "What kind of coffee do I prefer?",
+  "answer": "x",
+  "question_date": "2023/06/01 (Thu) 10:00",
+  "haystack_session_ids": [
+   "q06_s0",
+   "q06_s1",
+   "q06_s2",
+   "q06_s3"
+  ],
+  "haystack_dates": [
+   "2023/05/10 (Wed) 09:00",
+   "2023/05/11 (Wed) 09:00",
+   "2023/05/12 (Wed) 09:00",
+   "2023/05/13 (Wed) 09:00"
+  ],
+  "haystack_sessions": [
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "Can you give me a recipe for tortellini in brodo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "I only drink espresso made with a moka pot, never capsules.",
+     "has_answer": true
+    },
+    {
+     "role": "assistant",
+     "content": "Noted, thanks for sharing."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ]
+  ],
+  "answer_session_ids": [
+   "q06_s2"
+  ]
+ },
+ {
+  "question_id": "q07",
+  "question_type": "single-session-user",
+  "question": "What is the name of my sister's bakery?",
+  "answer": "x",
+  "question_date": "2023/06/01 (Thu) 10:00",
+  "haystack_session_ids": [
+   "q07_s0",
+   "q07_s1",
+   "q07_s2",
+   "q07_s3"
+  ],
+  "haystack_dates": [
+   "2023/05/10 (Wed) 09:00",
+   "2023/05/11 (Wed) 09:00",
+   "2023/05/12 (Wed) 09:00",
+   "2023/05/13 (Wed) 09:00"
+  ],
+  "haystack_sessions": [
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "Can you give me a recipe for tortellini in brodo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "My sister opened a bakery called Forno della Luna in Reggio Emilia.",
+     "has_answer": true
+    },
+    {
+     "role": "assistant",
+     "content": "Noted, thanks for sharing."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ]
+  ],
+  "answer_session_ids": [
+   "q07_s2"
+  ]
+ },
+ {
+  "question_id": "q08",
+  "question_type": "temporal-reasoning",
+  "question": "When is my dentist appointment?",
+  "answer": "x",
+  "question_date": "2023/06/01 (Thu) 10:00",
+  "haystack_session_ids": [
+   "q08_s0",
+   "q08_s1",
+   "q08_s2",
+   "q08_s3"
+  ],
+  "haystack_dates": [
+   "2023/05/10 (Wed) 09:00",
+   "2023/05/11 (Wed) 09:00",
+   "2023/05/12 (Wed) 09:00",
+   "2023/05/13 (Wed) 09:00"
+  ],
+  "haystack_sessions": [
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "Can you give me a recipe for tortellini in brodo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "My dentist appointment at DentalCare is on the 14th at 9 am.",
+     "has_answer": true
+    },
+    {
+     "role": "assistant",
+     "content": "Noted, thanks for sharing."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ]
+  ],
+  "answer_session_ids": [
+   "q08_s2"
+  ]
+ },
+ {
+  "question_id": "q09",
+  "question_type": "knowledge-update",
+  "question": "Which phone do I use now?",
+  "answer": "x",
+  "question_date": "2023/06/01 (Thu) 10:00",
+  "haystack_session_ids": [
+   "q09_s0",
+   "q09_s1",
+   "q09_s2",
+   "q09_s3"
+  ],
+  "haystack_dates": [
+   "2023/05/10 (Wed) 09:00",
+   "2023/05/11 (Wed) 09:00",
+   "2023/05/12 (Wed) 09:00",
+   "2023/05/13 (Wed) 09:00"
+  ],
+  "haystack_sessions": [
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "Can you give me a recipe for tortellini in brodo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "I switched from an iPhone to a Pixel 9 last month.",
+     "has_answer": true
+    },
+    {
+     "role": "assistant",
+     "content": "Noted, thanks for sharing."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ]
+  ],
+  "answer_session_ids": [
+   "q09_s2"
+  ]
+ },
+ {
+  "question_id": "q10_abs",
+  "question_type": "single-session-user",
+  "question": "What is the name of my cat?",
+  "answer": "x",
+  "question_date": "2023/06/01 (Thu) 10:00",
+  "haystack_session_ids": [
+   "q10_abs_s0",
+   "q10_abs_s1",
+   "q10_abs_s2",
+   "q10_abs_s3"
+  ],
+  "haystack_dates": [
+   "2023/05/10 (Wed) 09:00",
+   "2023/05/11 (Wed) 09:00",
+   "2023/05/12 (Wed) 09:00",
+   "2023/05/13 (Wed) 09:00"
+  ],
+  "haystack_sessions": [
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "Can you give me a recipe for tortellini in brodo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "Explain how compound interest works for savings accounts."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ],
+   [
+    {
+     "role": "user",
+     "content": "We talked about weekend weather and maybe going to the beach."
+    },
+    {
+     "role": "assistant",
+     "content": "Here is some general information about that topic."
+    }
+   ]
+  ],
+  "answer_session_ids": []
+ }
+]
