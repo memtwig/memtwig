@@ -17,8 +17,8 @@ import (
 func TestCurateSemanticMockLLM(t *testing.T) {
 	tmp := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(tmp, "projects"), 0o755)
-	_ = os.WriteFile(filepath.Join(tmp, "projects", "acme-deploy.md"), []byte("---\nstatus: active\nupdated: 2026-11-20\n---\n# Acme Deploy\nRuns on Heroku.\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(tmp, "projects", "acme-infra.md"), []byte("---\nstatus: active\nupdated: 2026-11-23\n---\n# Acme Infra\nMigrated to Fly.io.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(tmp, "projects", "acme-deploy.md"), []byte("---\nstatus: active\nupdated: 2026-11-20\n---\n# Acme Deploy\nRuns on Heroku dynos in the EU region.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(tmp, "projects", "acme-infra.md"), []byte("---\nstatus: active\nupdated: 2026-11-23\n---\n# Acme Infra\nThe Acme deploy migrated from Heroku dynos to Fly.io in the EU region.\n"), 0o644)
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resp := map[string]any{

@@ -124,8 +124,8 @@ func TestSemanticCuratorEmitsExecutableInvalidate(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			tmp := t.TempDir()
-			writeTaintNote(t, tmp, "projects/acme-deploy.md", "---\nstatus: active\nupdated: 2026-11-20\n---\n# Acme Deploy\nRuns on Heroku.\n")
-			writeTaintNote(t, tmp, "projects/acme-infra.md", "---\nstatus: active\nupdated: 2026-11-23\n---\n# Acme Infra\nMigrated to Fly.io.\n")
+			writeTaintNote(t, tmp, "projects/acme-deploy.md", "---\nstatus: active\nupdated: 2026-11-20\n---\n# Acme Deploy\nRuns on Heroku dynos in the EU region.\n")
+			writeTaintNote(t, tmp, "projects/acme-infra.md", "---\nstatus: active\nupdated: 2026-11-23\n---\n# Acme Infra\nThe Acme deploy migrated from Heroku dynos to Fly.io in the EU region.\n")
 			ts := llmStub(t, map[string]any{"has_issue": true, "issue": "Heroku vs Fly.io", "suggestion": "archive Heroku line",
 				"target_note": "projects/acme-deploy.md", "superseded_needle": c.needle})
 			rep, err := curator.CurateSemantic(context.Background(), "acme", tmp, config.LLMConfig{Provider: "openai", Endpoint: ts.URL, Model: "m", TimeoutMS: 5000}, 4)
@@ -144,7 +144,7 @@ func TestSemanticCuratorEmitsExecutableInvalidate(t *testing.T) {
 			}
 			live, _ := os.ReadFile(filepath.Join(tmp, "projects", "acme-deploy.md"))
 			arch, _ := os.ReadFile(filepath.Join(tmp, "projects", "archive", "acme-deploy.md"))
-			if strings.Contains(string(live), "Runs on Heroku.") || !strings.Contains(string(arch), "Runs on Heroku.") {
+			if strings.Contains(string(live), "Runs on Heroku dynos") || !strings.Contains(string(arch), "Runs on Heroku dynos") {
 				t.Fatalf("approval must move the line to archive:\nlive=%s\narch=%s", live, arch)
 			}
 		})

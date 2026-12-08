@@ -1352,6 +1352,9 @@ func cmdCurate() *cobra.Command {
 	var markJudged bool
 	var printRoutine bool
 	var markPairs []string
+	var brief bool
+	var briefFull bool
+	var markBriefDone bool
 	cmd := &cobra.Command{
 		Use:   "curate",
 		Short: "Run deterministic curation, output --candidates for agent review, or run --llm",
@@ -1374,6 +1377,10 @@ func cmdCurate() *cobra.Command {
 				if av.FullAccess {
 					writable = append(writable, av)
 				}
+			}
+
+			if brief || markBriefDone {
+				return runCurateBrief(writable, effectiveDB, brief, briefFull, markBriefDone, asJSON)
 			}
 
 			if len(markPairs) > 0 {
@@ -1517,7 +1524,67 @@ func cmdCurate() *cobra.Command {
 	cmd.Flags().BoolVar(&markJudged, "mark-judged", false, "with --candidates, record returned pairs in .curator/judged_pairs.json")
 	cmd.Flags().StringSliceVar(&markPairs, "mark-pair", nil, "mark note pair \"noteA.md,noteB.md\" as judged without running curation")
 	cmd.Flags().BoolVar(&printRoutine, "print-routine", false, "print a copyable nightly curation prompt for agent schedulers")
+	cmd.Flags().BoolVar(&brief, "brief", false, "print the deterministic Sleep Packet (dirty delta, conflict clusters, decay, lint, drift, hygiene) since the last --mark-brief-done")
+	cmd.Flags().BoolVar(&briefFull, "full", false, "with --brief, ignore the watermark and scan every note")
+	cmd.Flags().BoolVar(&markBriefDone, "mark-brief-done", false, "record the current note hashes in .curator/brief_watermark.json (end of a nightly run)")
 	return cmd
+}
+
+// runCurateBrief implements `memtwig curate --brief [--json]` and `--mark-brief-done`.
+func runCurateBrief(writable []scope.ActiveVault, dbFile string, brief, full, markDone, asJSON bool) error {
+	if len(writable) == 0 {
+		return fmt.Errorf("no writable vault resolved")
+	}
+	var briefs []*curator.SleepBrief
+	for _, av := range writable {
+		root := config.ExpandHome(av.Config.Path)
+		if brief {
+			b, err := curator.BuildSleepBrief(av.Name, root, curator.BriefOptions{
+				DBPath:       dbFile,
+				Full:         full,
+				MaxNoteBytes: av.Config.MaxNoteBytes,
+			})
+			if err != nil {
+				return err
+			}
+			briefs = append(briefs, b)
+		}
+		if markDone {
+			w, err := curator.MarkBriefDone(av.Name, root, dbFile, time.Now())
+			if err != nil {
+				return err
+			}
+			if !asJSON || !brief {
+				fmt.Printf("[%s] brief watermark set at %s (%d notes)\n", av.Name, w.LastRun, len(w.Notes))
+			}
+		}
+	}
+	if !brief {
+		return nil
+	}
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if len(briefs) == 1 {
+			return enc.Encode(briefs[0])
+		}
+		return enc.Encode(briefs)
+	}
+	for _, b := range briefs {
+		fmt.Printf("[%s] clean=%v dirty=%d/%d conflicts=%d near_dups=%d consolidation=%d decay=%d rel_dates=%d broken_links=%d profile_refresh=%v proposals=%d oversize=%d unsynced=%d (%.1fms)\n",
+			b.Vault, b.Clean, b.Watermark.DirtyNotes, b.Watermark.TotalNotes, len(b.ConflictClusters), len(b.NearDuplicates),
+			len(b.ConsolidationClusters), len(b.DecayCandidates), len(b.RelativeDateLint), len(b.BrokenLinks),
+			b.ProfileDossierDrift.NeedsRefresh, b.Hygiene.OpenProposals, len(b.Hygiene.OversizeNotes), len(b.Hygiene.UnsyncedDecisions), b.ElapsedMs)
+		for _, c := range b.ConflictClusters {
+			for _, p := range c.Pairs {
+				fmt.Printf("  %s %.3f %s:%d <-> %s:%d %v\n", c.ID, p.Score, p.NoteA, p.LineA, p.NoteB, p.LineB, p.TriggerSignals)
+			}
+		}
+		for _, s := range b.NextSteps {
+			fmt.Printf("  next: %s\n", s)
+		}
+	}
+	return nil
 }
 
 func cmdDoctor() *cobra.Command {
