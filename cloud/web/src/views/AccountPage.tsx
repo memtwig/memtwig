@@ -355,6 +355,7 @@ function deviceLabel(): string {
 }
 
 function importJobSummary(j: ImportJob): string {
+  if (j.status === "ready_preview") return "Preview ready · distilling…";
   if (isImportActive(j)) return "Importing…";
   if (j.status === "failed") return j.error_message || "Failed";
   const n = j.notes_imported;
@@ -383,6 +384,10 @@ function Data() {
     } else {
       toast.error(job.error_message || "Import failed");
     }
+    void loadRecent();
+  }, () => {
+    toast.success("Profile and projects ready · full history still distilling");
+    void reloadNotes();
     void loadRecent();
   });
 

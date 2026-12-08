@@ -1,8 +1,8 @@
 import * as React from "react";
 
-import { api, errorMessage, isImportActive, type ImportJob } from "@/lib/api";
+import { api, errorMessage, isImportActive, isImportPreviewReady, type ImportJob } from "@/lib/api";
 
-export type ImportPhase = "idle" | "uploading" | "importing" | "done" | "failed";
+export type ImportPhase = "idle" | "uploading" | "importing" | "preview" | "done" | "failed";
 
 export type ImportState = {
   phase: ImportPhase;
@@ -25,6 +25,8 @@ export function importStatusLabel(s: ImportState): string {
       return "Uploading…";
     case "importing":
       return "Importing…";
+    case "preview":
+      return "Your Second Brain is ready to test · full history still distilling…";
     case "done": {
       const n = s.job?.notes_imported ?? 0;
       return `Ready — ${n} ${n === 1 ? "note" : "notes"} imported`;
@@ -37,11 +39,13 @@ export function importStatusLabel(s: ImportState): string {
 }
 
 /** Uploads a .zip / .json export and polls the import job until it settles. */
-export function useImportJob(onSettled?: (job: ImportJob) => void) {
+export function useImportJob(onSettled?: (job: ImportJob) => void, onPreview?: (job: ImportJob) => void) {
   const [state, setState] = React.useState<ImportState>(IDLE);
   const aliveRef = React.useRef(true);
   const settledRef = React.useRef(onSettled);
   settledRef.current = onSettled;
+  const previewRef = React.useRef(onPreview);
+  previewRef.current = onPreview;
 
   React.useEffect(() => {
     aliveRef.current = true;
@@ -56,11 +60,20 @@ export function useImportJob(onSettled?: (job: ImportJob) => void) {
       const accepted = await api.uploadImport(file, { target });
       if (!aliveRef.current) return;
       setState((s) => ({ ...s, phase: "importing" }));
+      let previewSent = false;
       for (let i = 0; i < MAX_POLLS && aliveRef.current; i++) {
         await new Promise((r) => window.setTimeout(r, i === 0 ? 600 : POLL_MS));
         if (!aliveRef.current) return;
         const job = await api.getImport(accepted.import_id);
         if (!aliveRef.current) return;
+        if (isImportPreviewReady(job)) {
+          setState((s) => ({ ...s, phase: "preview", job }));
+          if (!previewSent) {
+            previewSent = true;
+            previewRef.current?.(job);
+          }
+          continue;
+        }
         if (isImportActive(job)) {
           setState((s) => ({ ...s, phase: "importing", job }));
           continue;
@@ -80,6 +93,6 @@ export function useImportJob(onSettled?: (job: ImportJob) => void) {
   }, []);
 
   const reset = React.useCallback(() => setState(IDLE), []);
-  const busy = state.phase === "uploading" || state.phase === "importing";
+  const busy = state.phase === "uploading" || state.phase === "importing" || state.phase === "preview";
   return { state, start, reset, busy };
 }
