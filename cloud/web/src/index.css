@@ -1,0 +1,708 @@
+@import "@fontsource-variable/google-sans-flex";
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: "Google Sans Flex Variable", "Google Sans Flex", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "Google Sans Flex Variable", "Google Sans Flex", ui-sans-serif, system-ui, sans-serif;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-faint: var(--faint);
+  --color-sidebar: var(--sidebar);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-subtle: var(--subtle);
+  --color-hover: var(--hover);
+  --color-selected: var(--selected);
+  --color-brand: var(--brand);
+  --color-brand-dot: var(--brand-dot);
+  --color-brand-soft: var(--brand-soft);
+  --color-ai: var(--ai);
+  --color-ai-soft: var(--ai-soft);
+  --color-ai-line: var(--ai-line);
+  --color-add: var(--add);
+  --color-add-soft: var(--add-soft);
+  --color-remove: var(--remove);
+  --color-remove-soft: var(--remove-soft);
+  --color-pending: var(--pending);
+  --color-prose: var(--prose);
+}
+
+:root {
+  color-scheme: light;
+  --background: #fcfcfb;
+  --shell: #e8eae8;
+  --sidebar: #f2f4f2;
+  --surface: #ffffff;
+  --raised: #f0f2f0;
+  --subtle: #474d4a;
+  --foreground: #171918;
+  --card: #ffffff;
+  --card-foreground: #171918;
+  --popover: #ffffff;
+  --popover-foreground: #171918;
+  --primary: #171918;
+  --primary-foreground: #fafafa;
+  --secondary: rgb(23 25 24 / 0.055);
+  --secondary-foreground: #171918;
+  --muted: rgb(23 25 24 / 0.04);
+  --muted-foreground: #5f6562;
+  --faint: #6f7572;
+  --accent: rgb(23 25 24 / 0.06);
+  --accent-foreground: #171918;
+  --hover: rgb(23 25 24 / 0.05);
+  --selected: rgb(255 255 255 / 0.72);
+  --destructive: #c4382c;
+  --border: rgb(23 25 24 / 0.085);
+  --input: rgb(23 25 24 / 0.12);
+  --ring: rgb(20 120 58 / 0.4);
+  --brand: #14783a;
+  --brand-dot: #2fae5d;
+  --brand-soft: rgb(47 174 93 / 0.13);
+  --ai: #5b47cc;
+  --ai-soft: rgb(91 71 204 / 0.08);
+  --ai-line: rgb(91 71 204 / 0.48);
+  --add: #126b34;
+  --add-soft: rgb(47 174 93 / 0.11);
+  --remove: #a8342a;
+  --remove-soft: rgb(196 56 44 / 0.075);
+  --pending: #d48a16;
+  --prose: #262927;
+  --grid-dot: rgb(23 25 24 / 0.11);
+  --tree-line: #cfd3d0;
+
+  --ambient:
+    radial-gradient(64% 52% at 80% -10%, rgb(47 174 93 / 0.12), transparent 70%),
+    radial-gradient(48% 44% at 10% 108%, rgb(20 120 58 / 0.06), transparent 72%);
+
+  --glass-bg: rgb(255 255 255 / 0.68);
+  --glass-strong: rgb(255 255 255 / 0.86);
+  --glass-border: rgb(23 25 24 / 0.08);
+  --glass-rim: rgb(255 255 255 / 0.96);
+  --glass-shadow: 0 1px 1px rgb(23 25 24 / 0.03), 0 10px 28px -8px rgb(23 25 24 / 0.09);
+  --glass-pop-shadow: 0 1px 2px rgb(23 25 24 / 0.05), 0 18px 48px -12px rgb(23 25 24 / 0.18);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #0a0e0c;
+  --shell: #060807;
+  --sidebar: #0d1210;
+  --surface: #101714;
+  --raised: #161f1b;
+  --subtle: #a9b5af;
+  --foreground: #edf1ee;
+  --card: #101714;
+  --card-foreground: #edf1ee;
+  --popover: #111815;
+  --popover-foreground: #edf1ee;
+  --primary: #edf1ee;
+  --primary-foreground: #090d0b;
+  --secondary: rgb(255 255 255 / 0.06);
+  --secondary-foreground: #edf1ee;
+  --muted: rgb(255 255 255 / 0.04);
+  --muted-foreground: #92a099;
+  --faint: #788780;
+  --accent: rgb(255 255 255 / 0.07);
+  --accent-foreground: #edf1ee;
+  --hover: rgb(255 255 255 / 0.055);
+  --selected: rgb(88 204 125 / 0.12);
+  --destructive: #f0705f;
+  --border: rgb(255 255 255 / 0.085);
+  --input: rgb(255 255 255 / 0.12);
+  --ring: rgb(88 204 125 / 0.45);
+  --brand: #6ad690;
+  --brand-dot: #58cc7d;
+  --brand-soft: rgb(88 204 125 / 0.14);
+  --ai: #aea2ff;
+  --ai-soft: rgb(150 135 255 / 0.11);
+  --ai-line: rgb(174 162 255 / 0.5);
+  --grid-dot: rgb(140 215 170 / 0.1);
+  --tree-line: #212c27;
+  --add: #86e0a4;
+  --add-soft: rgb(88 204 125 / 0.13);
+  --remove: #f39a8c;
+  --remove-soft: rgb(240 112 95 / 0.11);
+  --pending: #f0b454;
+  --prose: #d3dcd6;
+
+  --ambient:
+    radial-gradient(66% 52% at 74% -6%, rgb(47 174 93 / 0.16), transparent 68%),
+    radial-gradient(50% 45% at 14% 96%, rgb(24 120 76 / 0.12), transparent 70%);
+
+  --glass-bg: rgb(15 24 20 / 0.68);
+  --glass-strong: rgb(14 22 19 / 0.86);
+  --glass-border: rgb(185 235 205 / 0.1);
+  --glass-rim: rgb(255 255 255 / 0.08);
+  --glass-shadow: 0 1px 1px rgb(0 0 0 / 0.35), 0 14px 36px -10px rgb(0 0 0 / 0.55);
+  --glass-pop-shadow: 0 1px 2px rgb(0 0 0 / 0.45), 0 24px 60px -12px rgb(0 0 0 / 0.72);
+}
+
+* {
+  border-color: var(--border);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "ss01";
+}
+
+::selection {
+  background: rgb(88 204 125 / 0.28);
+}
+
+.ambient {
+  background-color: var(--background);
+  background-image: var(--ambient);
+  background-attachment: fixed;
+}
+
+/* Glass surfaces: frost, lit top rim, soft depth */
+.glass {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-rim);
+  backdrop-filter: blur(28px) saturate(170%);
+  -webkit-backdrop-filter: blur(28px) saturate(170%);
+}
+.glass-strong {
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-pop-shadow), inset 0 1px 0 var(--glass-rim);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+}
+
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes sync-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.sync-pulse {
+  animation: sync-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes ai-arrive {
+  from {
+    background-color: var(--ai-soft);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sync-pulse {
+    animation: none;
+  }
+}
+
+/* ---------- Editor ---------- */
+.note-editor .tiptap {
+  outline: none;
+  color: var(--prose);
+  font-size: 1.0625rem;
+  line-height: 1.72;
+  min-height: 40vh;
+  caret-color: var(--brand-dot);
+}
+.note-editor .tiptap > * + * {
+  margin-top: 0.75em;
+}
+.note-editor .tiptap > :first-child {
+  margin-top: 0;
+}
+.note-editor .tiptap h2 {
+  color: var(--foreground);
+  font-size: 1.375rem;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.018em;
+  margin-top: 1.9em;
+}
+.note-editor .tiptap h3 {
+  color: var(--foreground);
+  font-size: 1.125rem;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.012em;
+  margin-top: 1.5em;
+}
+.note-editor .tiptap strong {
+  font-weight: 600;
+  color: var(--foreground);
+}
+.note-editor .tiptap a {
+  color: var(--brand);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--brand) 40%, transparent);
+  text-underline-offset: 3px;
+}
+.note-editor .tiptap ul:not([data-type="taskList"]) {
+  list-style: disc;
+  padding-left: 1.3em;
+}
+.note-editor .tiptap ol {
+  list-style: decimal;
+  padding-left: 1.3em;
+}
+.note-editor .tiptap li + li {
+  margin-top: 0.3em;
+}
+.note-editor .tiptap li::marker {
+  color: var(--faint);
+}
+.note-editor .tiptap ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0;
+}
+.note-editor .tiptap ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+}
+.note-editor .tiptap ul[data-type="taskList"] li > label {
+  display: inline-flex;
+  margin-top: 0.33em;
+  user-select: none;
+  cursor: pointer;
+}
+.note-editor .tiptap ul[data-type="taskList"] li > label input[type="checkbox"] {
+  appearance: none;
+  width: 1.05rem;
+  height: 1.05rem;
+  margin: 0;
+  border-radius: 4px;
+  border: 1.5px solid color-mix(in oklab, var(--foreground) 30%, transparent);
+  background: transparent;
+  display: grid;
+  place-content: center;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+.note-editor .tiptap ul[data-type="taskList"] li > label input[type="checkbox"]::after {
+  content: "";
+  width: 0.55rem;
+  height: 0.32rem;
+  border-left: 2px solid var(--background);
+  border-bottom: 2px solid var(--background);
+  transform: translateY(-1px) rotate(-45deg) scale(0);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.note-editor .tiptap ul[data-type="taskList"] li > label input[type="checkbox"]:checked {
+  background: var(--brand-dot);
+  border-color: var(--brand-dot);
+}
+.note-editor .tiptap ul[data-type="taskList"] li > label input[type="checkbox"]:checked::after {
+  transform: translateY(-1px) rotate(-45deg) scale(1);
+}
+.note-editor .tiptap ul[data-type="taskList"] li > label input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.note-editor .tiptap ul[data-type="taskList"] li > div {
+  flex: 1;
+  min-width: 0;
+}
+.note-editor .tiptap ul[data-type="taskList"] li[data-checked="true"] > div {
+  color: var(--faint);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in oklab, var(--faint) 60%, transparent);
+  transition: color 200ms ease;
+}
+.note-editor .tiptap blockquote {
+  border-left: 2px solid var(--border);
+  padding-left: 1rem;
+  color: var(--muted-foreground);
+}
+.note-editor .tiptap code {
+  background: var(--secondary);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+  font-size: 0.92em;
+  color: var(--foreground);
+}
+.note-editor .tiptap pre {
+  background: var(--secondary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+.note-editor .tiptap pre code {
+  background: none;
+  padding: 0;
+}
+.note-editor .tiptap hr {
+  border: 0;
+  height: 1px;
+  background: var(--border);
+  margin: 2em 0;
+}
+.note-editor .tiptap .is-empty::before,
+.note-editor .tiptap p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--faint);
+  pointer-events: none;
+}
+
+/* AI-authored blocks: a quiet violet gutter, so authorship reads at a glance */
+.note-editor .tiptap [data-author="ai"] {
+  position: relative;
+}
+.note-editor .tiptap [data-author="ai"]::after {
+  content: "";
+  position: absolute;
+  left: -1.1rem;
+  top: 0.3em;
+  bottom: 0.3em;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--ai-line);
+}
+.note-editor .tiptap ul:not([data-type="taskList"]) > li[data-author="ai"]::after {
+  left: calc(-1.1rem - 1.3em);
+}
+.note-editor .tiptap .ai-fresh {
+  animation: ai-arrive 2.4s ease-out;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .note-editor .tiptap .ai-fresh {
+    animation: none;
+  }
+}
+
+/* Sidebar: a lighter pane of the same glass, flush with the canvas */
+.shell-surface {
+  background-color: var(--shell);
+}
+
+.sidebar-surface {
+  background-color: var(--shell);
+}
+
+.graph-grid {
+  background-image: radial-gradient(circle at 1px 1px, color-mix(in oklab, var(--foreground) 9%, transparent) 1px, transparent 0);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(80% 80% at 50% 50%, #000 40%, transparent 100%);
+}
+
+.top-fade {
+  background: linear-gradient(to bottom, var(--background) 0%, color-mix(in oklab, var(--background) 80%, transparent) 55%, transparent 100%);
+}
+
+/* Frosted active row highlight inspired by ref 6 + emerald tint in dark (ref 10) */
+.nav-pill-active {
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.92) 0%, rgb(255 255 255 / 0.58) 100%);
+  box-shadow:
+    0 2px 10px -3px rgb(23 25 24 / 0.12),
+    inset 0 1px 0 rgb(255 255 255 / 0.95),
+    0 0 0 1px rgb(23 25 24 / 0.06);
+}
+.dark .nav-pill-active {
+  background: linear-gradient(90deg, rgb(47 174 93 / 0.2) 0%, rgb(47 174 93 / 0.06) 100%);
+  box-shadow:
+    0 4px 16px -4px rgb(0 0 0 / 0.45),
+    inset 0 1px 0 rgb(130 235 170 / 0.16),
+    0 0 0 1px rgb(88 204 125 / 0.24);
+}
+
+/* Emerald radial atmosphere for the Graph canvas (ref 10) */
+.graph-atmosphere {
+  background-color: #f3f5f3;
+  background-image:
+    radial-gradient(56% 52% at 22% 50%, rgb(47 174 93 / 0.14), transparent 66%),
+    radial-gradient(50% 45% at 74% 16%, rgb(20 120 58 / 0.09), transparent 70%),
+    radial-gradient(40% 38% at 54% 86%, rgb(91 71 204 / 0.05), transparent 72%);
+}
+.dark .graph-atmosphere {
+  background-color: #050907;
+  background-image:
+    radial-gradient(46% 50% at 18% 50%, rgb(42 168 100 / 0.24), transparent 64%),
+    radial-gradient(56% 46% at 72% 10%, rgb(26 126 84 / 0.28), transparent 68%),
+    radial-gradient(44% 42% at 64% 92%, rgb(47 174 93 / 0.18), transparent 70%);
+}
+
+@keyframes orbit-slow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.orbit-slow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: orbit-slow 54s linear infinite;
+}
+
+@keyframes fiber-pulse {
+  from {
+    stroke-dashoffset: 120;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.fiber-pulse {
+  animation: fiber-pulse 2.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orbit-slow,
+  .fiber-pulse {
+    animation: none;
+  }
+}
+
+/* Labels keep a halo of the canvas color so edges never cut through text */
+.graph-label {
+  paint-order: stroke;
+  stroke: #f3f5f3;
+  stroke-width: 5px;
+  stroke-linejoin: round;
+}
+.dark .graph-label {
+  stroke: #050907;
+}
+
+/* Fullscreen onboarding panel: emerald lava-lamp blobs in the upper ~62%, fading into deep obsidian */
+.onboarding-glow-panel {
+  isolation: isolate;
+  background-color: #050606;
+  background-image: linear-gradient(180deg, #0b3320 0%, #07200f 34%, #050606 66%, #050606 100%);
+}
+
+/* Bottom obsidian veil keeps logo, heading and step cards crisp (above blobs, below grain and content) */
+.onboarding-glow-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgb(5 6 6 / 0) 0%,
+    rgb(5 6 6 / 0) 46%,
+    rgb(5 6 6 / 0.78) 62%,
+    rgb(5 6 6 / 0.97) 76%,
+    #050606 88%
+  );
+}
+
+.onboarding-orb {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: 9999px;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+
+.onboarding-orb-a {
+  top: -6%;
+  left: -14%;
+  width: 78%;
+  height: 40%;
+  background: radial-gradient(ellipse at 50% 50%, rgb(205 252 224 / 0.95) 0%, rgb(86 214 137 / 0.7) 36%, transparent 72%);
+  filter: blur(22px);
+  animation: onboarding-lava-a 13s ease-in-out -4s infinite;
+}
+
+.onboarding-orb-b {
+  top: 14%;
+  right: -20%;
+  width: 74%;
+  height: 38%;
+  background: radial-gradient(ellipse at 50% 50%, rgb(150 244 214 / 0.9) 0%, rgb(24 181 140 / 0.62) 38%, transparent 72%);
+  filter: blur(24px);
+  animation: onboarding-lava-b 16s ease-in-out -9s infinite;
+}
+
+.onboarding-orb-c {
+  top: 26%;
+  left: 4%;
+  width: 66%;
+  height: 34%;
+  background: radial-gradient(ellipse at 50% 50%, rgb(120 236 160 / 0.88) 0%, rgb(33 170 94 / 0.6) 40%, transparent 72%);
+  filter: blur(26px);
+  animation: onboarding-lava-c 10.5s ease-in-out -2s infinite;
+}
+
+.onboarding-orb-d {
+  top: 0%;
+  left: 30%;
+  width: 52%;
+  height: 28%;
+  background: radial-gradient(ellipse at 50% 50%, rgb(224 255 238 / 0.85) 0%, rgb(110 232 182 / 0.55) 40%, transparent 72%);
+  filter: blur(20px);
+  animation: onboarding-lava-d 9s ease-in-out -6s infinite;
+}
+
+/* Each blob: rise, sink, cross-drift, stretch/squash, rotate. Non-integer-ratio durations keep them from syncing. */
+@keyframes onboarding-lava-a {
+  0%   { transform: translate3d(0%, 6%, 0) rotate(0deg) scale(1, 1);           opacity: 0.9; }
+  25%  { transform: translate3d(34%, 38%, 0) rotate(14deg) scale(0.86, 1.34);  opacity: 1; }
+  50%  { transform: translate3d(58%, 82%, 0) rotate(-8deg) scale(1.28, 0.82);  opacity: 0.85; }
+  75%  { transform: translate3d(18%, 52%, 0) rotate(-18deg) scale(0.92, 1.22); opacity: 1; }
+  100% { transform: translate3d(0%, 6%, 0) rotate(0deg) scale(1, 1);           opacity: 0.9; }
+}
+
+@keyframes onboarding-lava-b {
+  0%   { transform: translate3d(0%, 40%, 0) rotate(0deg) scale(1.08, 0.9);      opacity: 0.85; }
+  22%  { transform: translate3d(-30%, 8%, 0) rotate(-12deg) scale(0.82, 1.32);  opacity: 1; }
+  52%  { transform: translate3d(-64%, -6%, 0) rotate(10deg) scale(1.24, 0.86);  opacity: 0.9; }
+  78%  { transform: translate3d(-26%, 54%, 0) rotate(16deg) scale(0.9, 1.26);   opacity: 1; }
+  100% { transform: translate3d(0%, 40%, 0) rotate(0deg) scale(1.08, 0.9);      opacity: 0.85; }
+}
+
+@keyframes onboarding-lava-c {
+  0%   { transform: translate3d(-8%, 30%, 0) rotate(0deg) scale(1.1, 0.88);    opacity: 0.8; }
+  33%  { transform: translate3d(30%, -26%, 0) rotate(-16deg) scale(0.84, 1.36); opacity: 1; }
+  66%  { transform: translate3d(62%, 14%, 0) rotate(12deg) scale(1.22, 0.9);   opacity: 0.92; }
+  100% { transform: translate3d(-8%, 30%, 0) rotate(0deg) scale(1.1, 0.88);    opacity: 0.8; }
+}
+
+@keyframes onboarding-lava-d {
+  0%   { transform: translate3d(-24%, 10%, 0) rotate(0deg) scale(1, 1);        opacity: 0.75; }
+  30%  { transform: translate3d(8%, 96%, 0) rotate(20deg) scale(0.8, 1.4);     opacity: 1; }
+  60%  { transform: translate3d(40%, 58%, 0) rotate(-10deg) scale(1.26, 0.84); opacity: 0.9; }
+  100% { transform: translate3d(-24%, 10%, 0) rotate(0deg) scale(1, 1);        opacity: 0.75; }
+}
+
+.onboarding-glow-noise {
+  z-index: 2;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.28'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+
+@keyframes stage-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.stage-enter {
+  animation: stage-enter 260ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-enter,
+  .onboarding-orb {
+    animation: none;
+  }
+}
+
+/* ---------- Graph surface tokens (v16) ---------- */
+:root {
+  --g-aura: rgb(47 174 93 / 0.2);
+  --g-disc-in: #ffffff;
+  --g-disc-out: #eef4f0;
+  --g-disc-stroke: rgb(23 25 24 / 0.07);
+  --g-ring: rgb(20 120 58 / 0.13);
+  --g-card-top: rgb(255 255 255 / 0.92);
+  --g-card-bot: rgb(246 249 247 / 0.8);
+  --g-card-stroke: rgb(23 25 24 / 0.08);
+  --g-card-rim: rgb(255 255 255 / 1);
+  --g-card-on-top: #ffffff;
+  --g-card-on-bot: #f1faf4;
+  --g-card-on-stroke: rgb(47 174 93 / 0.5);
+  --g-leaf-hover: rgb(255 255 255 / 0.6);
+  --g-shadow: rgb(23 40 30 / 0.1);
+  --g-fiber: rgb(20 120 58 / 0.26);
+  --g-edge: rgb(23 25 24 / 0.3);
+  --g-hot-a: #58cc7d;
+  --g-hot-b: #1f9150;
+  --g-spark: #ffffff;
+  --g-bloom: rgb(47 174 93 / 0.55);
+  --g-node: #3a403c;
+  --g-inset: rgb(255 255 255 / 0.6);
+}
+.dark {
+  --g-aura: rgb(42 168 100 / 0.3);
+  --g-disc-in: rgb(20 38 29 / 0.95);
+  --g-disc-out: rgb(8 14 11 / 0.95);
+  --g-disc-stroke: rgb(255 255 255 / 0.07);
+  --g-ring: rgb(106 214 144 / 0.12);
+  --g-card-top: rgb(26 36 31 / 0.85);
+  --g-card-bot: rgb(12 18 15 / 0.85);
+  --g-card-stroke: rgb(255 255 255 / 0.08);
+  --g-card-rim: rgb(255 255 255 / 0.07);
+  --g-card-on-top: rgb(30 54 41 / 0.96);
+  --g-card-on-bot: rgb(13 25 19 / 0.96);
+  --g-card-on-stroke: rgb(106 214 144 / 0.5);
+  --g-leaf-hover: rgb(255 255 255 / 0.04);
+  --g-shadow: rgb(0 0 0 / 0.55);
+  --g-fiber: rgb(106 214 144 / 0.28);
+  --g-edge: rgb(220 235 226 / 0.3);
+  --g-hot-a: #d2fbe1;
+  --g-hot-b: #58cc7d;
+  --g-spark: #e9fff1;
+  --g-bloom: rgb(120 230 160 / 0.7);
+  --g-node: #dfe7e2;
+  --g-inset: rgb(0 0 0 / 0.22);
+}
+.graph-ask {
+  background: radial-gradient(90% 130% at 50% 100%, rgb(88 204 125 / 0.16), transparent 72%);
+}

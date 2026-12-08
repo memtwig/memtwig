@@ -28,6 +28,9 @@ type Options struct {
 	NoVectors   bool
 	MaxChars    int
 	RequireGate bool
+	// QueryVector, when set, is the precomputed query embedding: the vector branch uses it
+	// instead of calling the provider (cloud embeds outside the tenant lock).
+	QueryVector []float32
 }
 
 var (
@@ -160,8 +163,14 @@ func Query(ctx context.Context, st *index.Store, cfg *config.Config, activeVault
 	vecCos := map[int64]float64{}
 	var warn string
 	prov := embed.New(cfg.Embeddings)
-	if !opts.NoVectors && prov.Name() != "none" {
-		qVecs, err := prov.Embed(ctx, []string{query})
+	if !opts.NoVectors && (len(opts.QueryVector) > 0 || prov.Name() != "none") {
+		var qVecs [][]float32
+		var err error
+		if len(opts.QueryVector) > 0 {
+			qVecs = [][]float32{opts.QueryVector}
+		} else {
+			qVecs, err = prov.Embed(ctx, []string{query})
+		}
 		if err != nil {
 			warn = fmt.Sprintf("embeddings unavailable (%v), falling back to BM25", err)
 		} else if len(qVecs) == 1 && len(qVecs[0]) > 0 {
