@@ -69,6 +69,7 @@ func TestFindCandidatePairsVectorAndRotation(t *testing.T) {
 	writeNote("projects/closed-note.md", "status: closed\nupdated: 2026-11-22\n# Closed\nShould be ignored.\n")
 	writeNote("decisions/2026-11.md", "# Decisions 2026-11\n- 2026-11-20 decision entry\n")
 	writeNote("index.md", "# Index\nGenerated.\n")
+	writeNote("infra/index.md", "status: active\n# Infra index\n- host: runs on server A, server B.\n")
 	writeNote("projects/archive/old.md", "status: active\n# Old\nArchived.\n")
 
 	st, err := index.Open(dbFile)
@@ -94,6 +95,10 @@ func TestFindCandidatePairsVectorAndRotation(t *testing.T) {
 	// Orthogonal note
 	insertTestDocWithChunks(t, st, "personal", tmp, "projects/unrelated.md", []chunkSpec{
 		{heading: "Food", content: "Pasta recipe.", vec: []float32{-0.1, 0.99}},
+	})
+	// Folder index hub (*/index.md) with a near-identical vector must never be paired.
+	insertTestDocWithChunks(t, st, "personal", tmp, "infra/index.md", []chunkSpec{
+		{heading: "Index", content: "host runs on server A, server B.", vec: []float32{0.99, 0.14}},
 	})
 	// Closed note with identical vector must still be excluded
 	insertTestDocWithChunks(t, st, "personal", tmp, "projects/closed-note.md", []chunkSpec{

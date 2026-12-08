@@ -551,6 +551,7 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
 			return err.Error(), true
 		}
+		s.recordNoteUsage(ctx, vName, curator.UsageEdit, relPath)
 		return fmt.Sprintf("written %s:%s (%d bytes)", vName, relPath, len(content)), false
 
 	case "memory_delete":
@@ -591,6 +592,7 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			return err.Error(), true
 		}
 		_ = s.Store.DeleteDocument(vName, relPath)
+		s.recordNoteUsage(ctx, vName, curator.UsageCorrection, relPath)
 		return fmt.Sprintf("deleted %s:%s", vName, relPath), false
 
 	case "memory_propose":

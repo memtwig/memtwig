@@ -178,17 +178,6 @@ CREATE TRIGGER IF NOT EXISTS gedges_ad AFTER DELETE ON graph_edges BEGIN
 	UPDATE index_meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'data_gen';
 END;
 
-CREATE TABLE IF NOT EXISTS memory_telemetry (
-	vault_id TEXT NOT NULL,
-	chunk_sha256 TEXT NOT NULL,
-	rel_path TEXT NOT NULL DEFAULT '',
-	retrieved_count INTEGER NOT NULL DEFAULT 0,
-	injected_count INTEGER NOT NULL DEFAULT 0,
-	cited_count INTEGER NOT NULL DEFAULT 0,
-	last_retrieved_at TEXT NOT NULL DEFAULT '',
-	PRIMARY KEY (vault_id, chunk_sha256)
-);
-
 CREATE TABLE IF NOT EXISTS hook_sessions (
 	session_id TEXT NOT NULL,
 	vault_id TEXT NOT NULL,
@@ -203,11 +192,13 @@ CREATE INDEX IF NOT EXISTS idx_hook_sessions_gc ON hook_sessions(injected_at);
 `
 
 // derivedObjects lists every table/trigger dropped when migrating from an older schema.
+// memory_telemetry is deliberately absent: usage history is not reconstructible from
+// Markdown, so its rows survive migrations (ensureTelemetry upgrades its columns).
 var derivedObjects = []string{
 	"TRIGGER chunks_ai", "TRIGGER chunks_ad", "TRIGGER chunks_au_text", "TRIGGER chunks_au_vec", "TRIGGER chunks_au_legacy", "TRIGGER chunks_au",
 	"TRIGGER docs_ai", "TRIGGER docs_ad", "TRIGGER docs_au", "TRIGGER gedges_ai", "TRIGGER gedges_ad",
 	"TABLE chunks_fts", "TABLE docs_trigram", "TABLE graph_edges", "TABLE graph_nodes",
-	"TABLE chunks", "TABLE documents", "TABLE embedding_cache", "TABLE memory_telemetry",
+	"TABLE chunks", "TABLE documents", "TABLE embedding_cache",
 	"TABLE hook_sessions", "TABLE vec_clusters", "TABLE chunk_telemetry",
 }
 
@@ -219,8 +210,10 @@ func migrate(db *sql.DB) error {
 	ctx := context.Background()
 	var cur string
 	if db.QueryRowContext(ctx, `SELECT value FROM index_meta WHERE key = 'schema_version'`).Scan(&cur) == nil && cur == SchemaVersion {
-		_, err := db.ExecContext(ctx, schemaV2) // idempotent: adds objects introduced later in v2
-		return err
+		if _, err := db.ExecContext(ctx, schemaV2); err != nil { // idempotent: adds objects introduced later in v2
+			return err
+		}
+		return EnsureTelemetrySchema(ctx, db)
 	}
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -258,6 +251,9 @@ func migrate(db *sql.DB) error {
 	}
 	if _, err := conn.ExecContext(ctx, schemaV2); err != nil {
 		return err
+	}
+	if err := ensureTelemetry(ctx, conn); err != nil {
+		return fmt.Errorf("migrate: memory_telemetry: %w", err)
 	}
 	if _, err := conn.ExecContext(ctx, `INSERT INTO index_meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, SchemaVersion); err != nil {
 		return err

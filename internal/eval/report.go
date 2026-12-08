@@ -85,12 +85,58 @@ func LoadReport(path string) (*Report, error) {
 	}
 	var r Report
 	if err := json.Unmarshal(b, &r); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
+		w, werr := parseIntegrationReport(b)
+		if werr != nil {
+			return nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+		r = *w
 	}
 	if r.SchemaVersion != ReportSchemaVersion {
 		return nil, fmt.Errorf("%s: unsupported schema_version %d (want %d)", path, r.SchemaVersion, ReportSchemaVersion)
 	}
 	return &r, nil
+}
+
+// integrationReport is the before/after wrapper written by integration runs
+// ({"schema": "...", "suites": {"<suite key>": {"before": Report, "after": Report}}}).
+type integrationReport struct {
+	Schema string `json:"schema"`
+	Suites map[string]struct {
+		Before *Report `json:"before"`
+		After  *Report `json:"after"`
+	} `json:"suites"`
+}
+
+// parseIntegrationReport flattens an integration wrapper into one Report made of every
+// entry's "after" suites, so --compare can diff it against a plain report.
+func parseIntegrationReport(b []byte) (*Report, error) {
+	var w integrationReport
+	if err := json.Unmarshal(b, &w); err != nil {
+		return nil, err
+	}
+	if len(w.Suites) == 0 {
+		return nil, fmt.Errorf("integration report has no suites")
+	}
+	keys := make([]string, 0, len(w.Suites))
+	for k := range w.Suites {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := &Report{SchemaVersion: ReportSchemaVersion}
+	for _, k := range keys {
+		a := w.Suites[k].After
+		if a == nil {
+			return nil, fmt.Errorf("integration report entry %q has no \"after\" report", k)
+		}
+		if a.SchemaVersion != ReportSchemaVersion {
+			return nil, fmt.Errorf("integration report entry %q: unsupported schema_version %d", k, a.SchemaVersion)
+		}
+		if out.Tool == "" {
+			out.Tool, out.Version, out.GeneratedAt = a.Tool, a.Version, a.GeneratedAt
+		}
+		out.Suites = append(out.Suites, a.Suites...)
+	}
+	return out, nil
 }
 
 // WriteText renders a compact human-readable summary.

@@ -506,12 +506,12 @@ func (s *Server) callCloudTool(ctx context.Context, name string, args map[string
 	case "search":
 		return s.toolSearch(ctx, args)
 	case "fetch":
-		return s.toolFetch(args)
+		return s.toolFetch(ctx, args)
 	case "remember":
 		if s.ReadOnly {
 			return toolError("this memory connection is read-only: remember is not available")
 		}
-		return s.toolRemember(args)
+		return s.toolRemember(ctx, args)
 	case "forget":
 		if s.ReadOnly {
 			return toolError("this memory connection is read-only: forget is not available")
@@ -565,7 +565,7 @@ func (s *Server) cloudVault() (scope.ActiveVault, string, bool) {
 // --- get_context ---------------------------------------------------------------------------
 
 func (s *Server) toolGetContext(ctx context.Context, focus string) cloudToolResult {
-	_, root, ok := s.cloudVault()
+	av, root, ok := s.cloudVault()
 	if !ok {
 		return toolError("no memory vault is available")
 	}
@@ -588,10 +588,13 @@ func (s *Server) toolGetContext(ctx context.Context, focus string) cloudToolResu
 		case len(hits) == 0:
 			sb.WriteString("- No matching notes.\n")
 		default:
+			ids := make([]string, 0, len(hits))
 			for _, h := range hits {
 				sb.WriteString(fmt.Sprintf("- %s (%s): %s\n", h.Title, h.ID, oneLine(h.Text, 400)))
 				results = append(results, h.toMap())
+				ids = append(ids, h.ID)
 			}
+			s.recordNoteUsage(ctx, av.Name, curator.UsageRead, ids...)
 		}
 		if warn != "" {
 			structured["warning"] = warn
@@ -1334,7 +1337,7 @@ func buildLinkIndex(root string, wanted map[string]bool) linkIndex {
 	return idx
 }
 
-func (s *Server) toolFetch(args map[string]any) cloudToolResult {
+func (s *Server) toolFetch(ctx context.Context, args map[string]any) cloudToolResult {
 	av, root, ok := s.cloudVault()
 	if !ok {
 		return toolError("no memory vault is available")
@@ -1378,6 +1381,7 @@ func (s *Server) toolFetch(args map[string]any) cloudToolResult {
 
 	var notes []map[string]any
 	var texts []string
+	var read []string
 	failures := 0
 	for _, id := range ids {
 		note, text, err := s.fetchOne(av, root, id, mode, section, links)
@@ -1389,7 +1393,9 @@ func (s *Server) toolFetch(args map[string]any) cloudToolResult {
 		}
 		notes = append(notes, note)
 		texts = append(texts, text)
+		read = append(read, id)
 	}
+	s.recordNoteUsage(ctx, av.Name, curator.UsageRead, read...)
 	res := cloudToolResult{Text: strings.Join(texts, "\n\n---\n\n"), IsError: failures == len(ids)}
 	if len(ids) == 1 {
 		res.Structured = notes[0]
@@ -1831,7 +1837,7 @@ func mentionedProject(root, content string) (string, bool) {
 	return "", false
 }
 
-func (s *Server) toolRemember(args map[string]any) cloudToolResult {
+func (s *Server) toolRemember(ctx context.Context, args map[string]any) cloudToolResult {
 	av, root, ok := s.cloudVault()
 	if !ok {
 		return toolError("no memory vault is available")
@@ -1869,6 +1875,14 @@ func (s *Server) toolRemember(args map[string]any) cloudToolResult {
 	default:
 		sb.WriteString(fmt.Sprintf("Saved %d, already known %d, failed %d.", saved, dups, failed))
 	}
+	var edited []string
+	for _, o := range outcomes {
+		if o.Status == "saved" && o.ID != "" {
+			edited = append(edited, o.ID)
+			edited = append(edited, o.Also...)
+		}
+	}
+	s.recordNoteUsage(ctx, av.Name, curator.UsageEdit, edited...)
 	structuredItems := make([]map[string]any, 0, len(outcomes))
 	for _, o := range outcomes {
 		structuredItems = append(structuredItems, o.toMap(s))
@@ -2163,6 +2177,7 @@ func (s *Server) toolForget(ctx context.Context, args map[string]any) cloudToolR
 	if s.Store != nil {
 		_ = s.Store.DeleteDocument(av.Name, id)
 	}
+	s.recordNoteUsage(ctx, av.Name, curator.UsageCorrection, id)
 	return cloudToolResult{
 		Text: fmt.Sprintf("Archived %s to %s (reversible: move it back to restore).", id, archRel),
 		Structured: map[string]any{

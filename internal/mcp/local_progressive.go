@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/memtwig/memtwig/internal/config"
+	"github.com/memtwig/memtwig/internal/curator"
 	"github.com/memtwig/memtwig/internal/lint"
 	"github.com/memtwig/memtwig/internal/scope"
 	"github.com/memtwig/memtwig/internal/search"
@@ -321,44 +322,37 @@ func lpOneLine(s string) string {
 // ---------------------------------------------------------------------------
 // Telemetry (SQLite memory_telemetry, never Markdown)
 
-const telemetryUpsert = `INSERT INTO memory_telemetry(vault_id, chunk_sha256, rel_path, retrieved_count, cited_count, last_retrieved_at)
-VALUES (?, ?, ?, ?, ?, ?)
-ON CONFLICT(vault_id, chunk_sha256) DO UPDATE SET
-	retrieved_count = memory_telemetry.retrieved_count + excluded.retrieved_count,
-	cited_count = memory_telemetry.cited_count + excluded.cited_count,
-	rel_path = excluded.rel_path,
-	last_retrieved_at = CASE WHEN excluded.retrieved_count > 0 THEN excluded.last_retrieved_at ELSE memory_telemetry.last_retrieved_at END`
-
-// recordSearchTelemetry counts retrievals and remembers hits for conversion tracking.
+// recordSearchTelemetry counts retrievals (chunk retrieved_count + curator exposure) and
+// remembers hits for memory_search -> memory_read conversion tracking.
 func (s *Server) recordSearchTelemetry(ctx context.Context, results []search.Result) {
-	if !s.isLocalProfile() || len(results) == 0 {
+	if len(results) == 0 {
 		return
 	}
-	s.prog().remember(results)
-	if s.Store == nil || s.Store.DB == nil {
-		return
+	if s.isLocalProfile() {
+		s.prog().remember(results)
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	events := make([]curator.UsageEvent, 0, len(results))
 	for _, r := range results {
 		if r.ChunkSHA == "" {
 			continue
 		}
-		_, _ = s.Store.DB.ExecContext(ctx, telemetryUpsert, r.Vault, r.ChunkSHA, r.Path, 1, 0, now)
+		events = append(events, curator.UsageEvent{Vault: r.Vault, RelPath: r.Path, ChunkSHA: r.ChunkSHA, Kind: curator.UsageExposure})
 	}
+	s.recordUsage(ctx, events)
 }
 
-// recordReadTelemetry counts a memory_search -> memory_read conversion (cited_count).
+// recordReadTelemetry records a read conversion: cited_count on the chunks a previous
+// memory_search surfaced for this note, and curator RecordReadConversion for the note.
 func (s *Server) recordReadTelemetry(ctx context.Context, vaultName, rel string) {
-	if !s.isLocalProfile() {
-		return
+	var shas []string
+	if s.isLocalProfile() {
+		shas = s.prog().take(vaultName, rel)
 	}
-	shas := s.prog().take(vaultName, rel)
-	if len(shas) == 0 || s.Store == nil || s.Store.DB == nil {
-		return
-	}
+	events := []curator.UsageEvent{{Vault: vaultName, RelPath: rel, Kind: curator.UsageRead}}
 	for _, sha := range shas {
-		_, _ = s.Store.DB.ExecContext(ctx, telemetryUpsert, vaultName, sha, rel, 0, 1, "")
+		events = append(events, curator.UsageEvent{Vault: vaultName, RelPath: rel, ChunkSHA: sha, Kind: curator.UsageRead})
 	}
+	s.recordUsage(ctx, events)
 }
 
 // ---------------------------------------------------------------------------
@@ -835,6 +829,7 @@ func (s *Server) callMemoryEdit(ctx context.Context, args map[string]any) (strin
 	if err := os.WriteFile(abs, []byte(final), 0o644); err != nil {
 		return err.Error(), true
 	}
+	s.recordNoteUsage(ctx, vName, curator.UsageEdit, rel)
 	return fmt.Sprintf("edited %s:%s (%s, %d -> %d bytes)", vName, rel, op, len(raw), len(final)), false
 }
 

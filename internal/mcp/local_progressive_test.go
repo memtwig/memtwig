@@ -270,4 +270,13 @@ func TestMemorySearchCompactFiltersAndTelemetry(t *testing.T) {
 	if cited != 1 {
 		t.Fatalf("repeat read must not count again, cited=%d", cited)
 	}
+	// Curator note-level row: search hits are exposures, every memory_read is a read
+	// conversion, memory_edit is an edit.
+	var exposures, reads int
+	if err := s.Store.DB.QueryRow(`SELECT exposures, reads FROM memory_telemetry WHERE vault_id = 'personal' AND chunk_sha256 = 'note:projects/memtwig.md'`).Scan(&exposures, &reads); err != nil {
+		t.Fatal(err)
+	}
+	if exposures < 1 || reads != 2 {
+		t.Fatalf("curator note row exposures=%d reads=%d", exposures, reads)
+	}
 }

@@ -131,6 +131,11 @@ func TestSessionDedupOverTenTurns(t *testing.T) {
 	if err := st.DB.QueryRow(`SELECT COALESCE(SUM(injected_count),0) FROM memory_telemetry WHERE rel_path = 'infra/server-hetzner.md'`).Scan(&injected); err != nil || injected < 2 {
 		t.Fatalf("expected hook exposures in memory_telemetry, got %d (%v)", injected, err)
 	}
+	// The same injections feed the curator's note-level FadeMem/MemRL row.
+	var exposures int
+	if err := st.DB.QueryRow(`SELECT exposures FROM memory_telemetry WHERE chunk_sha256 = 'note:infra/server-hetzner.md'`).Scan(&exposures); err != nil || exposures < 2 {
+		t.Fatalf("expected curator exposures on the note row, got %d (%v)", exposures, err)
+	}
 
 	// 24h TTL GC drops stale sessions.
 	clock = clock.Add(25 * time.Hour)

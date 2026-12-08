@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -218,6 +219,13 @@ func isCuratorCandidateExcluded(n vault.Note) bool {
 		return true
 	}
 	return false
+}
+
+// isIndexHubNote reports whether rel is a folder index (index.md at any depth). Such
+// notes only link and summarise their siblings, so pairing them for conflicts yields pure
+// hub noise; they are skipped for candidate pairs only (dossiers/hygiene unaffected).
+func isIndexHubNote(rel string) bool {
+	return strings.EqualFold(path.Base(normalizeRelPath(rel)), "index.md")
 }
 
 // ---------------------------------------------------------------------------
@@ -1095,7 +1103,7 @@ func FindCandidatePairs(vaultName, vaultRoot string, opts CandidateOptions) ([]C
 	eligible := map[string]*noteDoc{}
 	var active []vault.Note
 	for _, n := range notes {
-		if !isCuratorCandidateExcluded(n) {
+		if !isCuratorCandidateExcluded(n) && !isIndexHubNote(n.RelPath) {
 			active = append(active, n)
 		}
 	}

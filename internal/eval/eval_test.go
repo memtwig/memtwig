@@ -3,6 +3,7 @@ package eval
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
@@ -122,6 +123,39 @@ func TestReportJSONRoundTrip(t *testing.T) {
 	}
 	if Compare(r, back, 0).Regressed() {
 		t.Fatal("identical reports must not regress")
+	}
+}
+
+func TestLoadReportAcceptsIntegrationWrapper(t *testing.T) {
+	mk := func(suite, mode string, r5 float64) *Report {
+		r := NewReport("test")
+		r.Suites = []*SuiteResult{{Suite: suite, Mode: mode, Metrics: map[string]float64{MetricRecall5: r5}}}
+		return r
+	}
+	wrapper := map[string]any{
+		"schema": "memtwig-eval-integrated/1",
+		"suites": map[string]any{
+			"vault-it-en/bm25": map[string]any{"before": mk(SuiteVaultITEN, "bm25", 0.1), "after": mk(SuiteVaultITEN, "bm25", 0.9)},
+			"vault-it-en/hook": map[string]any{"before": mk(SuiteVaultITEN, "hook", 0.2), "after": mk(SuiteVaultITEN, "hook", 0.8)},
+		},
+	}
+	raw, _ := json.Marshal(wrapper)
+	p := filepath.Join(t.TempDir(), "w.json")
+	if err := os.WriteFile(p, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := LoadReport(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Suites) != 2 || r.Suites[0].Mode != "bm25" || r.Suites[0].Metrics[MetricRecall5] != 0.9 || r.Suites[1].Metrics[MetricRecall5] != 0.8 {
+		t.Fatalf("wrapper must flatten to the after suites: %+v %+v", r.Suites[0], r.Suites[1])
+	}
+	if err := os.WriteFile(p, []byte(`{"suites": 3}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadReport(p); err == nil {
+		t.Fatal("garbage must still fail to parse")
 	}
 }
 

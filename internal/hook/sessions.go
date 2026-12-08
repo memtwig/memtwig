@@ -9,6 +9,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/memtwig/memtwig/internal/curator"
+	"github.com/memtwig/memtwig/internal/index"
 )
 
 // Session state lives in the derived SQLite index (never in Markdown):
@@ -47,16 +50,6 @@ CREATE TABLE IF NOT EXISTS hook_session_state (
 	updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_hook_state_gc ON hook_session_state(updated_at);
-CREATE TABLE IF NOT EXISTS memory_telemetry (
-	vault_id TEXT NOT NULL,
-	chunk_sha256 TEXT NOT NULL,
-	rel_path TEXT NOT NULL DEFAULT '',
-	retrieved_count INTEGER NOT NULL DEFAULT 0,
-	injected_count INTEGER NOT NULL DEFAULT 0,
-	cited_count INTEGER NOT NULL DEFAULT 0,
-	last_retrieved_at TEXT NOT NULL DEFAULT '',
-	PRIMARY KEY (vault_id, chunk_sha256)
-);
 `
 
 var (
@@ -64,8 +57,8 @@ var (
 	schemaReady = map[*sql.DB]bool{}
 )
 
-// EnsureSessionSchema creates the hook session tables (idempotent) and adds the
-// memory_telemetry.correction_count column used for IsCorrection penalties.
+// EnsureSessionSchema creates the hook session tables (idempotent) and makes sure
+// memory_telemetry carries every column the live telemetry feed writes.
 func EnsureSessionSchema(ctx context.Context, db *sql.DB) error {
 	if db == nil {
 		return nil
@@ -78,10 +71,10 @@ func EnsureSessionSchema(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, sessionSchema); err != nil {
 		return err
 	}
-	if !hasColumn(ctx, db, "memory_telemetry", "correction_count") {
-		if _, err := db.ExecContext(ctx, `ALTER TABLE memory_telemetry ADD COLUMN correction_count INTEGER NOT NULL DEFAULT 0`); err != nil && !hasColumn(ctx, db, "memory_telemetry", "correction_count") {
-			return err
-		}
+	// memory_telemetry is owned by the index package (one column set for hook, MCP and
+	// curator); it survives index schema migrations.
+	if err := index.EnsureTelemetrySchema(ctx, db); err != nil {
+		return err
 	}
 	schemaReady[db] = true
 	return nil
@@ -92,21 +85,6 @@ func forgetSchema(db *sql.DB) {
 	schemaMu.Lock()
 	delete(schemaReady, db)
 	schemaMu.Unlock()
-}
-
-func hasColumn(ctx context.Context, db *sql.DB, table, col string) bool {
-	rows, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
-	if err != nil {
-		return false
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var name string
-		if rows.Scan(&name) == nil && strings.EqualFold(name, col) {
-			return true
-		}
-	}
-	return false
 }
 
 // recentEntity is one salient term remembered for coreference expansion.
@@ -222,32 +200,29 @@ func (s *sessions) gc(ctx context.Context) {
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM hook_session_state WHERE updated_at < ?`, cutoff)
 }
 
-// recordExposure counts hook injections in memory_telemetry (zero Markdown writes).
+// recordExposure feeds hook injections into memory_telemetry: chunk-level injection
+// counters plus the curator's note-level exposure (FadeMem/MemRL). Best-effort and
+// bounded (curator.LiveBusyTimeout): a read-only, locked or missing index never fails or
+// stalls the hook.
 func recordExposure(ctx context.Context, db *sql.DB, items []injectedChunk) {
-	if db == nil {
-		return
-	}
-	now := stamp(nowFunc())
-	for _, it := range items {
-		_, _ = db.ExecContext(ctx, `INSERT INTO memory_telemetry(vault_id, chunk_sha256, rel_path, retrieved_count, injected_count, last_retrieved_at)
-			VALUES (?, ?, ?, 1, 1, ?)
-			ON CONFLICT(vault_id, chunk_sha256) DO UPDATE SET retrieved_count = retrieved_count + 1,
-			injected_count = injected_count + 1, rel_path = excluded.rel_path, last_retrieved_at = excluded.last_retrieved_at`,
-			it.Vault, it.SHA, it.Rel, now)
-	}
+	recordUsage(ctx, db, items, curator.UsageExposure)
 }
 
-// recordCorrection penalizes chunks injected on the turn the user is correcting.
+// recordCorrection penalizes chunks injected on the turn the user is correcting
+// (correction_count + curator RecordCorrectionPenalty).
 func recordCorrection(ctx context.Context, db *sql.DB, items []injectedChunk) {
-	if db == nil {
+	recordUsage(ctx, db, items, curator.UsageCorrection)
+}
+
+func recordUsage(ctx context.Context, db *sql.DB, items []injectedChunk, kind curator.UsageKind) {
+	if db == nil || len(items) == 0 {
 		return
 	}
+	events := make([]curator.UsageEvent, 0, len(items))
 	for _, it := range items {
-		_, _ = db.ExecContext(ctx, `INSERT INTO memory_telemetry(vault_id, chunk_sha256, rel_path, correction_count)
-			VALUES (?, ?, ?, 1)
-			ON CONFLICT(vault_id, chunk_sha256) DO UPDATE SET correction_count = correction_count + 1`,
-			it.Vault, it.SHA, it.Rel)
+		events = append(events, curator.UsageEvent{Vault: it.Vault, RelPath: it.Rel, ChunkSHA: it.SHA, Kind: kind, Injected: kind == curator.UsageExposure})
 	}
+	curator.RecordUsage(ctx, db, events, nowFunc())
 }
 
 func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }

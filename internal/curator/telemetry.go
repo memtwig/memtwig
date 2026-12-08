@@ -18,6 +18,7 @@ package curator
 //     persona/decisions strictly exempt.
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -30,6 +31,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/memtwig/memtwig/internal/index"
 	"github.com/memtwig/memtwig/internal/vault"
 )
 
@@ -62,8 +64,17 @@ const (
 
 // Telemetry is a handle on the memory_telemetry table of an index database.
 type Telemetry struct {
-	db  *sql.DB
+	db  *sql.DB // owned handle (OpenTelemetry); nil for live batch handles
+	q   telemetryQuerier
+	ctx context.Context
 	now func() time.Time
+}
+
+// telemetryQuerier is satisfied by *sql.DB and *sql.Conn.
+type telemetryQuerier interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // TelemetryRow is the curator view of one memory_telemetry row.
@@ -85,23 +96,6 @@ type TelemetryRow struct {
 	Uses             int         `json:"uses"`
 }
 
-// telemetryColumns are the curator columns added to memory_telemetry when missing.
-var telemetryColumns = []struct{ name, ddl string }{
-	{"rel_path", "TEXT NOT NULL DEFAULT ''"},
-	{"tier", "TEXT NOT NULL DEFAULT 'sml'"},
-	{"stability_days", "REAL NOT NULL DEFAULT 0"},
-	{"q_utility", "REAL NOT NULL DEFAULT 0"},
-	{"q_evidence", "INTEGER NOT NULL DEFAULT 0"},
-	{"exposures", "INTEGER NOT NULL DEFAULT 0"},
-	{"reads", "INTEGER NOT NULL DEFAULT 0"},
-	{"edits", "INTEGER NOT NULL DEFAULT 0"},
-	{"corrections_after", "INTEGER NOT NULL DEFAULT 0"},
-	{"uses", "INTEGER NOT NULL DEFAULT 0"},
-	{"first_seen_ts", "INTEGER NOT NULL DEFAULT 0"},
-	{"last_used_ts", "INTEGER NOT NULL DEFAULT 0"},
-	{"recent_uses_json", "TEXT NOT NULL DEFAULT '[]'"},
-}
-
 // OpenTelemetry opens (or creates) the telemetry table inside the index database at dbPath.
 func OpenTelemetry(dbPath string) (*Telemetry, error) {
 	if strings.TrimSpace(dbPath) == "" {
@@ -115,7 +109,7 @@ func OpenTelemetry(dbPath string) (*Telemetry, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	t := &Telemetry{db: db, now: time.Now}
+	t := &Telemetry{db: db, q: db, ctx: context.Background(), now: time.Now}
 	if err := t.ensureSchema(); err != nil {
 		db.Close()
 		return nil, err
@@ -128,6 +122,7 @@ func (t *Telemetry) Close() error {
 	if t == nil || t.db == nil {
 		return nil
 	}
+	index.ForgetTelemetrySchema(t.db)
 	return t.db.Close()
 }
 
@@ -139,43 +134,11 @@ func (t *Telemetry) SetClock(now func() time.Time) {
 }
 
 func (t *Telemetry) ensureSchema() error {
-	// Same base shape as index/schema.go so either side may create the table first.
-	if _, err := t.db.Exec(`CREATE TABLE IF NOT EXISTS memory_telemetry (
-	vault_id TEXT NOT NULL,
-	chunk_sha256 TEXT NOT NULL,
-	rel_path TEXT NOT NULL DEFAULT '',
-	retrieved_count INTEGER NOT NULL DEFAULT 0,
-	injected_count INTEGER NOT NULL DEFAULT 0,
-	cited_count INTEGER NOT NULL DEFAULT 0,
-	last_retrieved_at TEXT NOT NULL DEFAULT '',
-	PRIMARY KEY (vault_id, chunk_sha256)
-)`); err != nil {
+	// One column set for index, hook, MCP and curator (index/telemetry_schema.go).
+	if err := index.EnsureTelemetrySchema(t.ctx, t.db); err != nil {
 		return fmt.Errorf("telemetry schema: %w", err)
 	}
-	have := map[string]bool{}
-	rows, err := t.db.Query(`PRAGMA table_info(memory_telemetry)`)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var cid, notnull, pk int
-		var name, typ string
-		var dflt sql.NullString
-		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err == nil {
-			have[name] = true
-		}
-	}
-	rows.Close()
-	for _, c := range telemetryColumns {
-		if have[c.name] {
-			continue
-		}
-		if _, err := t.db.Exec(`ALTER TABLE memory_telemetry ADD COLUMN ` + c.name + ` ` + c.ddl); err != nil {
-			return fmt.Errorf("telemetry add column %s: %w", c.name, err)
-		}
-	}
-	_, err = t.db.Exec(`CREATE INDEX IF NOT EXISTS idx_memtel_path ON memory_telemetry(vault_id, rel_path)`)
-	return err
+	return nil
 }
 
 // NoteChunkKey is the note-level telemetry key for relPath.
@@ -185,7 +148,7 @@ func (t *Telemetry) load(vaultID, relPath, chunkKey string) (*TelemetryRow, erro
 	r := &TelemetryRow{VaultID: vaultID, RelPath: normalizeRelPath(relPath), ChunkKey: chunkKey, Tier: TierSML}
 	var first, last int64
 	var recent string
-	err := t.db.QueryRow(`SELECT rel_path, tier, stability_days, q_utility, q_evidence, exposures, reads, edits,
+	err := t.q.QueryRowContext(t.ctx, `SELECT rel_path, tier, stability_days, q_utility, q_evidence, exposures, reads, edits,
 		corrections_after, uses, first_seen_ts, last_used_ts, recent_uses_json
 		FROM memory_telemetry WHERE vault_id = ? AND chunk_sha256 = ?`, vaultID, chunkKey).
 		Scan(&r.RelPath, &r.Tier, &r.StabilityDays, &r.QUtility, &r.QEvidence, &r.Exposures, &r.Reads, &r.Edits,
@@ -234,7 +197,7 @@ func (t *Telemetry) save(r *TelemetryRow) error {
 	if !r.LastUsed.IsZero() {
 		last = r.LastUsed.Unix()
 	}
-	_, err := t.db.Exec(`INSERT INTO memory_telemetry(vault_id, chunk_sha256, rel_path, tier, stability_days, q_utility,
+	_, err := t.q.ExecContext(t.ctx, `INSERT INTO memory_telemetry(vault_id, chunk_sha256, rel_path, tier, stability_days, q_utility,
 		q_evidence, exposures, reads, edits, corrections_after, uses, first_seen_ts, last_used_ts, recent_uses_json)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(vault_id, chunk_sha256) DO UPDATE SET rel_path = excluded.rel_path, tier = excluded.tier,
@@ -257,10 +220,10 @@ func (t *Telemetry) Get(vaultID, relPath, chunkKey string) (*TelemetryRow, error
 
 // usage kinds
 const (
-	useExposure = iota
-	useRead
-	useEdit
-	useCorrection
+	useExposure   = int(UsageExposure)
+	useRead       = int(UsageRead)
+	useEdit       = int(UsageEdit)
+	useCorrection = int(UsageCorrection)
 )
 
 func (t *Telemetry) record(vaultID, relPath, chunkKey string, kind int, at time.Time) (*TelemetryRow, error) {
@@ -354,7 +317,7 @@ func (t *Telemetry) RecordCorrectionPenalty(vaultID, relPath, chunkKey string, a
 func (t *Telemetry) SeedNote(vaultID, relPath string, lastTouched time.Time) (bool, error) {
 	key := NoteChunkKey(relPath)
 	var n int
-	if err := t.db.QueryRow(`SELECT COUNT(*) FROM memory_telemetry WHERE vault_id = ? AND chunk_sha256 = ? AND last_used_ts > 0`, vaultID, key).Scan(&n); err != nil {
+	if err := t.q.QueryRowContext(t.ctx, `SELECT COUNT(*) FROM memory_telemetry WHERE vault_id = ? AND chunk_sha256 = ? AND last_used_ts > 0`, vaultID, key).Scan(&n); err != nil {
 		return false, err
 	}
 	if n > 0 {
@@ -373,7 +336,7 @@ func (t *Telemetry) SeedNote(vaultID, relPath string, lastTouched time.Time) (bo
 
 // Rows returns every row of a vault (note- and chunk-level), ordered by rel_path.
 func (t *Telemetry) Rows(vaultID string) ([]*TelemetryRow, error) {
-	rows, err := t.db.Query(`SELECT chunk_sha256, rel_path FROM memory_telemetry WHERE vault_id = ? AND last_used_ts > 0 ORDER BY rel_path, chunk_sha256`, vaultID)
+	rows, err := t.q.QueryContext(t.ctx, `SELECT chunk_sha256, rel_path FROM memory_telemetry WHERE vault_id = ? AND last_used_ts > 0 ORDER BY rel_path, chunk_sha256`, vaultID)
 	if err != nil {
 		return nil, err
 	}
