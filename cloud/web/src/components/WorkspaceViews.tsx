@@ -4,6 +4,7 @@ import { ArrowCounterClockwise, ArrowUpRight, Copy } from "@phosphor-icons/react
 import { api, errorMessage, type CuratorRun, type HistoryEntry } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace";
+import { APP_INSTRUCTIONS } from "@/lib/app-instructions";
 import { ServiceIcon } from "@/components/ServiceIcons";
 import type { OnboardingClient } from "@/components/OnboardingView";
 import { Button } from "@/components/ui/button";
@@ -488,6 +489,28 @@ export function ConnectView({
             </li>
           ))}
         </ul>
+      </section>
+
+      <section aria-labelledby="app-instructions" className="flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-3">
+          <h2 id="app-instructions" className="text-[0.9375rem] font-medium text-foreground">
+            Make it automatic
+          </h2>
+          <Button
+            variant="outline"
+            onClick={() => copy(APP_INSTRUCTIONS, "Instructions")}
+            className="h-9 gap-1.5 rounded-md px-3.5 text-[0.8125rem]"
+          >
+            <Copy className="size-4" />
+            Copy
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Paste this once into your AI app&apos;s instructions so it loads, searches and saves memory in memtwig on its own, without tagging it in every chat. Claude: Settings → Profile → personal preferences. ChatGPT: Settings → Personalization → Custom instructions. Gemini: Settings → Saved info.
+        </p>
+        <pre className="glass overflow-x-auto rounded-xl px-4 py-3.5 font-mono text-[0.75rem] leading-relaxed whitespace-pre-wrap text-foreground">
+          {APP_INSTRUCTIONS}
+        </pre>
       </section>
     </div>
   );

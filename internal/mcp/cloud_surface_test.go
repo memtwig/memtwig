@@ -329,8 +329,13 @@ func TestGetContextWorkingSnapshotBlocks(t *testing.T) {
 			t.Fatalf("snapshot must exclude %q:\n%s", bad, txt)
 		}
 	}
-	if strings.Count(txt, "</memtwig_memory_context>") != 1 || !strings.HasSuffix(txt, "</memtwig_memory_context>") {
-		t.Fatalf("framing tag must not be forgeable from note content:\n%s", txt)
+	if strings.Count(txt, "</memtwig_memory_context>") != 1 || !strings.HasSuffix(txt, "</memtwig_memory_context>\n\n"+appInstructionsTip+AppInstructionsSnippet) {
+		t.Fatalf("framing tag must not be forgeable from note content, and only the setup tip may follow it:\n%s", txt)
+	}
+	var sc map[string]any
+	_ = json.Unmarshal(out.StructuredContent, &sc)
+	if sc["app_instructions"] != AppInstructionsSnippet {
+		t.Fatalf("get_context structuredContent must carry the paste-ready app instructions: %s", out.StructuredContent)
 	}
 	snap := BuildWorkingSnapshot(root, now)
 	if len(snap) > MaxWorkingSnapshotBytes {
@@ -812,5 +817,58 @@ func TestCloudSurfaceSharedSecurityAndEngineFields(t *testing.T) {
 	}
 	if !strings.Contains(f.text(), "<memtwig_note_data") {
 		t.Fatalf("fetch text must be wrapped as untrusted data:\n%s", f.text())
+	}
+}
+
+// --- consumer instructions & paste-ready app text ------------------------------------------------
+
+func TestCloudInstructionsLeadWithGetContext(t *testing.T) {
+	for name, instr := range map[string]string{"consumer": CloudConsumerInstructions, "readonly": CloudReadOnlyInstructions} {
+		if len(instr) < 512 {
+			t.Fatalf("%s instructions unexpectedly short", name)
+		}
+		head := instr[:512]
+		for _, want := range []string{"ALWAYS call get_context before your first reply", "ALWAYS call search before answering", "never wait to be asked"} {
+			if !strings.Contains(head, want) {
+				t.Fatalf("%s instructions must state %q within the first 512 bytes:\n%s", name, want, head)
+			}
+		}
+	}
+	if !strings.Contains(CloudConsumerInstructions[:512], "remember") {
+		t.Fatalf("consumer instructions must make remember the default memory within the first 512 bytes")
+	}
+}
+
+func TestGetContextReadOnlyOmitsAppInstructions(t *testing.T) {
+	s, _ := newCloudServer(t, true)
+	out := callTool(t, s, "get_context", nil)
+	var sc map[string]any
+	_ = json.Unmarshal(out.StructuredContent, &sc)
+	if strings.Contains(out.text(), "Paste-ready text") || sc["app_instructions"] != nil {
+		t.Fatalf("read-only connections cannot save, so they must not get the paste-ready text:\n%s", out.text())
+	}
+}
+
+func TestAppInstructionsSnippetMatchesWeb(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "cloud", "web", "src", "lib", "app-instructions.ts"))
+	if err != nil {
+		t.Fatalf("read web copy: %v", err)
+	}
+	src := string(raw)
+	i := strings.Index(src, "`")
+	j := strings.LastIndex(src, "`")
+	if i < 0 || j <= i {
+		t.Fatalf("app-instructions.ts must hold the text in one template literal")
+	}
+	if got := src[i+1 : j]; got != AppInstructionsSnippet {
+		t.Fatalf("web paste-ready text drifted from AppInstructionsSnippet:\nweb: %q\ngo:  %q", got, AppInstructionsSnippet)
+	}
+	for _, want := range []string{"default memory", "get_context", "search memtwig", "remember", "instead of this app's built-in memory", "never have to mention it or @-tag it"} {
+		if !strings.Contains(AppInstructionsSnippet, want) {
+			t.Fatalf("paste-ready text missing %q", want)
+		}
+	}
+	if len(AppInstructionsSnippet) > 1500 {
+		t.Fatalf("paste-ready text is %d bytes; ChatGPT custom instructions cap a field at 1500", len(AppInstructionsSnippet))
 	}
 }

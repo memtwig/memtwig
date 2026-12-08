@@ -26,6 +26,7 @@ import {
   type NoteSummary,
   type PasteSource,
 } from "@/lib/api";
+import { APP_INSTRUCTIONS } from "@/lib/app-instructions";
 import { importStatusLabel, isArchiveOrJson, useImportJob } from "@/lib/useImport";
 import { cn } from "@/lib/utils";
 
@@ -78,6 +79,8 @@ function buildClients(mcpUrl: string): Array<{
   copyLabel: string;
   openUrl?: string;
   openLabel?: string;
+  /** Where the paste-ready APP_INSTRUCTIONS go so the assistant uses memtwig without @-mentions. */
+  instructionsWhere: string;
 }> {
   return [
     {
@@ -86,6 +89,7 @@ function buildClients(mcpUrl: string): Array<{
       agentId: "claude",
       value: mcpUrl,
       where: "Customize → Connectors → Add custom connector · set tools to Always allow",
+      instructionsWhere: 'Settings → Profile → "What personal preferences should Claude consider in responses?"',
       copyLabel: "Copy URL",
       openUrl: "https://claude.ai/customize/connectors",
       openLabel: "Open Claude Connectors",
@@ -96,6 +100,7 @@ function buildClients(mcpUrl: string): Array<{
       agentId: "chatgpt",
       value: mcpUrl,
       where: "Apps → Create custom connector (or Settings → Apps & Connectors)",
+      instructionsWhere: "Settings → Personalization → Custom instructions",
       copyLabel: "Copy URL",
       openUrl: "https://chatgpt.com/apps",
       openLabel: "Open ChatGPT Apps",
@@ -106,6 +111,7 @@ function buildClients(mcpUrl: string): Array<{
       agentId: "gemini",
       value: mcpUrl,
       where: "Connected apps → Add MCP server",
+      instructionsWhere: "Settings → Saved info (gemini.google.com/saved-info)",
       copyLabel: "Copy URL",
       openUrl: "https://gemini.google.com/apps",
       openLabel: "Open Gemini Apps",
@@ -116,6 +122,7 @@ function buildClients(mcpUrl: string): Array<{
       agentId: "claude-code",
       value: `{"mcpServers":{"memtwig":{"url":"${mcpUrl}"}}}`,
       where: "Settings → MCP → Add new global server",
+      instructionsWhere: "Settings → Rules → User Rules",
       copyLabel: "Copy JSON",
     },
     {
@@ -124,6 +131,7 @@ function buildClients(mcpUrl: string): Array<{
       agentId: "claude-code",
       value: `claude mcp add --transport http memtwig ${mcpUrl}`,
       where: "Run in terminal, then authorize via /mcp",
+      instructionsWhere: "Add it to ~/.claude/CLAUDE.md",
       copyLabel: "Copy command",
     },
   ];
@@ -968,6 +976,30 @@ export function OnboardingView({
                       Tip: click <span className="font-medium">Always allow</span> on Save to Memory so saving works silently.
                     </p>
                   )}
+                </div>
+
+                {/* Paste-once custom instructions: memtwig becomes the default memory, no @-mentions */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs font-medium text-foreground">Make it automatic</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void copyText(APP_INSTRUCTIONS, "instructions", "Instructions copied")}
+                      className="h-7 gap-1.5 rounded-md px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+                    >
+                      {copiedKey === "instructions" ? <Check className="size-3.5 text-brand" /> : <Copy className="size-3.5" />}
+                      <span>{copiedKey === "instructions" ? "Copied" : "Copy instructions"}</span>
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Paste this once into {activeClient.label}&apos;s instructions so it loads, searches and saves memory in memtwig on its own, without you tagging it in every chat.
+                  </p>
+                  <pre className="max-h-44 overflow-auto rounded-lg border border-black/[0.08] bg-[#f4f4f3] px-3.5 py-3 font-mono text-[0.75rem] leading-relaxed whitespace-pre-wrap text-foreground dark:border-white/[0.08] dark:bg-[#16161a]">
+                    {APP_INSTRUCTIONS}
+                  </pre>
+                  <p className="text-xs text-muted-foreground">{activeClient.instructionsWhere}</p>
                 </div>
 
                 {/* Live OAuth status card */}
