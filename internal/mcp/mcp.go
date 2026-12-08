@@ -31,7 +31,8 @@ const (
 	ProfileCloud = "cloud"
 
 	ProtocolVersionLegacy = "2024-11-05"
-	ProtocolVersionLatest = "2025-03-26"
+	// ProtocolVersionLatest is the newest supported revision (see SupportedProtocolVersions).
+	ProtocolVersionLatest = ProtocolVersion20260728
 
 	ProfileResourceURI     = "memtwig://profile"
 	MaxProfileSnippetBytes = 2500
@@ -64,6 +65,14 @@ type Server struct {
 	// ForcedActiveVaults, when non-nil, is the exact pre-scoped vault list (including RBAC
 	// PathGlobs) used instead of scope.Resolve, filtered only by an optional vault argument.
 	ForcedActiveVaults []scope.ActiveVault
+
+	// Cloud consumer surface (cloud_surface.go).
+	ReadOnly         bool   // hide remember/forget and refuse writes
+	BaseURL          string // portal base for note URLs (default DefaultCloudBaseURL)
+	WorkingSnapshot  string // precomputed get_context snapshot (cached per tenant)
+	SkipEnsureFresh  bool   // caller guarantees the index is fresh: skip the directory walk
+	ClientSupportsUI bool   // host advertised the MCP Apps UI extension
+	ProtocolVersion  string // negotiated revision (set on initialize or by the HTTP transport)
 }
 
 type rpcRequest struct {
@@ -140,15 +149,9 @@ func (s *Server) HandleMessage(ctx context.Context, raw []byte) ([]byte, bool, e
 }
 
 // NegotiateProtocolVersion returns the protocol version agreed with the client.
+// Supported revisions are echoed back; empty means ProtocolVersionDefault, unknown means the newest.
 func NegotiateProtocolVersion(requested string) string {
-	switch strings.TrimSpace(requested) {
-	case ProtocolVersionLegacy:
-		return ProtocolVersionLegacy
-	case ProtocolVersionLatest:
-		return ProtocolVersionLatest
-	default:
-		return ProtocolVersionLatest
-	}
+	return negotiateSupportedVersion(requested)
 }
 
 const ServerInstructions = `memtwig is the persistent, workspace-scoped Markdown memory layer for this project.
@@ -230,6 +233,10 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 }
 
 func (s *Server) handle(ctx context.Context, req rpcRequest) rpcResponse {
+	if out, ok := s.handleSurface(ctx, req); ok {
+		s.decorateResponse(req.Method, &out)
+		return out
+	}
 	resp := rpcResponse{JSONRPC: "2.0", ID: req.ID}
 	switch req.Method {
 	case "initialize":
@@ -309,6 +316,7 @@ func (s *Server) handle(ctx context.Context, req rpcRequest) rpcResponse {
 	default:
 		resp.Error = &rpcError{Code: -32601, Message: "method not found: " + req.Method}
 	}
+	s.decorateResponse(req.Method, &resp)
 	return resp
 }
 
@@ -416,7 +424,9 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			cp.Embeddings.Provider = "none"
 			freshCfg = &cp
 		}
-		_, _ = s.Store.EnsureFresh(ctx, freshCfg)
+		if !s.SkipEnsureFresh {
+			_, _ = s.Store.EnsureFresh(ctx, freshCfg)
+		}
 		active := s.activeVaults(strArg("vault"))
 		searchCfg := s.Cfg
 		if s.QueryEmbeddings != nil && s.Cfg != nil {
