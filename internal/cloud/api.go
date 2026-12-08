@@ -178,6 +178,13 @@ func (s *CloudServer) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/curator/runs", s.handleCuratorRuns)
 	s.mux.HandleFunc("/api/v1/curator/run", s.handleCuratorRun)
 
+	// 30-second paste-in bootstrap, personalized magic test prompt & 1-click undo
+	s.mux.HandleFunc("/api/v1/onboarding/bootstrap-prompt", s.handleBootstrapPrompt)
+	s.mux.HandleFunc("/api/v1/onboarding/magic-prompt", s.handleMagicPrompt)
+	s.mux.HandleFunc("/api/v1/bootstrap/paste", s.handleBootstrapPaste)
+	s.mux.HandleFunc("/api/v1/history", s.handleHistory)
+	s.mux.HandleFunc("/api/v1/undo/", s.handleUndo)
+
 	// Embedded Cloud Panel SPA (catch-all for GET/HEAD app routes; JSON 404 for unknown /api/*)
 	s.mux.HandleFunc("/", s.handleWebUI)
 }

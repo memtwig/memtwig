@@ -208,13 +208,15 @@ func TestImportObsidianZIPEndToEnd(t *testing.T) {
 		t.Fatalf("expected binary file not to be imported")
 	}
 
-	// Verify single atomic git commit with expected message.
-	logOut, err := runGit(ctx, gitDir, vaultDir, "log", "-n", "1", "--format=%s")
+	// Verify the atomic import commit, followed by the single profile bootstrap commit
+	// (Stage 0 import never shares a commit with the bootstrap, so each is undoable alone).
+	logOut, err := runGit(ctx, gitDir, vaultDir, "log", "-n", "2", "--format=%s")
 	if err != nil {
 		t.Fatalf("git log: %v", err)
 	}
-	if got := strings.TrimSpace(logOut); got != "import: obsidian_zip (2 notes)" {
-		t.Fatalf("unexpected git commit message: %q", got)
+	subjects := strings.Split(strings.TrimSpace(logOut), "\n")
+	if len(subjects) != 2 || subjects[1] != "import: obsidian_zip (2 notes)" || !strings.HasPrefix(subjects[0], "import-distill: obsidian_zip profile bootstrap") {
+		t.Fatalf("unexpected git commit messages: %q", subjects)
 	}
 
 	// Verify async embed job was queued by OnTenantMutated.

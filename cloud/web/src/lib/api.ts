@@ -82,7 +82,7 @@ export type GraphEdge = { source: string; target: string; kind: "link" | "decisi
 
 export type Graph = { nodes: GraphNode[]; edges: GraphEdge[] };
 
-export type ImportStatus = "queued" | "running" | "completed" | "failed";
+export type ImportStatus = "queued" | "running" | "ready_preview" | "completed" | "failed";
 
 export type ImportJob = {
   id: string;
@@ -104,8 +104,61 @@ export type ImportJob = {
 export type ImportAccepted = { import_id: string; status: "queued"; source_kind: string };
 
 export function isImportActive(job: Pick<ImportJob, "status">): boolean {
-  return job.status === "queued" || job.status === "running";
+  return job.status === "queued" || job.status === "running" || job.status === "ready_preview";
 }
+
+/** Profile and projects are already committed; background distillation is still running. */
+export function isImportPreviewReady(job: Pick<ImportJob, "status">): boolean {
+  return job.status === "ready_preview";
+}
+
+export type PasteSource = "chatgpt" | "claude" | "gemini" | "manual";
+
+export type BootstrapPrompt = {
+  prompt: string;
+  lang: "en" | "it" | string;
+  max_bytes: number;
+  sources: PasteSource[];
+};
+
+export type BootstrapNote = { name: string; path: string };
+
+export type BootstrapPasteResult = {
+  notes_created: number;
+  notes_updated: number;
+  profile_updated: boolean;
+  profile_locked?: boolean;
+  preferences: number;
+  projects: BootstrapNote[];
+  files: string[];
+  mode: "structured" | "llm" | "raw" | string;
+  redactions: number;
+  commit?: string;
+  magic_prompt: string;
+  top_project?: string;
+  connected: boolean;
+};
+
+export type MagicPrompt = {
+  prompt: string;
+  lang: string;
+  top_project?: string;
+  top_project_path?: string;
+  has_profile: boolean;
+  connected: boolean;
+  projects: BootstrapNote[];
+};
+
+export type HistoryKind = "curator" | "remember" | "import-distill" | "bootstrap" | string;
+
+export type HistoryEntry = {
+  sha: string;
+  short: string;
+  kind: HistoryKind;
+  subject: string;
+  date: string;
+  reverted: boolean;
+};
 
 export type CuratorRun = {
   id: string;
@@ -251,6 +304,18 @@ export const api = {
   curatorRevert: () =>
     request<{ status: string; run_id: string; reverted_by_sha: string }>("POST", "/api/v1/curator/revert"),
 
+  bootstrapPrompt: (lang?: "en" | "it") =>
+    request<BootstrapPrompt>("GET", `/api/v1/onboarding/bootstrap-prompt${lang ? `?lang=${lang}` : ""}`),
+  bootstrapPaste: (text: string, source: PasteSource = "manual") =>
+    request<BootstrapPasteResult>("POST", "/api/v1/bootstrap/paste", { text, source }),
+  magicPrompt: () => request<MagicPrompt>("GET", "/api/v1/onboarding/magic-prompt"),
+  history: (limit = 30) => request<{ commits: HistoryEntry[] | null }>("GET", `/api/v1/history?limit=${limit}`),
+  undo: (sha: string) =>
+    request<{ status: string; reverted: string; subject: string; revert_commit: string }>(
+      "POST",
+      `/api/v1/undo/${encodeURIComponent(sha)}`,
+    ),
+
   checkout: (plan: BillingPlan) =>
     request<{ session_id: string; url: string }>("POST", "/api/v1/billing/checkout", {
       plan,
@@ -329,7 +394,17 @@ export function errorMessage(err: unknown): string {
     case "no_curator_commit":
       return "There is no curator run left to undo.";
     case "revert_conflict":
-      return "This run can't be undone automatically because later edits touch the same notes.";
+      return "This change can't be undone automatically because later edits touch the same notes.";
+    case "already_reverted":
+      return "This change was already undone.";
+    case "commit_not_reversible":
+      return "Only Memtwig changes (curator, remember, imports, bootstrap) can be undone here.";
+    case "commit_not_found":
+      return "That change no longer exists in your history.";
+    case "paste_too_large":
+      return "That's more than 64 KB. Trim the answer and try again.";
+    case "paste_too_short":
+      return "Paste the full answer from your assistant first.";
     case "subscription_already_active":
       return "You already have an active subscription. Use Manage billing to change it.";
     case "billing_not_configured":

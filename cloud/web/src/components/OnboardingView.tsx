@@ -18,6 +18,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { AgentId } from "@/lib/portal-types";
+import {
+  api,
+  errorMessage,
+  type BootstrapPasteResult,
+  type MagicPrompt,
+  type PasteSource,
+} from "@/lib/api";
 import { importStatusLabel, isArchiveOrJson, useImportJob } from "@/lib/useImport";
 import { cn } from "@/lib/utils";
 
@@ -142,14 +149,69 @@ export function OnboardingView({
   );
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = React.useState(false);
-  const importJob = useImportJob((job) => {
-    if (job.status === "completed") {
-      toast.success(`${job.notes_imported} ${job.notes_imported === 1 ? "note" : "notes"} imported`);
-      onImported?.();
-    } else {
-      toast.error(job.error_message || "Import failed");
+  const [seedMode, setSeedMode] = React.useState<"paste" | "import">("paste");
+  const [pasteSource, setPasteSource] = React.useState<PasteSource>("chatgpt");
+  const [pasteText, setPasteText] = React.useState("");
+  const [extractPrompt, setExtractPrompt] = React.useState<string | null>(null);
+  const [pasting, setPasting] = React.useState(false);
+  const [pasteResult, setPasteResult] = React.useState<BootstrapPasteResult | null>(null);
+  const [magic, setMagic] = React.useState<MagicPrompt | null>(null);
+
+  const refreshMagic = React.useCallback(async () => {
+    try {
+      setMagic(await api.magicPrompt());
+    } catch {
+      /* best effort: falls back to the sample prompt */
     }
-  });
+  }, []);
+
+  const importJob = useImportJob(
+    (job) => {
+      if (job.status === "completed") {
+        toast.success(`${job.notes_imported} ${job.notes_imported === 1 ? "note" : "notes"} imported`);
+        onImported?.();
+        void refreshMagic();
+      } else {
+        toast.error(job.error_message || "Import failed");
+      }
+    },
+    () => {
+      toast.success("Your Second Brain is ready to test");
+      onImported?.();
+      void refreshMagic();
+    },
+  );
+
+  React.useEffect(() => {
+    const lang = navigator.language?.toLowerCase().startsWith("it") ? "it" : "en";
+    let alive = true;
+    api
+      .bootstrapPrompt(lang)
+      .then((res) => alive && setExtractPrompt(res.prompt))
+      .catch(() => alive && setExtractPrompt(null));
+    void refreshMagic();
+    return () => {
+      alive = false;
+    };
+  }, [refreshMagic]);
+
+  const buildSecondBrain = async () => {
+    if (pasting || pasteText.trim().length < 20) return;
+    setPasting(true);
+    try {
+      const res = await api.bootstrapPaste(pasteText, pasteSource);
+      setPasteResult(res);
+      const total = res.notes_created + res.notes_updated;
+      toast.success(`Second Brain ready · ${total} ${total === 1 ? "note" : "notes"}`);
+      onChange({ focus: state.focus || res.top_project || "" });
+      onImported?.();
+      void refreshMagic();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setPasting(false);
+    }
+  };
   const timersRef = React.useRef<number[]>([]);
 
   React.useEffect(() => {
@@ -164,7 +226,10 @@ export function OnboardingView({
 
   const activeClient = CLIENTS.find((c) => c.id === state.client) ?? CLIENTS[0];
   const samplePrompt =
+    pasteResult?.magic_prompt ||
+    (magic?.top_project ? magic.prompt : "") ||
     "What am I focused on right now? Also note that we keep 1-click ZIP export open on downgrade.";
+  const liveConnected = state.connected || Boolean(magic?.connected);
 
   const copyText = async (text: string, key: string, message: string) => {
     try {
@@ -406,6 +471,158 @@ export function OnboardingView({
                   </p>
                 </div>
 
+                {/* Seed path: 30-second paste-in (default) or ZIP/notes import */}
+                <div
+                  role="tablist"
+                  aria-label="How to seed your memory"
+                  className="grid grid-cols-2 gap-1 rounded-lg border border-black/[0.08] bg-[#f4f4f3] p-1 dark:border-white/[0.08] dark:bg-[#16161a]"
+                >
+                  {(
+                    [
+                      { id: "paste", label: "30-Second Paste-In" },
+                      { id: "import", label: "Upload ZIP / notes" },
+                    ] as const
+                  ).map((m) => (
+                    <Button
+                      key={m.id}
+                      type="button"
+                      variant="ghost"
+                      role="tab"
+                      aria-selected={seedMode === m.id}
+                      onClick={() => setSeedMode(m.id)}
+                      className={cn(
+                        "h-8 rounded-md text-[0.8125rem] font-normal",
+                        seedMode === m.id
+                          ? "bg-white font-medium text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.06)] hover:bg-white dark:bg-[#0e0e11] dark:hover:bg-[#0e0e11]"
+                          : "text-muted-foreground hover:bg-transparent hover:text-foreground",
+                      )}
+                    >
+                      {m.label}
+                    </Button>
+                  ))}
+                </div>
+
+                {seedMode === "paste" && (
+                  <div className="stage-enter space-y-4">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[0.8125rem] font-medium text-foreground/90">
+                          1 · Ask your current assistant
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={!extractPrompt}
+                          onClick={() => extractPrompt && void copyText(extractPrompt, "extract", "Prompt copied")}
+                          className="h-7 gap-1.5 rounded-md px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+                        >
+                          {copiedKey === "extract" ? <Check className="size-3.5 text-brand" /> : <Copy className="size-3.5" />}
+                          <span>{copiedKey === "extract" ? "Copied" : "Copy prompt"}</span>
+                        </Button>
+                      </div>
+                      <p className="line-clamp-2 rounded-lg border border-black/[0.08] bg-[#f4f4f3] px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground dark:border-white/[0.08] dark:bg-[#16161a]">
+                        {extractPrompt ?? "Loading prompt…"}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Paste it into ChatGPT, Claude or Gemini. No export email needed.
+                      </p>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="onb-paste" className="text-[0.8125rem] font-medium text-foreground/90">
+                          2 · Paste the answer
+                        </label>
+                        <div className="flex items-center gap-0.5" role="radiogroup" aria-label="Answer source">
+                          {(["chatgpt", "claude", "gemini"] as const).map((src) => (
+                            <Button
+                              key={src}
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              role="radio"
+                              aria-checked={pasteSource === src}
+                              onClick={() => setPasteSource(src)}
+                              className={cn(
+                                "h-6 rounded-[4px] px-2 text-[0.6875rem] font-normal capitalize",
+                                pasteSource === src
+                                  ? "bg-black/[0.06] text-foreground dark:bg-white/[0.1]"
+                                  : "text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {src === "chatgpt" ? "ChatGPT" : src}
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+                      <Textarea
+                        id="onb-paste"
+                        rows={6}
+                        value={pasteText}
+                        maxLength={64 * 1024}
+                        onChange={(e) => setPasteText(e.target.value)}
+                        placeholder="## About me&#10;## Active projects&#10;## Preferences…"
+                        className={cn(fieldClass, "min-h-[140px] resize-none px-3.5 py-3 font-mono text-[0.8125rem] leading-relaxed")}
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Secrets and &lt;private&gt; blocks are stripped before anything is saved.
+                      </p>
+                    </div>
+
+                    <Button
+                      type="button"
+                      disabled={pasting || pasteText.trim().length < 20}
+                      onClick={() => void buildSecondBrain()}
+                      className={cn(primaryCtaClass, "gap-2")}
+                    >
+                      {pasting ? <CircleNotch className="size-4 animate-spin" /> : <Sparkle className="size-4" />}
+                      {pasting ? "Building…" : "Build my Second Brain"}
+                    </Button>
+
+                    {pasteResult && (
+                      <div
+                        role="status"
+                        aria-live="polite"
+                        className="stage-enter space-y-3 rounded-lg border border-[#14783a]/35 bg-[#14783a]/[0.06] p-4 dark:border-[#58cc7d]/35 dark:bg-[#58cc7d]/[0.08]"
+                      >
+                        <div className="flex items-center gap-2 text-[0.8125rem] font-medium text-foreground">
+                          <Check className="size-4 text-[#14783a] dark:text-[#6ad690]" weight="bold" />
+                          <span>
+                            {pasteResult.profile_locked
+                              ? "Profile is locked, kept as is"
+                              : pasteResult.profile_updated
+                                ? "Profile created"
+                                : "Profile unchanged"}
+                            {pasteResult.preferences > 0 && ` · ${pasteResult.preferences} preferences`}
+                            {pasteResult.redactions > 0 && ` · ${pasteResult.redactions} secrets removed`}
+                          </span>
+                        </div>
+                        {pasteResult.projects.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {pasteResult.projects.map((p) => (
+                              <span
+                                key={p.path}
+                                className="inline-flex items-center gap-1.5 rounded-[4px] border border-border bg-white px-2 py-0.5 text-xs text-foreground dark:bg-[#0e0e11]"
+                              >
+                                <FileText className="size-3.5 text-muted-foreground" />
+                                <span className="max-w-[160px] truncate">{p.name}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <MagicPromptCard
+                          prompt={pasteResult.magic_prompt}
+                          copied={copiedKey === "magic"}
+                          onCopy={() => void copyText(pasteResult.magic_prompt, "magic", "Magic test prompt copied")}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {seedMode === "import" && (
+                <>
                 {/* Two quick action buttons mirroring ref 2 top row */}
                 <div
                   className={cn(
@@ -464,7 +681,9 @@ export function OnboardingView({
                     className="-mt-2 space-y-1 rounded-lg border border-border bg-[#f4f4f3] px-3 py-2 text-[0.8125rem] dark:bg-[#16161a]"
                   >
                     <div className="flex items-center gap-2">
-                      {importJob.busy ? (
+                      {importJob.state.phase === "preview" ? (
+                        <Check className="size-3.5 shrink-0 text-[#14783a] dark:text-[#6ad690]" />
+                      ) : importJob.busy ? (
                         <CircleNotch className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
                       ) : importJob.state.phase === "done" ? (
                         <Check className="size-3.5 shrink-0 text-foreground" />
@@ -490,6 +709,31 @@ export function OnboardingView({
                         )}
                       </ul>
                     )}
+                  </div>
+                )}
+
+                {(importJob.state.phase === "preview" || importJob.state.phase === "done") && magic?.top_project && (
+                  <div className="stage-enter space-y-3 rounded-lg border border-[#14783a]/35 bg-[#14783a]/[0.06] p-4 dark:border-[#58cc7d]/35 dark:bg-[#58cc7d]/[0.08]">
+                    <p className="text-[0.8125rem] font-medium text-foreground">
+                      Extracted {magic.projects.length} {magic.projects.length === 1 ? "project" : "projects"}
+                      {magic.has_profile && " and your profile"}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {magic.projects.map((p) => (
+                        <span
+                          key={p.path}
+                          className="inline-flex items-center gap-1.5 rounded-[4px] border border-border bg-white px-2 py-0.5 text-xs text-foreground dark:bg-[#0e0e11]"
+                        >
+                          <FileText className="size-3.5 text-muted-foreground" />
+                          <span className="max-w-[160px] truncate">{p.name}</span>
+                        </span>
+                      ))}
+                    </div>
+                    <MagicPromptCard
+                      prompt={magic.prompt}
+                      copied={copiedKey === "magic"}
+                      onCopy={() => void copyText(magic.prompt, "magic", "Magic test prompt copied")}
+                    />
                   </div>
                 )}
 
@@ -558,9 +802,16 @@ export function OnboardingView({
                     </div>
                   )}
                 </div>
+                </>
+                )}
 
                 <div className="space-y-4 pt-1">
-                  <Button type="button" onClick={() => onChange({ step: 1 })} className={primaryCtaClass}>
+                  <Button
+                    type="button"
+                    variant={seedMode === "paste" && !pasteResult ? "ghost" : "default"}
+                    onClick={() => onChange({ step: 1 })}
+                    className={seedMode === "paste" && !pasteResult ? cn(tileBtnClass, "w-full") : primaryCtaClass}
+                  >
                     Continue
                   </Button>
                   <p className="text-center text-xs text-muted-foreground">
@@ -636,33 +887,49 @@ export function OnboardingView({
                     {activeClient.value}
                   </code>
                   <p className="text-xs text-muted-foreground">{activeClient.where}</p>
+                  {activeClient.id === "claude" && (
+                    <p className="rounded-md border border-black/[0.08] px-3 py-2 text-xs text-foreground/85 dark:border-white/[0.08]">
+                      Tip: click <span className="font-medium">Always allow</span> on Save to Memory so saving works silently.
+                    </p>
+                  )}
                 </div>
 
                 {/* Live OAuth status card */}
                 <div
                   className={cn(
                     "flex items-center justify-between gap-3 rounded-lg border px-3.5 py-3 text-xs transition-colors",
-                    state.connected
+                    liveConnected
                       ? "border-[#14783a]/35 bg-[#14783a]/[0.08] text-foreground dark:border-[#58cc7d]/35 dark:bg-[#58cc7d]/[0.1]"
                       : "border-black/[0.08] bg-[#f4f4f3] text-muted-foreground dark:border-white/[0.08] dark:bg-[#16161a]",
                   )}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
-                    {state.connected ? (
+                    {liveConnected ? (
                       <Check className="size-4 shrink-0 text-[#14783a] dark:text-[#6ad690]" weight="bold" />
                     ) : (
                       <CircleNotch className="size-4 shrink-0 animate-spin" />
                     )}
                     <div className="min-w-0">
                       <p className="truncate font-medium text-foreground">
-                        {state.connected ? `${activeClient.label} connected` : `Waiting for ${activeClient.label}`}
+                        {liveConnected ? `${activeClient.label} connected` : `Waiting for ${activeClient.label}`}
                       </p>
                       <p className="tabular text-muted-foreground">
-                        {state.connected ? "14-day cardless trial active" : "14-day trial starts on first link"}
+                        {liveConnected ? "14-day cardless trial active" : "14-day trial starts on first link"}
                       </p>
                     </div>
                   </div>
-                  {!state.connected && (
+                  {!liveConnected && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void refreshMagic()}
+                      className="h-7 shrink-0 rounded-md px-2.5 text-xs font-normal text-foreground hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+                    >
+                      Check
+                    </Button>
+                  )}
+                  {!liveConnected && (
                     <Button
                       type="button"
                       variant="ghost"
@@ -678,7 +945,7 @@ export function OnboardingView({
 
                 <div className="space-y-4 pt-1">
                   <Button type="button" onClick={() => onChange({ step: 2 })} className={primaryCtaClass}>
-                    {state.connected ? "Continue" : "Continue anyway"}
+                    {liveConnected ? "Continue" : "Continue anyway"}
                   </Button>
                   <p className="text-center text-xs text-muted-foreground">
                     Need to edit your note?{" "}
@@ -719,7 +986,9 @@ export function OnboardingView({
                       className="h-8 gap-1.5 rounded-md border-black/10 bg-white px-3 text-xs font-normal text-foreground hover:bg-black/[0.03] dark:border-white/12 dark:bg-[#0e0e11] dark:hover:bg-white/[0.06]"
                     >
                       {copiedKey === "prompt" ? <Check className="size-3.5 text-brand" /> : <Copy className="size-3.5" />}
-                      <span>{copiedKey === "prompt" ? "Copied" : "Copy prompt"}</span>
+                      <span>
+                        {copiedKey === "prompt" ? "Copied" : samplePrompt.startsWith("What am I") ? "Copy prompt" : "Copy Magic Test Prompt"}
+                      </span>
                     </Button>
                     {verifyPhase !== "done" && (
                       <Button
@@ -820,6 +1089,31 @@ export function OnboardingView({
           </div>
         </div>
       </main>
+    </div>
+  );
+}
+
+function MagicPromptCard({ prompt, copied, onCopy }: { prompt: string; copied: boolean; onCopy: () => void }) {
+  return (
+    <div className="space-y-2 rounded-md border border-black/[0.08] bg-white p-3 dark:border-white/[0.1] dark:bg-[#0c0c0f]">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-foreground">Magic test prompt</span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onCopy}
+          className="h-7 gap-1.5 rounded-md border-black/10 bg-white px-2.5 text-xs font-normal text-foreground hover:bg-black/[0.03] dark:border-white/12 dark:bg-[#0e0e11] dark:hover:bg-white/[0.06]"
+        >
+          {copied ? <Check className="size-3.5 text-brand" /> : <Copy className="size-3.5" />}
+          <span>{copied ? "Copied" : "Copy Magic Test Prompt"}</span>
+        </Button>
+      </div>
+      <p className="text-[0.8125rem] leading-relaxed text-foreground">&ldquo;{prompt}&rdquo;</p>
+      <p className="text-xs text-muted-foreground">
+        Paste it into Claude, ChatGPT or Gemini once Memtwig is connected. In Claude, click &lsquo;Always allow&rsquo; on
+        Save to Memory so saving works silently.
+      </p>
     </div>
   );
 }
