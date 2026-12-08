@@ -805,6 +805,7 @@ func cmdProposal() *cobra.Command {
 			if p.Kind == "delete" && p.Status == proposal.StatusApproved {
 				if st, err := index.Open(dbPath); err == nil {
 					_ = st.DeleteDocument(vName, p.Path)
+					_, _ = st.EnsureFresh(context.Background(), cfg)
 					_ = st.Close()
 				}
 			}
@@ -865,6 +866,7 @@ func cmdProposal() *cobra.Command {
 			if p.Kind == "delete" {
 				if st, err := index.Open(dbPath); err == nil {
 					_ = st.DeleteDocument(vName, p.Path)
+					_, _ = st.EnsureFresh(context.Background(), cfg)
 					_ = st.Close()
 				}
 			}
