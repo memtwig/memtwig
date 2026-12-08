@@ -33,7 +33,7 @@ export function planState(me: Me): PlanState {
     };
   }
   if ((me.tenant.plan || me.subscription?.plan) === "trial") {
-    if (!me.tenant.trial_started_at) return { kind: "trial-pending" };
+    if (!me.tenant.trial_ends_at && !me.tenant.trial_started_at) return { kind: "trial-pending" };
     const d = daysLeft(me.tenant.trial_ends_at);
     return { kind: "trial", days: d ?? 0, endsOn: formatDay(me.tenant.trial_ends_at) };
   }

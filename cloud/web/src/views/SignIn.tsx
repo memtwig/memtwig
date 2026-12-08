@@ -23,6 +23,8 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void | Promise<void> 
   const [inviteCode, setInviteCode] = React.useState("");
   const [config, setConfig] = React.useState<AuthConfig>(DEFAULT_CONFIG);
   const [inviteFromUrl, setInviteFromUrl] = React.useState(false);
+  const [invitePrompted, setInvitePrompted] = React.useState(false);
+  const inviteRef = React.useRef<HTMLInputElement>(null);
   const hasPasskeys = React.useMemo(passkeysSupported, []) && config.passkeys_enabled;
 
   React.useEffect(() => {
@@ -49,11 +51,16 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void | Promise<void> 
     return () => window.clearTimeout(t);
   }, [cooldown]);
 
+  // Never shown up front: only for ?invite= links or after the backend says this email needs one.
   const showInvite =
-    config.signup_mode === "invite_only" ||
     inviteFromUrl ||
+    invitePrompted ||
     problem?.code === "invite_required" ||
     problem?.code === "invalid_invite";
+
+  React.useEffect(() => {
+    if (invitePrompted) inviteRef.current?.focus();
+  }, [invitePrompted]);
 
   async function sendLink(target: string) {
     setProblem(null);
@@ -67,7 +74,9 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void | Promise<void> 
       setSentTo(target);
       setCooldown(RESEND_SECONDS);
     } catch (err) {
-      setProblem({ message: errorMessage(err), code: err instanceof ApiError ? err.code : undefined });
+      const code = err instanceof ApiError ? err.code : undefined;
+      if (code === "invite_required" || code === "invalid_invite") setInvitePrompted(true);
+      setProblem({ message: errorMessage(err), code });
     } finally {
       setBusy("idle");
     }
@@ -161,24 +170,32 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void | Promise<void> 
                   autoComplete="username webauthn"
                   placeholder="you@example.com"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (!inviteFromUrl) setInvitePrompted(false);
+                  }}
                   aria-invalid={problem?.code === "invalid_email" || undefined}
                   className="h-11 bg-surface text-[15px]"
                 />
                 {showInvite && (
-                  <Input
-                    id="invite"
-                    type="text"
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    aria-label="Invite code"
-                    placeholder="Beta invite code (new accounts only)"
-                    value={inviteCode}
-                    onChange={(e) => setInviteCode(e.target.value)}
-                    aria-invalid={problem?.code === "invalid_invite" || problem?.code === "invite_required" || undefined}
-                    className="h-11 bg-surface text-[15px]"
-                  />
+                  <>
+                    <label htmlFor="invite" className="block pt-1 text-sm font-medium text-subtle">
+                      Invite code
+                    </label>
+                    <Input
+                      id="invite"
+                      ref={inviteRef}
+                      type="text"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder="Enter your beta invite code"
+                      value={inviteCode}
+                      onChange={(e) => setInviteCode(e.target.value)}
+                      aria-invalid={problem?.code === "invalid_invite" || undefined}
+                      className="h-11 bg-surface text-[15px]"
+                    />
+                  </>
                 )}
                 <Button type="submit" size="lg" className="h-11 w-full text-[15px]" disabled={busy !== "idle"}>
                   {busy === "link" ? "Sending..." : "Email me a sign-in link"}
@@ -223,6 +240,13 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void | Promise<void> 
 }
 
 function ProblemLine({ problem }: { problem: NonNullable<Problem> }) {
+  if (problem.code === "invite_required") {
+    return (
+      <p role="status" className="mt-4 text-sm leading-relaxed text-subtle">
+        {problem.message}
+      </p>
+    );
+  }
   return (
     <p role="alert" className="mt-4 flex gap-2 text-sm leading-relaxed text-[#f4a493]">
       <span aria-hidden="true" className="mt-[0.55em] size-1.5 shrink-0 rounded-full bg-[#f0604f]" />

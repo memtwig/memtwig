@@ -247,6 +247,7 @@ func TestMCPToolAnnotations(t *testing.T) {
 					ReadOnlyHint    bool   `json:"readOnlyHint"`
 					DestructiveHint bool   `json:"destructiveHint"`
 					IdempotentHint  bool   `json:"idempotentHint"`
+					OpenWorldHint   *bool  `json:"openWorldHint"`
 				} `json:"annotations"`
 			} `json:"tools"`
 		} `json:"result"`
@@ -261,6 +262,7 @@ func TestMCPToolAnnotations(t *testing.T) {
 		idempotent  bool
 	}{
 		"memory_search":          {readOnly: true, destructive: false, idempotent: true},
+		"memory_list":            {readOnly: true, destructive: false, idempotent: true},
 		"memory_read":            {readOnly: true, destructive: false, idempotent: true},
 		"memory_status":          {readOnly: true, destructive: false, idempotent: true},
 		"memory_proposals":       {readOnly: true, destructive: false, idempotent: true},
@@ -285,6 +287,9 @@ func TestMCPToolAnnotations(t *testing.T) {
 		if tool.Annotations.Title == "" {
 			t.Fatalf("tool %q missing annotations.title", tool.Name)
 		}
+		if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
+			t.Fatalf("tool %q expected openWorldHint=false, got %v", tool.Name, tool.Annotations.OpenWorldHint)
+		}
 		if tool.Annotations.ReadOnlyHint != want.readOnly ||
 			tool.Annotations.DestructiveHint != want.destructive ||
 			tool.Annotations.IdempotentHint != want.idempotent {
@@ -294,10 +299,21 @@ func TestMCPToolAnnotations(t *testing.T) {
 }
 
 func TestMCPProfilesAndProtocolNegotiation(t *testing.T) {
+	type serverIcon struct {
+		Src      string   `json:"src"`
+		MimeType string   `json:"mimeType"`
+		Sizes    []string `json:"sizes"`
+	}
 	type initResp struct {
 		Result struct {
 			ProtocolVersion string `json:"protocolVersion"`
 			Instructions    string `json:"instructions"`
+			ServerInfo      struct {
+				Name    string       `json:"name"`
+				Version string       `json:"version"`
+				Title   string       `json:"title"`
+				Icons   []serverIcon `json:"icons"`
+			} `json:"serverInfo"`
 		} `json:"result"`
 	}
 
@@ -316,6 +332,9 @@ func TestMCPProfilesAndProtocolNegotiation(t *testing.T) {
 	}
 	if !strings.Contains(rLocal.Result.Instructions, "memtwig curate") || !strings.Contains(rLocal.Result.Instructions, "memtwig split") {
 		t.Fatalf("local profile instructions should keep CLI commands: %s", rLocal.Result.Instructions)
+	}
+	if rLocal.Result.ServerInfo.Title != "" || len(rLocal.Result.ServerInfo.Icons) != 0 {
+		t.Fatalf("local profile should omit cloud title/icons, got %+v", rLocal.Result.ServerInfo)
 	}
 
 	// Cloud profile strips CLI commands and negotiates 2025-03-26.
@@ -336,9 +355,28 @@ func TestMCPProfilesAndProtocolNegotiation(t *testing.T) {
 			t.Fatalf("cloud profile instructions must not contain %q: %s", forbidden, rCloud.Result.Instructions)
 		}
 	}
-	for _, required := range []string{"Second Brain", "memory_search", "memory_propose"} {
+	for _, required := range []string{"Second Brain", "memory_search", "memory_list", "memory_propose", "Present memory naturally", "NEVER dump raw .md"} {
 		if !strings.Contains(rCloud.Result.Instructions, required) {
 			t.Fatalf("cloud profile instructions missing %q: %s", required, rCloud.Result.Instructions)
+		}
+	}
+	if rCloud.Result.ServerInfo.Title != "Memtwig" {
+		t.Fatalf("cloud profile serverInfo.title = %q, want %q", rCloud.Result.ServerInfo.Title, "Memtwig")
+	}
+	if len(rCloud.Result.ServerInfo.Icons) != 2 {
+		t.Fatalf("cloud profile serverInfo.icons count = %d, want 2: %+v", len(rCloud.Result.ServerInfo.Icons), rCloud.Result.ServerInfo.Icons)
+	}
+	wantIcons := []struct {
+		src  string
+		size string
+	}{
+		{"https://app.memtwig.com/favicon-192x192.png", "192x192"},
+		{"https://app.memtwig.com/favicon-48x48.png", "48x48"},
+	}
+	for i, want := range wantIcons {
+		got := rCloud.Result.ServerInfo.Icons[i]
+		if got.Src != want.src || got.MimeType != "image/png" || len(got.Sizes) != 1 || got.Sizes[0] != want.size {
+			t.Fatalf("cloud profile serverInfo.icons[%d] = %+v, want src=%q mimeType=image/png sizes=[%q]", i, got, want.src, want.size)
 		}
 	}
 
@@ -497,5 +535,193 @@ func TestMCPProfileInjectionAndResources(t *testing.T) {
 	}
 	if !strings.Contains(string(rawErr), `"error"`) {
 		t.Fatalf("expected RPC error for unknown URI, got %s", string(rawErr))
+	}
+}
+
+func TestMCPMemoryList(t *testing.T) {
+	tmp := t.TempDir()
+	personalDir := filepath.Join(tmp, "personal")
+	workDir := filepath.Join(tmp, "work")
+	outsideFile := filepath.Join(tmp, "outside.md")
+	for _, d := range []string{
+		filepath.Join(personalDir, "projects", "sub"),
+		filepath.Join(personalDir, "people"),
+		filepath.Join(personalDir, "secret"),
+		filepath.Join(workDir, "projects"),
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_ = os.WriteFile(outsideFile, []byte("# Outside\nShould not be listed.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(personalDir, "overview.md"), []byte("---\nstatus: active\nupdated: 2026-12-01\n---\n# Home Overview\nRoot note.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(personalDir, "projects", "alpha.md"), []byte("---\nstatus: active\nupdated: 2026-12-05\n---\n# Alpha Project\nDetails.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(personalDir, "projects", "sub", "beta.md"), []byte("No heading and no updated header.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(personalDir, "people", "alice.md"), []byte("updated: 2026-11-20\n# Alice\nTeammate.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(personalDir, "secret", "hidden.md"), []byte("# Hidden\nNot in scope.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(workDir, "projects", "roadmap.md"), []byte("status: parked\nupdated: 2026-12-02\n# Roadmap\nQ4 plan.\n"), 0o644)
+	// Symlink escaping vault root: must be skipped in cloud mode.
+	_ = os.Symlink(outsideFile, filepath.Join(personalDir, "projects", "escape.md"))
+
+	cfg := config.Default()
+	cfg.Vaults["personal"] = config.VaultConfig{
+		Path:          personalDir,
+		Kind:          "personal",
+		DefaultWrite:  "direct",
+		AlwaysInclude: []string{"overview.md", "projects/**", "people/**"},
+	}
+	cfg.Vaults["work"] = config.VaultConfig{
+		Path:         workDir,
+		Kind:         "org",
+		DefaultWrite: "propose",
+		MatchPaths:   []string{tmp + "/**"},
+	}
+
+	srv := &mcp.Server{
+		Cfg:     cfg,
+		Cwd:     filepath.Join(tmp, "repo"),
+		Version: "1.9.0-test",
+		Profile: mcp.ProfileCloud,
+	}
+
+	type listPayload struct {
+		Total     int  `json:"total"`
+		Truncated bool `json:"truncated"`
+		Notes     []struct {
+			Vault   string `json:"vault"`
+			Path    string `json:"path"`
+			Title   string `json:"title"`
+			Folder  string `json:"folder"`
+			Updated string `json:"updated"`
+			Status  string `json:"status"`
+		} `json:"notes"`
+	}
+
+	callList := func(t *testing.T, args map[string]any) (string, bool) {
+		t.Helper()
+		reqBytes, err := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name":      "memory_list",
+				"arguments": args,
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, isNotif, err := srv.HandleMessage(context.Background(), reqBytes)
+		if err != nil || isNotif {
+			t.Fatalf("HandleMessage memory_list failed: isNotif=%v err=%v", isNotif, err)
+		}
+		var resp struct {
+			Result struct {
+				IsError bool `json:"isError"`
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			t.Fatal(err)
+		}
+		if len(resp.Result.Content) == 0 {
+			t.Fatalf("empty content in response: %s", string(raw))
+		}
+		return resp.Result.Content[0].Text, resp.Result.IsError
+	}
+
+	// 1. Default list returns all in-scope notes, excluding secret/hidden.md (AllowsPath) and escape.md (symlink).
+	text, isErr := callList(t, map[string]any{})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+	var all listPayload
+	if err := json.Unmarshal([]byte(text), &all); err != nil {
+		t.Fatalf("unmarshal list payload: %v\n%s", err, text)
+	}
+	if all.Total != 5 || all.Truncated || len(all.Notes) != 5 {
+		t.Fatalf("expected 5 notes (truncated=false), got total=%d truncated=%v len=%d: %+v", all.Total, all.Truncated, len(all.Notes), all.Notes)
+	}
+	for _, n := range all.Notes {
+		if n.Path == "secret/hidden.md" {
+			t.Fatalf("disallowed path secret/hidden.md leaked into memory_list")
+		}
+		if n.Path == "projects/escape.md" {
+			t.Fatalf("symlink escape.md leaked into cloud memory_list")
+		}
+		if len(n.Updated) != 10 {
+			t.Fatalf("expected YYYY-MM-DD updated date for %s, got %q", n.Path, n.Updated)
+		}
+	}
+	// Check root note metadata and filename fallback title.
+	if all.Notes[0].Vault != "personal" || all.Notes[0].Folder != "" || all.Notes[0].Title != "Home Overview" || all.Notes[0].Path != "overview.md" || all.Notes[0].Updated != "2026-12-01" || all.Notes[0].Status != "active" {
+		t.Fatalf("unexpected first note: %+v", all.Notes[0])
+	}
+	var sawBeta bool
+	for _, n := range all.Notes {
+		if n.Path == "projects/sub/beta.md" {
+			sawBeta = true
+			if n.Title != "beta" || n.Folder != "projects/sub" {
+				t.Fatalf("unexpected beta note metadata: %+v", n)
+			}
+		}
+	}
+	if !sawBeta {
+		t.Fatalf("expected projects/sub/beta.md in results: %+v", all.Notes)
+	}
+
+	// 2. Filter by vault.
+	text, isErr = callList(t, map[string]any{"vault": "work"})
+	if isErr {
+		t.Fatalf("vault filter failed: %s", text)
+	}
+	var workOnly listPayload
+	if err := json.Unmarshal([]byte(text), &workOnly); err != nil {
+		t.Fatal(err)
+	}
+	if workOnly.Total != 1 || len(workOnly.Notes) != 1 || workOnly.Notes[0].Vault != "work" || workOnly.Notes[0].Path != "projects/roadmap.md" {
+		t.Fatalf("unexpected work vault results: %+v", workOnly)
+	}
+
+	// 3. Filter by folder ("projects" and "projects/" produce identical results).
+	for _, folderArg := range []string{"projects", "projects/"} {
+		text, isErr = callList(t, map[string]any{"vault": "personal", "folder": folderArg})
+		if isErr {
+			t.Fatalf("folder filter %q failed: %s", folderArg, text)
+		}
+		var proj listPayload
+		if err := json.Unmarshal([]byte(text), &proj); err != nil {
+			t.Fatal(err)
+		}
+		if proj.Total != 2 || len(proj.Notes) != 2 {
+			t.Fatalf("folder=%q expected 2 notes, got %+v", folderArg, proj)
+		}
+		if proj.Notes[0].Path != "projects/alpha.md" || proj.Notes[1].Path != "projects/sub/beta.md" {
+			t.Fatalf("folder=%q unexpected notes: %+v", folderArg, proj.Notes)
+		}
+	}
+
+	// 4. Rejects traversal and absolute folder paths.
+	for _, bad := range []string{"../etc", "projects/../etc", "/etc"} {
+		text, isErr = callList(t, map[string]any{"folder": bad})
+		if !isErr {
+			t.Fatalf("expected error for folder %q, got success: %s", bad, text)
+		}
+	}
+
+	// 5. Respects limit and sets total + truncated accurately.
+	text, isErr = callList(t, map[string]any{"limit": 2})
+	if isErr {
+		t.Fatalf("limit call failed: %s", text)
+	}
+	var limited listPayload
+	if err := json.Unmarshal([]byte(text), &limited); err != nil {
+		t.Fatal(err)
+	}
+	if limited.Total != 5 || !limited.Truncated || len(limited.Notes) != 2 {
+		t.Fatalf("expected total=5 truncated=true len=2, got %+v", limited)
 	}
 }

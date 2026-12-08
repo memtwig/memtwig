@@ -80,7 +80,7 @@ func TestGeminiOAuthRedirectHosts_DCRAndAuthorize(t *testing.T) {
 			t.Fatalf("authorize for %s: got %d %s", redir, arec.Code, arec.Body.String())
 		}
 		ru, _ := url.Parse(redir)
-		wantCSP := "form-action 'self' https://" + ru.Host + ";"
+		wantCSP := "form-action 'self' https://" + ru.Host + " https://*.google.com https://*.googleusercontent.com;"
 		if csp := arec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, wantCSP) {
 			t.Fatalf("authorize CSP for %s = %q, want %q", redir, csp, wantCSP)
 		}

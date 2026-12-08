@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -54,12 +55,13 @@ func main() {
 	maxImportBytes := envInt64("MEMTWIG_CLOUD_MAX_IMPORT_BYTES", cloud.DefaultMaxImportBytes)
 	workerCount := envInt("MEMTWIG_CLOUD_WORKERS", 2)
 
-	issuer := envOr("MEMTWIG_CLOUD_ISSUER", "https://mcp.memtwig.com")
+	issuer := envOr("MEMTWIG_CLOUD_ISSUER", "https://app.memtwig.com")
 	resourceURL := envOr("MEMTWIG_CLOUD_RESOURCE_URL", strings.TrimRight(issuer, "/")+"/mcp")
 	// Single-host default: serve login + OAuth consent on the same host so __Host- cookies work without cross-subdomain Domain sharing.
 	appURL := envOr("MEMTWIG_CLOUD_APP_URL", issuer)
 	rpID := envOr("MEMTWIG_CLOUD_RP_ID", "memtwig.com")
 	rpOrigins := splitCSV(envOr("MEMTWIG_CLOUD_RP_ORIGINS", appURL))
+	redirectFromHosts := splitCSV(os.Getenv("MEMTWIG_CLOUD_REDIRECT_FROM_HOSTS"))
 	allowedRedirectHosts := splitCSV(os.Getenv("MEMTWIG_CLOUD_ALLOWED_REDIRECT_HOSTS"))
 	secureCookie := envBool("MEMTWIG_CLOUD_SECURE_COOKIE", true)
 
@@ -255,9 +257,14 @@ func main() {
 		log.Fatalf("init cloud server: %v", err)
 	}
 
+	var handler http.Handler = srv
+	if len(redirectFromHosts) > 0 {
+		handler = withCanonicalHostRedirect(srv, appURL, redirectFromHosts)
+	}
+
 	httpSrv := &http.Server{
 		Addr:              addr,
-		Handler:           srv,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      90 * time.Second,
@@ -317,6 +324,63 @@ func validateAuthHostCoherence(issuer, appURL string) error {
 		return fmt.Errorf("MEMTWIG_CLOUD_APP_URL host (%s) must match MEMTWIG_CLOUD_ISSUER host (%s) for host-only __Host- session cookies", au.Host, iu.Host)
 	}
 	return nil
+}
+
+// withCanonicalHostRedirect permanently redirects configured legacy hosts (e.g. mcp.memtwig.com)
+// to canonicalBaseURL (e.g. https://app.memtwig.com), preserving path, query, and HTTP method.
+func withCanonicalHostRedirect(next http.Handler, canonicalBaseURL string, redirectFromHosts []string) http.Handler {
+	canon, err := url.Parse(strings.TrimRight(strings.TrimSpace(canonicalBaseURL), "/"))
+	if err != nil || canon.Scheme == "" || canon.Host == "" {
+		return next
+	}
+	canonHost := normalizeHostOnly(canon.Host)
+	from := make(map[string]struct{}, len(redirectFromHosts))
+	for _, h := range redirectFromHosts {
+		nh := normalizeHostOnly(h)
+		if nh == "" || nh == canonHost {
+			continue
+		}
+		from[nh] = struct{}{}
+	}
+	if len(from) == 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if _, ok := from[normalizeHostOnly(r.Host)]; !ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		target := url.URL{
+			Scheme:   canon.Scheme,
+			Host:     canon.Host,
+			Path:     r.URL.Path,
+			RawPath:  r.URL.RawPath,
+			RawQuery: r.URL.RawQuery,
+		}
+		if target.Path == "" {
+			target.Path = "/"
+		}
+		status := http.StatusPermanentRedirect
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			status = http.StatusMovedPermanently
+		}
+		http.Redirect(w, r, target.String(), status)
+	})
+}
+
+func normalizeHostOnly(hostport string) string {
+	h := strings.TrimSpace(hostport)
+	if h == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		h = host
+	}
+	return strings.ToLower(strings.TrimSuffix(h, "."))
 }
 
 func runMaintenanceLoops(ctx context.Context, store cloud.ControlPlaneStore, tenants *cloud.TenantManager, billing *cloud.BillingService, workers *cloud.WorkerPool) {

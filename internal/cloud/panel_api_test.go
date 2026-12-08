@@ -1,8 +1,10 @@
 package cloud
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -606,5 +608,52 @@ func TestPanelWebUISPAFallbackAndSecurity(t *testing.T) {
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login?next=%2Foauth%2Fauthorize%3Fclient_id%3Dx", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/api/v1/auth/magic-link/request") {
 		t.Fatalf("GET /login regression: code=%d", rec.Code)
+	}
+}
+
+func TestPanelWebUIFavicons(t *testing.T) {
+	srv, _, _, _, _ := newPanelTestServer(t, 10*1024*1024, config.EmbeddingsConfig{Provider: "stub"}, true, nil)
+
+	cases := []struct {
+		path      string
+		wantTypes []string
+	}{
+		{"/favicon-48x48.png", []string{"image/png"}},
+		{"/favicon-192x192.png", []string{"image/png"}},
+		{"/favicon.ico", []string{"image/x-icon", "image/vnd.microsoft.icon"}},
+	}
+
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: got %d, want 200", tc.path, rec.Code)
+		}
+		ct := rec.Header().Get("Content-Type")
+		matched := false
+		for _, want := range tc.wantTypes {
+			if strings.Contains(ct, want) {
+				matched = true
+				break
+			}
+		}
+		if !matched || strings.Contains(ct, "text/html") {
+			t.Fatalf("GET %s Content-Type = %q, want one of %v", tc.path, ct, tc.wantTypes)
+		}
+
+		if tc.path == "/favicon-48x48.png" {
+			img, err := png.Decode(bytes.NewReader(rec.Body.Bytes()))
+			if err != nil {
+				t.Fatalf("decode %s as PNG: %v", tc.path, err)
+			}
+			b := img.Bounds()
+			if b.Dx() != 48 || b.Dy() != 48 {
+				t.Fatalf("%s bounds = %dx%d, want 48x48", tc.path, b.Dx(), b.Dy())
+			}
+			_, _, _, a := img.At(0, 0).RGBA()
+			if a != 0 {
+				t.Fatalf("%s corner (0,0) alpha = %d, want 0 (transparent)", tc.path, a)
+			}
+		}
 	}
 }

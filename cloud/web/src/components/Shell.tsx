@@ -126,6 +126,11 @@ export function Shell() {
     ...INITIAL_ONBOARDING_STATE,
     name: me.user.display_name?.trim() || me.user.email.split("@")[0] || "You",
     focus: "",
+    connected: Boolean(
+      me.tenant.trial_ends_at ||
+        me.tenant.trial_started_at ||
+        (me.tenant.plan && me.tenant.plan !== "trial"),
+    ),
     completed: initialDone,
   }));
 

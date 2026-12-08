@@ -21,6 +21,14 @@ export function ServiceIcon({ id, className = "size-4" }: { id: OnboardingClient
     );
   }
 
+  if (id === "gemini") {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 24 24" className={className} fill="#4285F4">
+        <path d="M12 0C12 6.627 6.627 12 0 12c6.627 0 12 5.373 12 12 0-6.627 5.373-12 12-12-6.627 0-12-5.373-12-12z" />
+      </svg>
+    );
+  }
+
   if (id === "cursor") {
     return (
       <svg aria-hidden="true" viewBox="0 0 24 24" className={className} fill="currentColor" fillRule="evenodd">

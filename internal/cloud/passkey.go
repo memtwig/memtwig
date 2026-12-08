@@ -59,7 +59,7 @@ func NewPasskeyService(cfg PasskeyConfig) (*PasskeyService, error) {
 	}
 	origins := cfg.RPOrigins
 	if len(origins) == 0 {
-		origins = []string{"https://mcp.memtwig.com"}
+		origins = []string{"https://app.memtwig.com"}
 	}
 	wa, err := webauthn.New(&webauthn.Config{
 		RPID:          rpID,

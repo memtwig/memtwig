@@ -320,24 +320,14 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 	fail := func(status int, code string) {
 		if isForm {
 			// Keep the OAuth resume path so a retry from the error page still returns to authorize.
-			writeLoginPage(w, status, loginPageData{
-				Error:      loginErrorMessage(code),
-				Redirect:   ValidateSafeRedirect(req.Redirect),
-				InviteOnly: m.signupMode == SignupModeInviteOnly,
-				InviteCode: strings.TrimSpace(req.InviteCode),
-			})
+			writeLoginPage(w, status, loginFailureData(req.Email, req.Redirect, req.InviteCode, code, loginErrorMessage(code)))
 			return
 		}
 		writeJSONError(w, status, code)
 	}
 	failWithMessage := func(status int, code, message string) {
 		if isForm {
-			writeLoginPage(w, status, loginPageData{
-				Error:      message,
-				Redirect:   ValidateSafeRedirect(req.Redirect),
-				InviteOnly: m.signupMode == SignupModeInviteOnly,
-				InviteCode: strings.TrimSpace(req.InviteCode),
-			})
+			writeLoginPage(w, status, loginFailureData(req.Email, req.Redirect, req.InviteCode, code, message))
 			return
 		}
 		writeJSONErrorMessage(w, status, code, message)
@@ -466,7 +456,7 @@ func (m *SessionManager) HandleMagicLinkRequest(w http.ResponseWriter, r *http.R
 
 	base := m.appBaseURL
 	if base == "" {
-		base = "https://mcp.memtwig.com"
+		base = "https://app.memtwig.com"
 	}
 	verifyURL := fmt.Sprintf("%s/api/v1/auth/magic-link/verify?token=%s", base, url.QueryEscape(rawToken))
 	if safeRedir := ValidateSafeRedirect(req.Redirect); safeRedir != "" {
@@ -519,8 +509,29 @@ type loginPageData struct {
 	Sent       bool
 	SentNote   string
 	Error      string
-	InviteOnly bool
+	Notice     string // neutral prompt (not an error), e.g. the invite is needed for a new account
+	Email      string
+	ShowInvite bool
 	InviteCode string
+}
+
+// loginFailureData builds the re-rendered /login form after a failed form submit. The invite
+// field only appears once the backend asked for it (invite_required / invalid_invite) or the
+// user already typed one; the email is kept so the user does not have to retype it.
+func loginFailureData(email, redirect, inviteCode, code, message string) loginPageData {
+	invite := strings.TrimSpace(inviteCode)
+	d := loginPageData{
+		Redirect:   ValidateSafeRedirect(redirect),
+		Email:      strings.TrimSpace(email),
+		InviteCode: invite,
+		ShowInvite: code == "invite_required" || code == "invalid_invite" || invite != "",
+	}
+	if code == "invite_required" {
+		d.Notice = message
+	} else {
+		d.Error = message
+	}
+	return d
 }
 
 func loginErrorMessage(code string) string {
@@ -551,6 +562,7 @@ var loginPageTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+` + authPageIcons + `
 <title>Sign in — Memtwig Cloud</title>
 ` + authPageStyle + `
 </head>
@@ -566,15 +578,16 @@ var loginPageTmpl = template.Must(template.New("login").Parse(`<!doctype html>
     <p class="lead">Enter your email and we will send you a one-time sign-in link.</p>
     <form method="POST" action="/api/v1/auth/magic-link/request">
       <label for="email">Email</label>
-      <input id="email" type="email" name="email" required autocomplete="email" placeholder="you@example.com">
-      {{if .InviteOnly}}
-      <label for="invite_code">Invite code (new accounts only)</label>
-      <input id="invite_code" type="text" name="invite_code" value="{{.InviteCode}}" autocomplete="off" placeholder="Optional for existing accounts">
+      <input id="email" type="email" name="email" required autocomplete="email" placeholder="you@example.com" value="{{.Email}}">
+      {{if .ShowInvite}}
+      <label for="invite_code">Invite code</label>
+      <input id="invite_code" type="text" name="invite_code" value="{{.InviteCode}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Enter your beta invite code"{{if or .Notice .Error}} autofocus{{end}}>
       {{end}}
       <input type="hidden" name="redirect" value="{{.Redirect}}">
       <button type="submit" class="primary">Email me a sign-in link</button>
     </form>
     {{end}}
+    {{if .Notice}}<p role="status" class="note">{{.Notice}}</p>{{end}}
     {{if .Error}}<p role="alert" class="alert"><span class="alert-dot" aria-hidden="true"></span><span>{{.Error}}</span></p>{{end}}
   </section>
 ` + authPageFooter + `
@@ -597,9 +610,11 @@ func (m *SessionManager) HandleLoginPage(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
+	invite := strings.TrimSpace(r.URL.Query().Get("invite"))
 	writeLoginPage(w, http.StatusOK, loginPageData{
 		Redirect:   ValidateSafeRedirect(r.URL.Query().Get("next")),
-		InviteOnly: m.signupMode == SignupModeInviteOnly,
+		InviteCode: invite,
+		ShowInvite: invite != "",
 	})
 }
 
@@ -608,6 +623,7 @@ var magicLinkConfirmTmpl = template.Must(template.New("ml-confirm").Parse(`<!doc
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+` + authPageIcons + `
 <title>Sign in — Memtwig Cloud</title>
 ` + authPageStyle + `
 </head>

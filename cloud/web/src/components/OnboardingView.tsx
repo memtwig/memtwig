@@ -1,6 +1,7 @@
 import * as React from "react";
 import { toast } from "sonner";
 import {
+  ArrowUpRight,
   Check,
   CircleNotch,
   Copy,
@@ -11,17 +12,17 @@ import {
   UploadSimple,
   X,
 } from "@phosphor-icons/react";
-import { AgentAvatar } from "@/components/AgentAvatar";
 import { BrandMark } from "@/components/BrandMark";
 import { ServiceIcon } from "@/components/ServiceIcons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { api, type NoteSummary } from "@/lib/api";
 import type { AgentId } from "@/lib/portal-types";
 import { importStatusLabel, isArchiveOrJson, useImportJob } from "@/lib/useImport";
 import { cn } from "@/lib/utils";
 
-export type OnboardingClient = "claude" | "chatgpt" | "cursor" | "claude-code";
+export type OnboardingClient = "claude" | "chatgpt" | "gemini" | "cursor" | "claude-code";
 
 export type OnboardingState = {
   step: 0 | 1 | 2;
@@ -37,8 +38,8 @@ export type OnboardingState = {
 
 export const INITIAL_ONBOARDING_STATE: OnboardingState = {
   step: 0,
-  name: "Vitto",
-  focus: "Shipping Memtwig Cloud beta for 40 founding users, keeping the 14-day trial cardless, and gathering weekly client notes in one shared memory.",
+  name: "",
+  focus: "",
   importedFiles: [],
   client: "claude",
   connected: false,
@@ -47,7 +48,7 @@ export const INITIAL_ONBOARDING_STATE: OnboardingState = {
   completed: false,
 };
 
-const MCP_URL = "https://mcp.memtwig.com/mcp";
+const MCP_URL = "https://app.memtwig.com/mcp";
 
 const STEPS: Array<{ index: 0 | 1 | 2; label: string; shortLabel: string }> = [
   { index: 0, label: "Set up your context", shortLabel: "Context" },
@@ -56,9 +57,9 @@ const STEPS: Array<{ index: 0 | 1 | 2; label: string; shortLabel: string }> = [
 ];
 
 const EXAMPLES = [
-  "Shipping Memtwig Cloud beta for 40 founding users, keeping the 14-day trial cardless, and gathering weekly client notes in one shared memory.",
-  "Running 4 client retainers, capturing weekly pricing calls, scope decisions, and launch checklists without repeating context in every chat.",
-  "Researching AI memory architectures, saving paper takeaways, and drafting essays across Claude and my local Markdown vault.",
+  "Planning a product launch for Q1, tracking decisions, open questions, and weekly priorities in one place.",
+  "Managing several client projects, capturing meeting notes, scope changes, and next steps without repeating context in every chat.",
+  "Researching a new topic, saving key takeaways from articles and papers, and drafting essays with my AI assistants.",
 ];
 
 function buildClients(mcpUrl: string): Array<{
@@ -68,6 +69,8 @@ function buildClients(mcpUrl: string): Array<{
   value: string;
   where: string;
   copyLabel: string;
+  openUrl?: string;
+  openLabel?: string;
 }> {
   return [
     {
@@ -75,16 +78,30 @@ function buildClients(mcpUrl: string): Array<{
       label: "Claude",
       agentId: "claude",
       value: mcpUrl,
-      where: "Settings → Connectors → Add custom connector",
+      where: "Customize → Connectors → Add custom connector · set tools to Always allow",
       copyLabel: "Copy URL",
+      openUrl: "https://claude.ai/customize/connectors",
+      openLabel: "Open Claude Connectors",
     },
     {
       id: "chatgpt",
       label: "ChatGPT",
       agentId: "chatgpt",
       value: mcpUrl,
-      where: "Settings → Apps & Connectors → Create",
+      where: "Apps → Create custom connector (or Settings → Apps & Connectors)",
       copyLabel: "Copy URL",
+      openUrl: "https://chatgpt.com/apps",
+      openLabel: "Open ChatGPT Apps",
+    },
+    {
+      id: "gemini",
+      label: "Gemini",
+      agentId: "gemini",
+      value: mcpUrl,
+      where: "Connected apps → Add MCP server",
+      copyLabel: "Copy URL",
+      openUrl: "https://gemini.google.com/apps",
+      openLabel: "Open Gemini Apps",
     },
     {
       id: "cursor",
@@ -136,8 +153,8 @@ export function OnboardingView({
   const CLIENTS = React.useMemo(() => buildClients(mcpUrl), [mcpUrl]);
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
   const [exampleIndex, setExampleIndex] = React.useState(0);
-  const [simulatingConnect, setSimulatingConnect] = React.useState(false);
-  const [verifyPhase, setVerifyPhase] = React.useState<"idle" | "reading" | "proposing" | "done">(
+  const [syncedNote, setSyncedNote] = React.useState<{ title: string; path: string } | null>(null);
+  const [verifyPhase, setVerifyPhase] = React.useState<"idle" | "done">(
     state.verified ? "done" : "idle",
   );
   const fileInputRef = React.useRef<HTMLInputElement>(null);
@@ -162,9 +179,79 @@ export function OnboardingView({
     if (state.verified && verifyPhase !== "done") setVerifyPhase("done");
   }, [state.verified, verifyPhase]);
 
+  const activeClientId = state.client;
+  const stepNow = state.step;
+  const connectedNow = state.connected;
+  const verifiedNow = state.verified;
+  const onChangeRef = React.useRef(onChange);
+  const onImportedRef = React.useRef(onImported);
+  onChangeRef.current = onChange;
+  onImportedRef.current = onImported;
+
+  // Step 2: poll tenant until the first MCP link starts the trial.
+  React.useEffect(() => {
+    if (stepNow !== 1 || connectedNow) return;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const me = await api.me();
+        const linked = Boolean(
+          me.tenant.trial_ends_at ||
+            me.tenant.trial_started_at ||
+            (me.tenant.plan && me.tenant.plan !== "trial"),
+        );
+        if (cancelled || !linked) return;
+        const label = CLIENTS.find((c) => c.id === activeClientId)?.label ?? "Chat";
+        onChangeRef.current({ connected: true });
+        toast.success(`${label} connected · 14-day trial active`);
+      } catch {
+        /* transient; retry on next tick */
+      }
+    };
+    void tick();
+    const id = window.setInterval(() => void tick(), 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [stepNow, connectedNow, activeClientId, CLIENTS]);
+
+  // Step 3: baseline notes, then poll for a new or changed note.
+  React.useEffect(() => {
+    if (stepNow !== 2 || verifiedNow) return;
+    let cancelled = false;
+    let baseline: Map<string, string> | null = null;
+    const key = (n: { updated: string; size_bytes: number }) => `${n.updated}|${n.size_bytes}`;
+    const tick = async () => {
+      try {
+        const res = await api.notes();
+        if (cancelled) return;
+        const list: NoteSummary[] = res.notes ?? [];
+        if (!baseline) {
+          baseline = new Map(list.map((n) => [n.path, key(n)]));
+          return;
+        }
+        const changed = list.find((n) => baseline!.get(n.path) !== key(n));
+        if (!changed) return;
+        setSyncedNote({ title: changed.title || changed.path, path: changed.path });
+        setVerifyPhase("done");
+        onChangeRef.current({ connected: true, verified: true });
+        onImportedRef.current?.();
+      } catch {
+        /* transient; retry on next tick */
+      }
+    };
+    void tick();
+    const id = window.setInterval(() => void tick(), 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [stepNow, verifiedNow]);
+
   const activeClient = CLIENTS.find((c) => c.id === state.client) ?? CLIENTS[0];
   const samplePrompt =
-    "What am I focused on right now? Also note that we keep 1-click ZIP export open on downgrade.";
+    "What am I focused on right now? Also save a note that my chat is connected.";
 
   const copyText = async (text: string, key: string, message: string) => {
     try {
@@ -199,28 +286,6 @@ export function OnboardingView({
     const next = (exampleIndex + 1) % EXAMPLES.length;
     setExampleIndex(next);
     onChange({ focus: EXAMPLES[next] });
-  };
-
-  const simulateConnection = () => {
-    if (state.connected || simulatingConnect) return;
-    setSimulatingConnect(true);
-    const t = window.setTimeout(() => {
-      setSimulatingConnect(false);
-      onChange({ connected: true });
-      toast.success(`${activeClient.label} linked · 14-day trial active`);
-    }, 850);
-    timersRef.current.push(t);
-  };
-
-  const simulateLiveCall = () => {
-    if (verifyPhase === "reading" || verifyPhase === "proposing") return;
-    setVerifyPhase("reading");
-    const t1 = window.setTimeout(() => setVerifyPhase("proposing"), 650);
-    const t2 = window.setTimeout(() => {
-      setVerifyPhase("done");
-      onChange({ connected: true, verified: true });
-    }, 1350);
-    timersRef.current.push(t1, t2);
   };
 
   const isStepDone = (idx: 0 | 1 | 2) => {
@@ -619,7 +684,7 @@ export function OnboardingView({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-[0.8125rem] font-medium text-foreground/90">
-                      {activeClient.id === "claude-code" ? "CLI Command" : activeClient.id === "cursor" ? "MCP Config" : "Server URL"}
+                      {activeClient.id === "claude-code" ? "CLI Command" : activeClient.id === "cursor" ? "MCP Config" : "MCP Server URL"}
                     </span>
                     <Button
                       type="button"
@@ -636,6 +701,17 @@ export function OnboardingView({
                     {activeClient.value}
                   </code>
                   <p className="text-xs text-muted-foreground">{activeClient.where}</p>
+                  {activeClient.openUrl && (
+                    <a
+                      href={activeClient.openUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+                    >
+                      <span>{activeClient.openLabel ?? "Open"}</span>
+                      <ArrowUpRight className="size-3.5" />
+                    </a>
+                  )}
                 </div>
 
                 {/* Live OAuth status card */}
@@ -662,18 +738,6 @@ export function OnboardingView({
                       </p>
                     </div>
                   </div>
-                  {!state.connected && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={simulatingConnect}
-                      onClick={simulateConnection}
-                      className="h-7 shrink-0 rounded-md px-2.5 text-xs font-normal text-foreground hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-                    >
-                      {simulatingConnect ? "Linking..." : "Simulate"}
-                    </Button>
-                  )}
                 </div>
 
                 <div className="space-y-4 pt-1">
@@ -721,39 +785,20 @@ export function OnboardingView({
                       {copiedKey === "prompt" ? <Check className="size-3.5 text-brand" /> : <Copy className="size-3.5" />}
                       <span>{copiedKey === "prompt" ? "Copied" : "Copy prompt"}</span>
                     </Button>
-                    {verifyPhase !== "done" && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={verifyPhase === "reading" || verifyPhase === "proposing"}
-                        onClick={simulateLiveCall}
-                        className="h-8 rounded-md px-3 text-xs font-normal text-[#14783a] hover:bg-[#14783a]/10 dark:text-[#6ad690] dark:hover:bg-[#58cc7d]/10"
-                      >
-                        {verifyPhase === "idle" ? "Simulate live call" : "Receiving..."}
-                      </Button>
-                    )}
                   </div>
                 </div>
 
                 {/* Live note reaction card */}
                 <div className="rounded-lg border border-black/[0.08] bg-[#f4f4f3] p-4 dark:border-white/[0.08] dark:bg-[#16161a]">
                   <div className="flex items-center justify-between gap-2 pb-3 text-xs">
-                    <span className="font-medium text-foreground">Current focus</span>
+                    <span className="font-medium text-foreground">Live sync</span>
                     <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                      {verifyPhase === "idle" && (
+                      {verifyPhase !== "done" ? (
                         <>
                           <CircleNotch className="size-3.5 animate-spin" />
                           <span>Listening</span>
                         </>
-                      )}
-                      {verifyPhase === "reading" && (
-                        <span className="text-[#14783a] dark:text-[#6ad690]">Reading note…</span>
-                      )}
-                      {verifyPhase === "proposing" && (
-                        <span className="text-ai">Proposing edit…</span>
-                      )}
-                      {verifyPhase === "done" && (
+                      ) : (
                         <>
                           <Check className="size-3.5 text-[#14783a] dark:text-[#6ad690]" weight="bold" />
                           <span className="text-[#14783a] dark:text-[#6ad690]">Synced</span>
@@ -762,40 +807,18 @@ export function OnboardingView({
                     </span>
                   </div>
 
-                  {verifyPhase === "done" && !state.proposalAccepted && (
-                    <div className="stage-enter mb-3 flex items-center justify-between gap-2 rounded-md border border-black/[0.08] bg-white px-3 py-2 dark:border-white/[0.1] dark:bg-[#0c0c0f]">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <AgentAvatar agent={activeClient.agentId} size="xs" />
-                        <span className="truncate text-xs text-foreground">
-                          {activeClient.label} proposes 1 addition
-                        </span>
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => {
-                          onChange({ proposalAccepted: true });
-                          toast.success("Merged into your note");
-                        }}
-                        className="h-6 rounded-xs bg-[#14783a] px-2.5 text-xs text-white hover:bg-[#116732] dark:bg-[#2fae5d] dark:text-[#07150c]"
-                      >
-                        Accept
-                      </Button>
+                  {verifyPhase === "done" && syncedNote ? (
+                    <div className="stage-enter relative pl-3 text-[0.8125rem] leading-relaxed text-foreground">
+                      <span aria-hidden="true" className="absolute top-1 bottom-1 left-0 w-[2px] rounded-full bg-ai-line" />
+                      <p className="truncate font-medium">{syncedNote.title}</p>
+                      <p className="truncate font-mono text-xs text-muted-foreground">{syncedNote.path}</p>
                     </div>
-                  )}
-
-                  <p className="line-clamp-3 text-[0.8125rem] leading-relaxed text-muted-foreground">
-                    {state.focus.trim() || "Your first shared context note."}
-                  </p>
-
-                  {verifyPhase === "done" && state.proposalAccepted && (
-                    <div className="stage-enter relative mt-2.5 pl-3 text-[0.8125rem] leading-relaxed text-foreground">
-                      <span
-                        aria-hidden="true"
-                        className="absolute top-1 bottom-1 left-0 w-[2px] rounded-full bg-ai-line"
-                      />
-                      Keep 1-click ZIP export open when a trial downgrades to read-only.
-                    </div>
+                  ) : (
+                    <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
+                      {verifyPhase === "done"
+                        ? "Your chat is synced with your workspace."
+                        : `Waiting for ${activeClient.label} to read or write a note…`}
+                    </p>
                   )}
                 </div>
 

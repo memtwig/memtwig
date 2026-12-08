@@ -679,9 +679,27 @@ func TestOAuth21FullFlowAndSecurity(t *testing.T) {
 	authGet.AddCookie(sessCookie)
 	rec = httptest.NewRecorder()
 	st.server.ServeHTTP(rec, authGet)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "https://claude.ai") || !strings.Contains(rec.Body.String(), "Unverified app") {
-		t.Fatalf("GET /oauth/authorize failed: %d %s", rec.Code, rec.Body.String())
+	if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, "claude.ai") ||
+		strings.Contains(body, "Unverified app") ||
+		!strings.Contains(body, `class="verified-label">Verified</span>`) ||
+		!strings.Contains(body, "Read and search your notes") ||
+		!strings.Contains(body, "Create and update notes") ||
+		!strings.Contains(body, "<!--email_off-->carol@example.com<!--/email_off-->") {
+		t.Fatalf("GET /oauth/authorize failed: %d %s", rec.Code, body)
 	}
+
+	// Non-official redirect host (loopback) keeps the amber caution banner.
+	authQuery.Set("redirect_uri", "http://127.0.0.1:8765/cb")
+	unofficialGet := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+authQuery.Encode(), nil)
+	unofficialGet.AddCookie(sessCookie)
+	unofficialRec := httptest.NewRecorder()
+	st.server.ServeHTTP(unofficialRec, unofficialGet)
+	if body := unofficialRec.Body.String(); unofficialRec.Code != http.StatusOK ||
+		!strings.Contains(body, "Unverified app") || strings.Contains(body, `class="verified-label"`) ||
+		!strings.Contains(body, "127.0.0.1:8765") {
+		t.Fatalf("unofficial consent page wrong: %d %s", unofficialRec.Code, body)
+	}
+	authQuery.Set("redirect_uri", "https://claude.ai/api/mcp/auth_callback")
 	var csrfCookie *http.Cookie
 	for _, c := range rec.Result().Cookies() {
 		if c.Name == oauthCSRFCookieName {
@@ -1094,5 +1112,49 @@ func TestWorkerEmbedSelectiveCurateAndRevert(t *testing.T) {
 	st.server.ServeHTTP(rec, runsReq)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"reverted"`) {
 		t.Fatalf("curator runs failed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestIsKnownOfficialClientAndDescribeScopes(t *testing.T) {
+	for _, h := range []string{"claude.ai", "CLAUDE.com", "chatgpt.com", "chat.openai.com", "gemini.google.com",
+		"vertexaisearch.cloud.google.com", "oauth-redirect.googleusercontent.com", "oauth-redirect.google.com",
+		"oauth-redirect-abc.googleusercontent.com"} {
+		if !isKnownOfficialClient(h) {
+			t.Errorf("%s should be official", h)
+		}
+	}
+	for _, h := range []string{"localhost", "127.0.0.1", "evil.example", "claude.ai.evil.example", "notclaude.ai", ""} {
+		if isKnownOfficialClient(h) {
+			t.Errorf("%s should not be official", h)
+		}
+	}
+	got := describeScopes("mcp:read mcp:write custom:scope")
+	want := []string{"Read and search your notes", "Create and update notes", "custom:scope"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("describeScopes = %v, want %v", got, want)
+	}
+}
+
+func TestOfficialClientKind(t *testing.T) {
+	cases := []struct {
+		host     string
+		official bool
+		want     string
+	}{
+		{"claude.ai", true, "claude"},
+		{"CLAUDE.com", true, "claude"},
+		{"chatgpt.com", true, "chatgpt"},
+		{"chat.openai.com", true, "chatgpt"},
+		{"gemini.google.com", true, "gemini"},
+		{"oauth-redirect.googleusercontent.com", true, "gemini"},
+		{"oauth-redirect-abc.googleusercontent.com", true, "gemini"},
+		{"claude.ai", false, "app"},
+		{"127.0.0.1", false, "app"},
+		{"evil.example", true, "app"},
+	}
+	for _, c := range cases {
+		if got := officialClientKind(c.host, c.official); got != c.want {
+			t.Errorf("officialClientKind(%q, %v) = %q, want %q", c.host, c.official, got, c.want)
+		}
 	}
 }

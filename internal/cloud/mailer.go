@@ -65,19 +65,16 @@ func NewResendMailer(cfg ResendMailerConfig) (*ResendMailer, error) {
 }
 
 func (m *ResendMailer) SendMagicLink(ctx context.Context, email, linkURL, purpose string) error {
-	subject := "Sign in to Memtwig Cloud"
-	if purpose == "signup" {
-		subject = "Confirm your email for Memtwig Cloud"
+	msg, err := renderMagicLinkEmail(email, linkURL, purpose)
+	if err != nil {
+		return fmt.Errorf("render magic-link email: %w", err)
 	}
-	textBody := fmt.Sprintf(
-		"Use this one-time link to sign in to Memtwig Cloud (expires in %d minutes):\n\n%s\n\nIf you did not request this link, you can ignore this email.\n",
-		int(DefaultMagicLinkTTL/time.Minute), linkURL,
-	)
 	payload, err := json.Marshal(map[string]any{
 		"from":    m.from,
 		"to":      []string{email},
-		"subject": subject,
-		"text":    textBody,
+		"subject": msg.Subject,
+		"html":    msg.HTML,
+		"text":    msg.Text,
 	})
 	if err != nil {
 		return err

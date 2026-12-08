@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -38,6 +39,12 @@ var DefaultAllowedRedirectHosts = []string{
 	"chat.openai.com",
 	"oauth-redirect.googleusercontent.com",
 	"oauth-redirect-sandbox.googleusercontent.com",
+	"oauth-redirect-test.googleusercontent.com",
+	"oauth-redirect-staging.googleusercontent.com",
+	"oauth-redirect-eval.googleusercontent.com",
+	"oauth-redirect.google.com",
+	"oauth-redirect-sandbox.google.com",
+	"gemini.google.com",
 	"vertexaisearch.cloud.google.com",
 	"localhost",
 	"127.0.0.1",
@@ -53,9 +60,9 @@ type OAuthConfig struct {
 	Store                ControlPlaneStore
 	Sessions             *SessionManager
 	RateLimiter          *RateLimiter
-	Issuer               string // e.g. https://mcp.memtwig.com
-	ResourceURL          string // e.g. https://mcp.memtwig.com/mcp
-	LoginURL             string // optional e.g. https://mcp.memtwig.com/login
+	Issuer               string // e.g. https://app.memtwig.com
+	ResourceURL          string // e.g. https://app.memtwig.com/mcp
+	LoginURL             string // optional e.g. https://app.memtwig.com/login
 	AllowedRedirectHosts []string
 	SigningKey           ed25519.PrivateKey
 	KeyID                string
@@ -98,7 +105,7 @@ func NewOAuthServer(cfg OAuthConfig) (*OAuthServer, error) {
 	}
 	issuer := strings.TrimRight(strings.TrimSpace(cfg.Issuer), "/")
 	if issuer == "" {
-		issuer = "https://mcp.memtwig.com"
+		issuer = "https://app.memtwig.com"
 	}
 	resourceURL := strings.TrimRight(strings.TrimSpace(cfg.ResourceURL), "/")
 	if resourceURL == "" {
@@ -436,6 +443,8 @@ func (s *OAuthServer) HandleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, ru := range req.RedirectURIs {
 		if err := s.ValidateAllowedRedirectURI(ru); err != nil {
+			scheme, host := redirectURILogParts(ru)
+			log.Printf("[oauth-dcr] rejected redirect_uri host=%q scheme=%q client_name=%q err=%v", host, scheme, strings.TrimSpace(req.ClientName), err)
 			writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri", err.Error())
 			return
 		}
@@ -443,6 +452,7 @@ func (s *OAuthServer) HandleRegister(w http.ResponseWriter, r *http.Request) {
 
 	scope, err := validateOAuthScope(req.Scope)
 	if err != nil {
+		log.Printf("[oauth-dcr] rejected scope=%q client_name=%q err=%v", strings.TrimSpace(req.Scope), strings.TrimSpace(req.ClientName), err)
 		writeOAuthError(w, http.StatusBadRequest, "invalid_scope", err.Error())
 		return
 	}
@@ -542,7 +552,94 @@ func (s *OAuthServer) ValidateAllowedRedirectURI(raw string) error {
 	if s.allowedRedirectHosts[host] {
 		return nil
 	}
+	if s.allowedRedirectHosts["oauth-redirect.googleusercontent.com"] && isGoogleOAuthRedirectSubdomain(host) {
+		return nil
+	}
 	return fmt.Errorf("redirect_uri host %q is not in beta allowlist", host)
+}
+
+// officialClientHosts are redirect hosts of first-party AI clients (Claude, ChatGPT,
+// Gemini). A match only drives consent-page presentation; it never widens the allowlist.
+var officialClientHosts = map[string]bool{
+	"claude.ai":                            true,
+	"claude.com":                           true,
+	"chatgpt.com":                          true,
+	"chat.openai.com":                      true,
+	"gemini.google.com":                    true,
+	"vertexaisearch.cloud.google.com":      true,
+	"oauth-redirect.googleusercontent.com": true,
+	"oauth-redirect.google.com":            true,
+}
+
+// isKnownOfficialClient reports whether redirectHost (hostname, no scheme or port)
+// belongs to a known official AI client.
+func isKnownOfficialClient(redirectHost string) bool {
+	host := strings.ToLower(strings.TrimSpace(redirectHost))
+	return officialClientHosts[host] || isGoogleOAuthRedirectSubdomain(host)
+}
+
+// officialClientKind picks the consent-page client icon. Only verified official hosts get a
+// brand; everything else renders a neutral app icon regardless of the declared client_name.
+func officialClientKind(redirectHost string, official bool) string {
+	if !official {
+		return "app"
+	}
+	host := strings.ToLower(strings.TrimSpace(redirectHost))
+	switch host {
+	case "claude.ai", "claude.com":
+		return "claude"
+	case "chatgpt.com", "chat.openai.com":
+		return "chatgpt"
+	}
+	if isKnownOfficialClient(host) && (strings.HasSuffix(host, ".google.com") || strings.HasSuffix(host, ".googleusercontent.com")) {
+		return "gemini"
+	}
+	return "app"
+}
+
+// emailOffHTML wraps an escaped email in Cloudflare's email_off markers so Email Address
+// Obfuscation never rewrites it to "[email protected]". html/template strips literal HTML
+// comments from templates, so the markers must be injected as trusted template.HTML.
+func emailOffHTML(email string) template.HTML {
+	return template.HTML("<!--email_off-->" + template.HTMLEscapeString(email) + "<!--/email_off-->")
+}
+
+// describeScopes maps OAuth scope tokens to human-readable permission lines.
+// Unknown tokens fall back to the raw scope string.
+func describeScopes(scope string) []string {
+	var out []string
+	for _, sc := range strings.Fields(scope) {
+		switch sc {
+		case "mcp:read":
+			out = append(out, "Read and search your notes")
+		case "mcp:write":
+			out = append(out, "Create and update notes")
+		default:
+			out = append(out, sc)
+		}
+	}
+	return out
+}
+
+func isGoogleOAuthRedirectSubdomain(host string) bool {
+	for _, suffix := range []string{".googleusercontent.com", ".google.com"} {
+		if !strings.HasSuffix(host, suffix) {
+			continue
+		}
+		label := strings.TrimSuffix(host, suffix)
+		if strings.HasPrefix(label, "oauth-redirect-") && len(label) > len("oauth-redirect-") && !strings.Contains(label, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+func redirectURILogParts(raw string) (scheme, host string) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", ""
+	}
+	return strings.ToLower(u.Scheme), strings.ToLower(u.Hostname())
 }
 
 // ValidateRedirectURI enforces the OAuth 2.1 allowlist:
@@ -792,28 +889,54 @@ func newSSRFSafeHTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
-var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
+// consentClientIcon renders the client's identity icon. Brand marks appear only for
+// verified official redirect hosts (ClientKind is "app" otherwise), so a self-declared
+// client_name can never borrow Claude/ChatGPT/Gemini branding.
+const consentClientIcon = `{{define "clienticon"}}{{if eq .ClientKind "claude"}}<svg class="client-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path fill="#D97757" d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></svg>{{else if eq .ClientKind "chatgpt"}}<svg class="client-icon" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/></svg>{{else if eq .ClientKind "gemini"}}<svg class="client-icon" viewBox="0 0 24 24" fill="#4285F4" aria-hidden="true"><path d="M12 0C12 6.627 6.627 12 0 12c6.627 0 12 5.373 12 12 0-6.627 5.373-12 12-12-6.627 0-12-5.373-12-12z"/></svg>{{else}}<svg class="client-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7.5 10l2.5 2-2.5 2"/><path d="M12.5 14.5h4"/></svg>{{end}}{{end}}`
+
+const consentArrows = `<svg class="arrows" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h10"/><path d="M10.5 3L13 5.5 10.5 8"/><path d="M13 10.5H3"/><path d="M5.5 8L3 10.5 5.5 13"/></svg>`
+
+var consentTmpl = template.Must(template.New("consent").Parse(consentClientIcon + `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+` + authPageIcons + `
 <title>Authorize {{.ClientName}} — Memtwig Cloud</title>
 ` + authPageStyle + `
 </head>
 <body>
-` + authPageHeader + `
-  <section class="box box-wide">
+` + authShellStart + `
+    <span class="glass hs-mini" aria-hidden="true">` + memtwigMark + consentArrows + `{{template "clienticon" .}}</span>
+  </div>
+  <div class="panel-bottom">
+    <div class="hs" aria-hidden="true">
+      <div class="hs-node"><div class="glass hs-tile">` + memtwigMark + `</div><span class="hs-name">Memtwig Cloud</span></div>
+      <div class="hs-link"><span class="hs-line"></span>` + consentArrows + `<span class="hs-line"></span></div>
+      <div class="hs-node"><div class="glass hs-tile">{{template "clienticon" .}}</div><span class="hs-name">{{.ClientName}}</span></div>
+    </div>
+    <p class="panel-line">Your memory lives in a Markdown vault you own.</p>
+    <p class="panel-sub">Every assistant you connect reads the same notes.</p>
+  </div>` + authShellMain + `
+  <section class="box">
     <h1>Connect {{.ClientName}}</h1>
-    <p class="lead">Review the access requested for your Memtwig Cloud workspace.</p>
-    <div class="banner"><strong>Unverified app</strong> — redirects to <code>{{.RedirectHost}}</code></div>
-    <div class="details">
-      <div class="detail-row">
-        <span class="detail-label">Account</span>
-        <span class="detail-val">{{.UserEmail}}</span>
+    <p class="lead">{{.ClientName}} wants access to your Memtwig Cloud memory.</p>
+    {{if not .Official}}<div class="caution" role="note"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2l6.2 11H1.8z"/><path d="M8 6.6v3"/><path d="M8 11.6h.01"/></svg><span class="caution-text"><span class="caution-title">Unverified app</span><span>Redirects to <code>{{.RedirectHost}}</code></span></span></div>
+    {{end}}<div class="sheet">
+      <div class="row">
+        <span class="row-label">Account</span>
+        <span class="row-val">{{.UserEmailHTML}}</span>
       </div>
-      <div class="detail-row">
-        <span class="detail-label">Permissions</span>
-        <span class="detail-val"><code>{{.Scope}}</code></span>
+      {{if .Official}}<div class="row">
+        <span class="row-label">Destination</span>
+        <span class="row-val row-split"><span class="row-host">{{.RedirectName}}</span><span class="verified-label">Verified</span></span>
+      </div>
+      {{end}}      <div class="row">
+        <span class="row-label">Permissions</span>
+        <ul class="row-val perm-list">
+          {{range .Permissions}}<li class="perm-item"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>{{.}}</span></li>
+          {{end}}
+        </ul>
       </div>
     </div>
     <form method="POST" action="/oauth/authorize">
@@ -831,6 +954,7 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
         <button type="submit" name="decision" value="approve" class="primary">Approve</button>
       </div>
     </form>
+    <p class="note">You can revoke access anytime in Account settings.</p>
   </section>
 ` + authPageFooter + `
 </body>
@@ -913,12 +1037,16 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !containsString(client.RedirectURIs, redirectURI) {
+		scheme, host := redirectURILogParts(redirectURI)
+		log.Printf("[oauth-authorize] rejected unregistered redirect_uri host=%q scheme=%q client_id=%q", host, scheme, client.ClientID)
 		writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri", "redirect_uri does not match registered client")
 		return
 	}
 	// Re-check the beta allowlist on every authorize: stored DCR rows and cached CIMD
 	// documents may predate the allowlist or a tightened MEMTWIG_CLOUD config (Ugo R1).
 	if err := s.ValidateAllowedRedirectURI(redirectURI); err != nil {
+		scheme, host := redirectURILogParts(redirectURI)
+		log.Printf("[oauth-authorize] rejected redirect_uri host=%q scheme=%q client_id=%q err=%v", host, scheme, client.ClientID, err)
 		writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri", err.Error())
 		return
 	}
@@ -929,6 +1057,7 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	validatedScope, err := validateOAuthScope(scope)
 	if err != nil {
+		log.Printf("[oauth-authorize] rejected scope=%q client_id=%q err=%v", strings.TrimSpace(scope), client.ClientID, err)
 		writeOAuthError(w, http.StatusBadRequest, "invalid_scope", err.Error())
 		return
 	}
@@ -945,17 +1074,27 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 			SameSite: http.SameSiteLaxMode,
 		})
 		redirHost := redirectURI
+		redirName := redirectURI
+		redirHostname := ""
+		official := false
 		if ru, pErr := url.Parse(redirectURI); pErr == nil && ru.Host != "" {
 			redirHost = ru.Scheme + "://" + ru.Host
+			redirName = ru.Host
+			redirHostname = ru.Hostname()
+			official = ru.Scheme == "https" && isKnownOfficialClient(ru.Hostname())
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", consentCSP(redirectURI))
-		_ = consentTmpl.Execute(w, map[string]string{
+		_ = consentTmpl.Execute(w, map[string]any{
 			"ClientName":    nonEmpty(client.ClientName, client.ClientID),
 			"RedirectHost":  redirHost,
-			"UserEmail":     u.Email,
+			"RedirectName":  redirName,
+			"Official":      official,
+			"ClientKind":    officialClientKind(redirHostname, official),
+			"UserEmailHTML": emailOffHTML(u.Email),
+			"Permissions":   describeScopes(validatedScope),
 			"Scope":         validatedScope,
 			"CSRFToken":     csrfToken,
 			"ClientID":      client.ClientID,
@@ -1242,13 +1381,17 @@ func writeOAuthError(w http.ResponseWriter, status int, code, desc string) {
 
 // consentCSP builds the consent page CSP. Approve/Deny POST to /oauth/authorize and the
 // server answers 302 to the (already allowlisted) redirect_uri; Chrome applies form-action
-// to that redirect too, so the redirect origin must be listed or the chat connector never
-// reaches its callback (Vera V1).
+// across the entire redirect chain, so multi-hop bounce origins (e.g. Google's
+// oauth-redirect*.googleusercontent.com -> gemini.google.com) must also be listed (Vera V1).
 func consentCSP(redirectURI string) string {
 	formAction := "'self'"
 	if ru, err := url.Parse(redirectURI); err == nil && (ru.Scheme == "https" || ru.Scheme == "http") && ru.Host != "" &&
 		!strings.ContainsAny(ru.Host, " ;,'\"\t\r\n") {
 		formAction += " " + ru.Scheme + "://" + ru.Host
+		host := strings.ToLower(ru.Hostname())
+		if ru.Scheme == "https" && (host == "google.com" || strings.HasSuffix(host, ".google.com") || strings.HasSuffix(host, ".googleusercontent.com")) {
+			formAction += " https://*.google.com https://*.googleusercontent.com"
+		}
 	}
 	return "default-src 'none'; style-src 'unsafe-inline'; form-action " + formAction + "; frame-ancestors 'none'"
 }

@@ -111,6 +111,10 @@ func (s *CloudServer) registerRoutes() {
 	s.mux.HandleFunc("/healthz", s.handleHealthz)
 	s.mux.HandleFunc("/readyz", s.handleReadyz)
 
+	// Public brand mark and hero artwork referenced by transactional emails (no auth).
+	s.mux.HandleFunc(emailMarkPath, s.handleEmailMark)
+	s.mux.HandleFunc(emailHeroPath, s.handleEmailHero)
+
 	// Remote MCP Streamable HTTP
 	s.mux.Handle("/mcp", s.mcp)
 

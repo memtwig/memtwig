@@ -509,7 +509,7 @@ function Sessions() {
           <AlertDialogHeader>
             <AlertDialogTitle>Sign out everywhere?</AlertDialogTitle>
             <AlertDialogDescription>
-              Ends every browser session and disconnects Claude and ChatGPT. Your passkeys stay.
+              Ends every browser session and disconnects Claude, ChatGPT, and Gemini. Your passkeys stay.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -156,13 +158,14 @@ Follow these rules whenever reading, writing, or curating notes:
 
 const CloudServerInstructions = `memtwig Cloud is the user's persistent Second Brain stored as clean Markdown notes and shared across Claude, ChatGPT, and other AI assistants.
 Follow these rules whenever reading, writing, or organizing memory:
-1. Recall before answering: call memory_search (and memory_read for full context) before assuming personal preferences, ongoing projects, people, or past decisions.
-2. Check vaults when unsure: call memory_status to see available vaults, write permissions (direct, propose, or readonly), and open proposals.
-3. Keep personal context tidy: store projects, topics, and references in topical folders (such as projects/, notes/, people/) and personal preferences, identity, and style rules in persona/ — never mix them.
-4. Respect locks and readonly vaults: on readonly vaults never write; on propose vaults or any note with an owner:/proprietario: header, never overwrite or delete directly — use memory_propose (kind="delete" for removals).
-5. Record confirmed decisions: use memory_decide for explicit user decisions so decisions/YYYY-MM.md and the linked note stay aligned.
-6. Format and safety: write concise dated bullets [YYYY-MM-DD · source], keep notes focused under ~8 KB, use memory_delete only when the user asks to remove a disposable note on a direct vault, and NEVER store passwords, API keys, secrets, payment details, or raw chat transcripts.
-7. Managed background curation: Memtwig Cloud runs a nightly curator automatically in the background to consolidate duplicates, resolve dated contradictions, and split oversized notes. If open proposals exist, review them with memory_proposals and resolve them with memory_proposal_decide.`
+1. Recall before answering: call memory_search for specific queries, memory_list to browse or summarize what is stored in memory, and memory_read for full context before assuming personal preferences, ongoing projects, people, or past decisions.
+2. Present memory naturally: when answering from memory or summarizing saved notes, speak naturally by title, topic, and concise summary. NEVER dump raw .md file paths, folder trees, internal vault names, or tool mechanics unless the user explicitly asks for filenames, paths, or vault structure.
+3. Check vaults when unsure: call memory_status to see available vaults, write permissions (direct, propose, or readonly), and open proposals.
+4. Keep personal context tidy: store projects, topics, and references in topical folders (such as projects/, notes/, people/) and personal preferences, identity, and style rules in persona/ — never mix them.
+5. Respect locks and readonly vaults: on readonly vaults never write; on propose vaults or any note with an owner:/proprietario: header, never overwrite or delete directly — use memory_propose (kind="delete" for removals).
+6. Record confirmed decisions: use memory_decide for explicit user decisions so decisions/YYYY-MM.md and the linked note stay aligned.
+7. Format and safety: write concise dated bullets [YYYY-MM-DD · source], keep notes focused under ~8 KB, use memory_delete only when the user asks to remove a disposable note on a direct vault, and NEVER store passwords, API keys, secrets, payment details, or raw chat transcripts.
+8. Managed background curation: Memtwig Cloud runs a nightly curator automatically in the background to consolidate duplicates, resolve dated contradictions, and split oversized notes. If open proposals exist, review them with memory_proposals and resolve them with memory_proposal_decide.`
 
 func (s *Server) instructions() string {
 	if strings.EqualFold(strings.TrimSpace(s.Profile), ProfileCloud) {
@@ -229,16 +232,24 @@ func (s *Server) handle(ctx context.Context, req rpcRequest) rpcResponse {
 		if len(req.Params) > 0 {
 			_ = json.Unmarshal(req.Params, &initParams)
 		}
+		serverInfo := map[string]any{
+			"name":    "memtwig",
+			"version": s.Version,
+		}
+		if strings.EqualFold(strings.TrimSpace(s.Profile), ProfileCloud) {
+			serverInfo["title"] = "Memtwig"
+			serverInfo["icons"] = []map[string]any{
+				{"src": "https://app.memtwig.com/favicon-192x192.png", "mimeType": "image/png", "sizes": []string{"192x192"}},
+				{"src": "https://app.memtwig.com/favicon-48x48.png", "mimeType": "image/png", "sizes": []string{"48x48"}},
+			}
+		}
 		resp.Result = map[string]any{
 			"protocolVersion": NegotiateProtocolVersion(initParams.ProtocolVersion),
 			"capabilities": map[string]any{
 				"tools":     map[string]any{},
 				"resources": map[string]any{},
 			},
-			"serverInfo": map[string]any{
-				"name":    "memtwig",
-				"version": s.Version,
-			},
+			"serverInfo":   serverInfo,
 			"instructions": s.instructions(),
 		}
 	case "ping":
@@ -431,6 +442,120 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		payload := map[string]any{"results": results}
 		if warn != "" {
 			payload["warning"] = warn
+		}
+		b, _ := json.MarshalIndent(payload, "", "  ")
+		return string(b), false
+
+	case "memory_list":
+		folderFilter, fErr := normalizeListFolder(strArg("folder"))
+		if fErr != nil {
+			return fErr.Error(), true
+		}
+		limit := intArg("limit", 100)
+		if limit < 1 {
+			limit = 1
+		}
+		if limit > 500 {
+			limit = 500
+		}
+		type listNoteItem struct {
+			Vault   string `json:"vault"`
+			Path    string `json:"path"`
+			Title   string `json:"title"`
+			Folder  string `json:"folder"`
+			Updated string `json:"updated"`
+			Status  string `json:"status,omitempty"`
+		}
+		items := make([]listNoteItem, 0)
+		vaultFilter := strings.TrimSpace(strArg("vault"))
+		var active []scope.ActiveVault
+		if s.Cfg != nil {
+			if vaultFilter != "" {
+				if av, ok := findAllowedVault(s.activeVaults(""), vaultFilter); ok {
+					active = []scope.ActiveVault{av}
+				}
+			} else {
+				active = s.activeVaults("")
+			}
+		}
+		for _, av := range active {
+			root := config.ExpandHome(av.Config.Path)
+			if _, err := os.Stat(root); err != nil {
+				continue
+			}
+			notes, err := vault.WalkNotes(av.Name, root)
+			if err != nil {
+				continue
+			}
+			for _, n := range notes {
+				if !av.AllowsPath(n.RelPath) {
+					continue
+				}
+				var info os.FileInfo
+				if s.Profile == ProfileCloud {
+					abs, rErr := s.resolveNotePath(root, n.RelPath)
+					if rErr != nil {
+						continue
+					}
+					linfo, lErr := os.Lstat(abs)
+					if lErr != nil || !linfo.Mode().IsRegular() {
+						continue
+					}
+					info = linfo
+				} else {
+					info, _ = os.Stat(n.AbsPath)
+				}
+				folder := path.Dir(n.RelPath)
+				if folder == "." {
+					folder = ""
+				}
+				if folderFilter != "" && folder != folderFilter && !strings.HasPrefix(folder, folderFilter+"/") {
+					continue
+				}
+				title := strings.TrimSpace(n.Title)
+				if title == "" {
+					title = strings.TrimSuffix(path.Base(n.RelPath), path.Ext(n.RelPath))
+				}
+				updated := strings.TrimSpace(n.Updated)
+				if updated == "" && info != nil {
+					updated = info.ModTime().Format("2006-01-02")
+				}
+				items = append(items, listNoteItem{
+					Vault:   av.Name,
+					Path:    n.RelPath,
+					Title:   title,
+					Folder:  folder,
+					Updated: updated,
+					Status:  n.Status,
+				})
+			}
+		}
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].Vault != items[j].Vault {
+				return items[i].Vault < items[j].Vault
+			}
+			if items[i].Folder != items[j].Folder {
+				return items[i].Folder < items[j].Folder
+			}
+			ti, tj := strings.ToLower(items[i].Title), strings.ToLower(items[j].Title)
+			if ti != tj {
+				return ti < tj
+			}
+			if items[i].Title != items[j].Title {
+				return items[i].Title < items[j].Title
+			}
+			return items[i].Path < items[j].Path
+		})
+		total := len(items)
+		truncated := false
+		if total > limit {
+			items = items[:limit]
+			truncated = true
+		}
+		payload := map[string]any{
+			"total":     total,
+			"truncated": truncated,
+			"notes":     items,
 		}
 		b, _ := json.MarshalIndent(payload, "", "  ")
 		return string(b), false
@@ -744,6 +869,32 @@ func safeJoinCloud(root, rel string) (string, error) {
 	return target, nil
 }
 
+func normalizeListFolder(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(trimmed, "\\\x00") {
+		return "", fmt.Errorf("invalid folder: %q", raw)
+	}
+	if strings.HasPrefix(trimmed, "/") || filepath.IsAbs(trimmed) {
+		return "", fmt.Errorf("invalid folder (absolute path rejected): %q", raw)
+	}
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("invalid folder (path traversal rejected): %q", raw)
+		}
+	}
+	cleaned := strings.Trim(filepath.ToSlash(filepath.Clean(trimmed)), "/")
+	if cleaned == "." || cleaned == "" {
+		return "", nil
+	}
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", fmt.Errorf("invalid folder (path traversal rejected): %q", raw)
+	}
+	return cleaned, nil
+}
+
 func safeJoin(root, rel string) (string, error) {
 	cleanRoot, err := filepath.Abs(root)
 	if err != nil {
@@ -765,6 +916,7 @@ func toolAnnotations(title string, readOnly, destructive, idempotent bool) map[s
 		"readOnlyHint":    readOnly,
 		"destructiveHint": destructive,
 		"idempotentHint":  idempotent,
+		"openWorldHint":   false,
 	}
 }
 
@@ -782,6 +934,19 @@ func toolDefinitions() []map[string]any {
 					"vault": map[string]any{"type": "string", "description": "Optional specific vault name"},
 				},
 				"required": []string{"query"},
+			},
+		},
+		{
+			"name":        "memory_list",
+			"description": "List notes in active memtwig vaults with title, folder/topic, updated date, and relative path (for memory_read). Use for browsing or summarizing what is stored in memory; present results naturally by title and topic rather than dumping raw filenames unless the user asks for paths.",
+			"annotations": toolAnnotations("List Memory", true, false, true),
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"vault":  map[string]any{"type": "string", "description": "Optional specific vault name"},
+					"folder": map[string]any{"type": "string", "description": "Optional folder or prefix inside vault (e.g. \"projects\")"},
+					"limit":  map[string]any{"type": "integer", "description": "Max notes to return (default 100, max 500)"},
+				},
 			},
 		},
 		{

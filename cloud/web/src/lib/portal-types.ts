@@ -1,9 +1,10 @@
-export type AgentId = "claude" | "chatgpt" | "claude-code";
+export type AgentId = "claude" | "chatgpt" | "gemini" | "claude-code";
 export type NoteSource = "you" | AgentId;
 
 export const AGENTS: Record<AgentId, { name: string; initial: string }> = {
   claude: { name: "Claude", initial: "C" },
   chatgpt: { name: "ChatGPT", initial: "G" },
+  gemini: { name: "Gemini", initial: "G" },
   "claude-code": { name: "Claude Code", initial: "K" },
 };
 

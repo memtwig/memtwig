@@ -412,15 +412,26 @@ func TestInviteOnlyAllowedEmailStaticCodeAndAtomicDBConsume(t *testing.T) {
 func TestInviteOnlyHTMLFormAndLoginPage(t *testing.T) {
 	srv, _, mailer, _ := newInviteOnlyStack(t, nil, []string{"FORM-CODE"}, 100, 100)
 
-	// GET /login renders invite_code field when invite_only is active.
+	// GET /login without ?invite= hides the invite field even in invite_only mode.
 	getReq := httptest.NewRequest(http.MethodGet, "/login", nil)
 	getRec := httptest.NewRecorder()
 	srv.ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusOK {
 		t.Fatalf("GET /login expected 200, got %d", getRec.Code)
 	}
-	if !strings.Contains(getRec.Body.String(), `name="invite_code"`) {
-		t.Fatalf("expected /login form to render invite_code input in invite_only mode")
+	if strings.Contains(getRec.Body.String(), `name="invite_code"`) {
+		t.Fatalf("/login must not render the invite_code input without ?invite=")
+	}
+
+	// GET /login?invite=BETA-123 shows and prefills the invite field.
+	invReq := httptest.NewRequest(http.MethodGet, "/login?invite=BETA-123", nil)
+	invRec := httptest.NewRecorder()
+	srv.ServeHTTP(invRec, invReq)
+	if invRec.Code != http.StatusOK {
+		t.Fatalf("GET /login?invite= expected 200, got %d", invRec.Code)
+	}
+	if body := invRec.Body.String(); !strings.Contains(body, `name="invite_code"`) || !strings.Contains(body, `value="BETA-123"`) {
+		t.Fatalf("expected /login?invite=BETA-123 to render a prefilled invite_code input: %s", body)
 	}
 
 	// POST form without invite_code -> 403 HTML with InviteRequiredMessage.
@@ -435,6 +446,10 @@ func TestInviteOnlyHTMLFormAndLoginPage(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), InviteRequiredMessage) {
 		t.Fatalf("expected HTML error to contain InviteRequiredMessage")
+	}
+	// The re-rendered form now shows the invite field and keeps the typed email.
+	if body := rec.Body.String(); !strings.Contains(body, `name="invite_code"`) || !strings.Contains(body, `value="formuser@example.com"`) {
+		t.Fatalf("expected re-rendered form with invite field and preserved email: %s", body)
 	}
 
 	// POST form with valid invite_code -> 200 and sends email.

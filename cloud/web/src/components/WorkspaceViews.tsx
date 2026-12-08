@@ -1,10 +1,11 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { ArrowCounterClockwise, Copy } from "@phosphor-icons/react";
+import { ArrowCounterClockwise, ArrowUpRight, Copy } from "@phosphor-icons/react";
 import { api, errorMessage, type CuratorRun } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace";
 import { ServiceIcon } from "@/components/ServiceIcons";
+import type { OnboardingClient } from "@/components/OnboardingView";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -228,12 +229,13 @@ export function CuratorView({
 /* ---------------------------------------------------------------- Connect */
 
 type ClientGuide = {
-  id: "claude" | "chatgpt" | "cursor" | "claude-code";
+  id: OnboardingClient;
   name: string;
   channel: string;
   steps: string;
   copyValue: (url: string) => string;
   copyLabel: string;
+  openUrl?: string;
 };
 
 const CLIENT_GUIDES: ClientGuide[] = [
@@ -241,17 +243,28 @@ const CLIENT_GUIDES: ClientGuide[] = [
     id: "claude",
     name: "Claude",
     channel: "Web & desktop",
-    steps: "Settings → Connectors → Add custom connector",
+    steps: "Customize → Connectors → Add custom connector · set tools to Always allow",
     copyValue: (u) => u,
     copyLabel: "Copy URL",
+    openUrl: "https://claude.ai/customize/connectors",
   },
   {
     id: "chatgpt",
     name: "ChatGPT",
     channel: "Web & desktop",
-    steps: "Settings → Apps & Connectors → Create",
+    steps: "Apps → Create custom connector (or Settings → Apps & Connectors)",
     copyValue: (u) => u,
     copyLabel: "Copy URL",
+    openUrl: "https://chatgpt.com/apps",
+  },
+  {
+    id: "gemini",
+    name: "Gemini",
+    channel: "Web",
+    steps: "Connected apps → Add MCP server",
+    copyValue: (u) => u,
+    copyLabel: "Copy URL",
+    openUrl: "https://gemini.google.com/apps",
   },
   {
     id: "cursor",
@@ -344,6 +357,18 @@ export function ConnectView({
                 </p>
                 <p className="truncate text-xs text-muted-foreground">{c.steps}</p>
               </div>
+              {c.openUrl && (
+                <a
+                  href={c.openUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Open ${c.name} connector settings`}
+                  className="inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-[0.8125rem] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground dark:hover:bg-hover"
+                >
+                  Open
+                  <ArrowUpRight className="size-3.5" />
+                </a>
+              )}
               <Button
                 variant="ghost"
                 onClick={() => copy(c.copyValue(endpoint), c.name)}
