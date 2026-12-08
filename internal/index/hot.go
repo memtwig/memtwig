@@ -180,15 +180,28 @@ func (s *Store) buildPlane(ctx context.Context) (*vecindex.HotPlane, error) {
 // refreshCodes persists the quantizer (centroid over live unit vectors; rebuilt
 // when the corpus doubled or the embedding space changed) and backfills SQ8 +
 // RaBitQ codes for rows lacking them (e.g. float32 written by the cloud worker).
-func (s *Store) refreshCodes(ctx context.Context, reset bool) error {
+func (s *Store) refreshCodes(ctx context.Context, reset bool, expectedDim int) error {
+	if expectedDim > 0 {
+		// Vectors left over from another model (wrong width) can never be searched with
+		// the current query embeddings; drop them so the quantizer is built only from
+		// consistent rows (those chunks fall back to BM25 until re-embedded).
+		if _, err := s.DB.ExecContext(ctx, `UPDATE chunks SET embedding = NULL, emb_sq8 = NULL, emb_sq8_scale = 0,
+			rabitq_code = NULL, rabitq_sq_norm = 0, rabitq_sum_lvl = 0, rabitq_inv_corr = 0
+			WHERE (emb_sq8 IS NOT NULL AND LENGTH(emb_sq8) != ?) OR (emb_sq8 IS NULL AND embedding IS NOT NULL AND LENGTH(embedding)/4 != ?)`, expectedDim, expectedDim); err != nil {
+			return err
+		}
+	}
 	var n, dim int
 	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(COALESCE(LENGTH(c.emb_sq8), LENGTH(c.embedding)/4)), 0) FROM chunks c JOIN documents d ON d.id = c.doc_id
 		WHERE d.is_archived = 0 AND (c.emb_sq8 IS NOT NULL OR c.embedding IS NOT NULL)`).Scan(&n, &dim); err != nil {
 		return err
 	}
+	if expectedDim > 0 && n > 0 {
+		dim = expectedDim
+	}
 	q := s.loadQuantizer()
 	if n == 0 {
-		if q != nil && reset {
+		if q != nil && (reset || (expectedDim > 0 && q.Dim != expectedDim)) {
 			_, err := s.DB.ExecContext(ctx, `DELETE FROM index_meta WHERE key = 'rabitq_quantizer'`)
 			return err
 		}
@@ -455,4 +468,16 @@ func containsNode(xs []int32, n int32) bool {
 		}
 	}
 	return false
+}
+
+// vectorDimMismatch reports whether the index holds anything that disagrees with
+// expectedDim: live chunk vectors or a persisted RaBitQ quantizer of another width.
+func (s *Store) vectorDimMismatch(ctx context.Context, expectedDim int, q *vecindex.Quantizer) bool {
+	if q != nil && q.Dim != expectedDim {
+		return true
+	}
+	var bad int
+	_ = s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM chunks
+		WHERE (emb_sq8 IS NOT NULL AND LENGTH(emb_sq8) != ?) OR (emb_sq8 IS NULL AND embedding IS NOT NULL AND LENGTH(embedding)/4 != ?))`, expectedDim, expectedDim).Scan(&bad)
+	return bad == 1
 }

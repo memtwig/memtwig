@@ -36,13 +36,33 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 	defer s.writeMu.Unlock()
 	stats := Stats{}
 	embedSig := embed.Signature(cfg.Embeddings.Provider, cfg.Embeddings.Model, cfg.Embeddings.Dimensions)
+	prov := embed.New(cfg.Embeddings)
+	useEmbed := prov.Name() != "none"
+	// expectedDim is the vector width the configured model must produce (0 = not
+	// enforced, i.e. embeddings disabled). Every stored vector, cache row and
+	// quantizer has to agree with it; anything else is a leftover of another model.
+	expectedDim := 0
+	if useEmbed && cfg.Embeddings.Dimensions > 0 {
+		expectedDim = cfg.Embeddings.Dimensions
+	}
+	quant := s.loadQuantizer()
+	// embed_signature is only committed at the very end of a clean pass (see below):
+	// an interrupted or partially failed switch keeps prev != embedSig, so the next
+	// pass redoes the whole switch instead of trusting half-converted data.
 	sigChanged := false
 	if prev := s.Meta("embed_signature"); prev != embedSig {
 		full = true
 		sigChanged = prev != ""
 	}
-	if err := s.setMeta(s.DB, "embed_signature", embedSig); err != nil {
-		return stats, err
+	// Self-heal: vectors, cache rows or a quantizer of the wrong width (poisoned by an
+	// older build that committed the signature early) force the same path as a switch.
+	if expectedDim > 0 {
+		if !sigChanged && s.vectorDimMismatch(ctx, expectedDim, quant) {
+			full, sigChanged = true, true
+		}
+		if _, err := s.DB.ExecContext(ctx, `DELETE FROM embedding_cache WHERE embed_sig = ? AND dim != ?`, embedSig, expectedDim); err != nil {
+			return stats, err
+		}
 	}
 	// A chunk-format change (what text enters chunks/FTS5/embeddings) must re-chunk
 	// every note even when its file sha256 is unchanged; vectors still come from
@@ -51,15 +71,12 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 	if formatChanged {
 		full = true
 	}
-	prov := embed.New(cfg.Embeddings)
-	useEmbed := prov.Name() != "none"
 	chunkChars := cfg.Retrieval.ChunkChars
 	if chunkChars <= 0 {
 		chunkChars = DefaultChunkChars
 	}
 	today := time.Now().UTC().Format("2006-01-02")
 	now := time.Now().UTC().Format(time.RFC3339)
-	quant := s.loadQuantizer()
 	embedFailures := 0
 
 	for name, vc := range cfg.Vaults {
@@ -112,10 +129,10 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 		// Resolve vectors outside the write transaction (HTTP calls must not hold locks).
 		hits, fresh := map[string]bool{}, map[string]bool{}
 		if !sigChanged {
-			s.carryOver(ctx, changed, existing)
+			s.carryOver(ctx, changed, existing, expectedDim)
 		}
 		if useEmbed {
-			s.cacheLookup(ctx, embedSig, changed, hits)
+			s.cacheLookup(ctx, embedSig, changed, hits, expectedDim)
 			var pending []*chunkRecord
 			var pendingTitle []string
 			for i := range changed {
@@ -148,6 +165,12 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 					if len(v) == 0 {
 						continue
 					}
+					if expectedDim > 0 && len(v) != expectedDim {
+						// The provider answered with another width than configured:
+						// storing it would poison the index, so count it as a failure.
+						stats.EmbedErrors++
+						continue
+					}
 					c := pending[start+k]
 					c.vec = v
 					c.sq8, c.sq8Scale = vecindex.EncodeSQ8(v)
@@ -157,7 +180,7 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 		}
 
 		if len(changed) > 0 || len(existing) > len(seen) {
-			if err := s.writeVault(ctx, name, changed, existing, seen, embedSig, now, quant, cfg.Embeddings.CompactVectors, hits, fresh, &stats); err != nil {
+			if err := s.writeVault(ctx, name, changed, existing, seen, embedSig, now, quant, cfg.Embeddings.CompactVectors, hits, fresh, &stats, expectedDim); err != nil {
 				return stats, err
 			}
 		}
@@ -165,11 +188,20 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 	if stats.Indexed > 0 || stats.Removed > 0 || sigChanged {
 		_, _ = s.DB.ExecContext(ctx, `DELETE FROM graph_nodes WHERE id NOT IN (SELECT src_id FROM graph_edges UNION SELECT dst_id FROM graph_edges)`)
 	}
-	if err := s.refreshCodes(ctx, sigChanged); err != nil {
+	if err := s.refreshCodes(ctx, sigChanged, expectedDim); err != nil {
 		return stats, fmt.Errorf("rabitq codes: %w", err)
 	}
 	if formatChanged {
 		if err := s.setMeta(s.DB, "chunk_format", ChunkFormat); err != nil {
+			return stats, err
+		}
+	}
+	// Commit the signature only after a clean pass (not cancelled, no failed or
+	// rejected embedding batch). Otherwise the next pass still sees the previous
+	// signature and finishes the model switch from scratch (embedding_cache keeps
+	// the vectors already computed).
+	if ctx.Err() == nil && stats.EmbedErrors == 0 {
+		if err := s.setMeta(s.DB, "embed_signature", embedSig); err != nil {
 			return stats, err
 		}
 	}
@@ -179,7 +211,7 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 // carryOver copies vectors from the previous version of each changed note for
 // chunks whose contextualized text hash is unchanged (also covers vectors written
 // by external workers into the legacy chunks.embedding column).
-func (s *Store) carryOver(ctx context.Context, changed []docRecord, existing map[string]prevDoc) {
+func (s *Store) carryOver(ctx context.Context, changed []docRecord, existing map[string]prevDoc, expectedDim int) {
 	for i := range changed {
 		p, ok := existing[changed[i].note.RelPath]
 		if !ok || changed[i].archived {
@@ -199,8 +231,14 @@ func (s *Store) carryOver(ctx context.Context, changed []docRecord, existing map
 				continue
 			}
 			if len(f32) > 0 {
+				if expectedDim > 0 && len(f32)/4 != expectedDim {
+					continue // vector of another model: never carry it over
+				}
 				old[sha] = DecodeFloat32s(f32)
 			} else if len(sq) > 0 {
+				if expectedDim > 0 && len(sq) != expectedDim {
+					continue
+				}
 				codes := vecindex.BytesToCodes(sq)
 				old[sha] = vecindex.DecodeSQ8(codes, float32(scale))
 				oldSQ[sha] = [2]any{codes, float32(scale)}
@@ -222,7 +260,7 @@ func (s *Store) carryOver(ctx context.Context, changed []docRecord, existing map
 }
 
 // cacheLookup fills vectors from embedding_cache for (embed_sig, chunk_sha256).
-func (s *Store) cacheLookup(ctx context.Context, sig string, changed []docRecord, hits map[string]bool) {
+func (s *Store) cacheLookup(ctx context.Context, sig string, changed []docRecord, hits map[string]bool, expectedDim int) {
 	var need []string
 	byHash := map[string][]*chunkRecord{}
 	for i := range changed {
@@ -260,6 +298,9 @@ func (s *Store) cacheLookup(ctx context.Context, sig string, changed []docRecord
 			if rows.Scan(&sha, &blob, &scale) != nil || len(blob) == 0 {
 				continue
 			}
+			if expectedDim > 0 && len(blob) != expectedDim {
+				continue // poisoned/mismatched cache row: re-embed instead of reusing
+			}
 			codes := vecindex.BytesToCodes(blob)
 			vec := vecindex.DecodeSQ8(codes, float32(scale))
 			for _, c := range byHash[sha] {
@@ -271,7 +312,7 @@ func (s *Store) cacheLookup(ctx context.Context, sig string, changed []docRecord
 	}
 }
 
-func (s *Store) writeVault(ctx context.Context, name string, changed []docRecord, existing map[string]prevDoc, seen map[string]bool, sig, now string, quant *vecindex.Quantizer, compact bool, hits, fresh map[string]bool, stats *Stats) error {
+func (s *Store) writeVault(ctx context.Context, name string, changed []docRecord, existing map[string]prevDoc, seen map[string]bool, sig, now string, quant *vecindex.Quantizer, compact bool, hits, fresh map[string]bool, stats *Stats, expectedDim int) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -337,7 +378,8 @@ func (s *Store) writeVault(ctx context.Context, name string, changed []docRecord
 			var f32, sq []byte
 			var code []byte
 			var sqNorm, sumLvl, invCorr float64
-			if c.vec != nil && !d.archived {
+			// Never persist (or cache) a vector whose width disagrees with the configured model.
+			if c.vec != nil && !d.archived && (expectedDim <= 0 || len(c.sq8) == expectedDim) {
 				if !compact {
 					f32 = EncodeFloat32s(c.vec)
 				}
