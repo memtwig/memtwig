@@ -22,6 +22,7 @@ import (
 	"github.com/memtwig/memtwig/internal/cloud"
 	"github.com/memtwig/memtwig/internal/config"
 	"github.com/memtwig/memtwig/internal/embed"
+	"github.com/memtwig/memtwig/internal/vecindex"
 )
 
 var version = "cloud-dev"
@@ -104,9 +105,11 @@ func main() {
 		}
 	}
 
+	embedModel := envOr("MEMTWIG_CLOUD_EMBED_MODEL", "@cf/qwen/qwen3-embedding-0.6b")
 	embCfg := config.EmbeddingsConfig{
 		Provider:        embedProvider,
-		Model:           envOr("MEMTWIG_CLOUD_EMBED_MODEL", "@cf/baai/bge-m3"),
+		Model:           embedModel,
+		Dimensions:      envInt("MEMTWIG_CLOUD_EMBED_DIMENSIONS", defaultCloudEmbedDimensions(embedModel)),
 		AccountID:       strings.TrimSpace(os.Getenv("CLOUDFLARE_ACCOUNT_ID")),
 		APIKeyEnv:       envOr("MEMTWIG_CLOUD_EMBED_API_KEY_ENV", "CLOUDFLARE_API_TOKEN"),
 		TimeoutMS:       envInt("MEMTWIG_CLOUD_EMBED_TIMEOUT_MS", 15000),
@@ -429,6 +432,15 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// defaultCloudEmbedDimensions returns the Matryoshka truncation target for models trained
+// for it (512) and 0 (no truncation, provider default) for everything else, e.g. bge-m3.
+func defaultCloudEmbedDimensions(model string) int {
+	if vecindex.SupportsMRL(model) {
+		return 512
+	}
+	return 0
 }
 
 func envInt(key string, fallback int) int {

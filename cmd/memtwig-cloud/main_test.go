@@ -82,3 +82,16 @@ func TestWithCanonicalHostRedirect(t *testing.T) {
 		}
 	})
 }
+
+func TestDefaultCloudEmbedDimensions(t *testing.T) {
+	if got := defaultCloudEmbedDimensions("@cf/qwen/qwen3-embedding-0.6b"); got != 512 {
+		t.Fatalf("qwen3 default dimensions = %d, want 512", got)
+	}
+	if got := defaultCloudEmbedDimensions("@cf/baai/bge-m3"); got != 0 {
+		t.Fatalf("bge-m3 default dimensions = %d, want 0 (never truncated)", got)
+	}
+	t.Setenv("MEMTWIG_CLOUD_EMBED_DIMENSIONS", "256")
+	if got := envInt("MEMTWIG_CLOUD_EMBED_DIMENSIONS", defaultCloudEmbedDimensions("@cf/qwen/qwen3-embedding-0.6b")); got != 256 {
+		t.Fatalf("explicit env override = %d, want 256", got)
+	}
+}

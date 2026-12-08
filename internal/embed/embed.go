@@ -108,7 +108,7 @@ func New(cfg config.EmbeddingsConfig) Provider {
 		if ep == "" && cfg.AccountID != "" {
 			model := cfg.Model
 			if model == "" {
-				model = "@cf/baai/bge-m3"
+				model = "@cf/qwen/qwen3-embedding-0.6b"
 			}
 			ep = fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/ai/run/%s", cfg.AccountID, model)
 		}

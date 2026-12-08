@@ -6,16 +6,7 @@ the binary, checks each action against the live vaults and says whether it is st
 actionable item is left (updating the routine copy is advisory and does not count). The nightly
 routine revision is printed at the top of the prompt returned by `memtwig curate --print-routine`.
 
-## 1.8.0
-
-### connect-pi: Connect pi (if you use it)
-pi is now a supported harness. `memtwig install pi` registers the stdio MCP server in
-`~/.pi/agent/mcp.json` and writes the hook extension to `~/.pi/agent/extensions/memtwig.ts`
-(session-start identity block plus per-prompt memory prefetch). Run `/reload` in pi afterwards.
-Command: `memtwig install pi`
-Check: manual
-
-## 1.7.0
+## 2.0.0
 
 ### update-routine: Update the nightly routine to revision v3
 The nightly curator decides every open proposal and splits every oversize note on each run. v3
@@ -26,6 +17,33 @@ Copy the current prompt into each scheduled agent routine (Claude Code, Codex, O
 Routine revision: v3
 Command: `memtwig curate --print-routine`
 Check: routine
+
+### rebuild-index-v2: Rebuild the local index for the v2 schema
+v2 changes the local SQLite index: RaBitQ 4-bit and SQ8 vector quantisation, the Markdown link
+graph used by personalised PageRank, a cold `archive/` partition kept out of default searches and
+IT/EN Snowball stemming for BM25F. Rebuild it once so search sees all of it.
+Command: `memtwig index`
+Check: index
+
+### cloudflare-qwen3: Switch Cloudflare embeddings to qwen3-embedding-0.6b (advisory)
+The Cloudflare default is now `@cf/qwen/qwen3-embedding-0.6b` with `dimensions = 512` (Matryoshka
+truncation of the 1024d output, asymmetric query and document encoding). Existing configs keep
+working: set `model = "@cf/qwen/qwen3-embedding-0.6b"` and `dimensions = 512` under
+`[embeddings]` to switch. Stored vectors are re-embedded automatically when their
+`embed_signature` (provider, model, dimensions) no longer matches. `@cf/baai/bge-m3` stays
+supported and is never truncated.
+Check: manual
+
+## 1.8.0
+
+### connect-pi: Connect pi (if you use it)
+pi is now a supported harness. `memtwig install pi` registers the stdio MCP server in
+`~/.pi/agent/mcp.json` and writes the hook extension to `~/.pi/agent/extensions/memtwig.ts`
+(session-start identity block plus per-prompt memory prefetch). Run `/reload` in pi afterwards.
+Command: `memtwig install pi`
+Check: manual
+
+## 1.7.0
 
 ### decide-proposals: Decide open proposals
 Proposals never wait for a human now. The curator approves what is still true against the current

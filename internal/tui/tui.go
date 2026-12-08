@@ -866,7 +866,7 @@ var embProviders = []struct{ p, model, env, endpoint string }{
 	{"openrouter", "baai/bge-m3", "OPENROUTER_API_KEY", ""},
 	{"deepinfra", "BAAI/bge-m3", "DEEPINFRA_API_KEY", ""},
 	{"openai", "text-embedding-3-small", "OPENAI_API_KEY", ""},
-	{"cloudflare", "@cf/baai/bge-m3", "CLOUDFLARE_API_TOKEN", ""},
+	{"cloudflare", "@cf/qwen/qwen3-embedding-0.6b", "CLOUDFLARE_API_TOKEN", ""},
 }
 
 var llmProviders = []struct{ p, model, env string }{
