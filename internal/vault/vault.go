@@ -25,6 +25,9 @@ type Note struct {
 	ValidFrom string
 	Updated   string
 	Owner     string
+	// Trust is the provenance of the note: human | agent | imported | quarantined.
+	// Defaults to human, or imported for notes under imported/ (see NormalizeTrust).
+	Trust     string
 	Tags      []string
 	Body      string
 	Raw       string
@@ -38,6 +41,7 @@ type frontmatter struct {
 	ValidFrom string   `yaml:"valid_from"`
 	Updated   string   `yaml:"updated"`
 	Owner     string   `yaml:"owner"`
+	Trust     string   `yaml:"trust"`
 	Tags      []string `yaml:"tags"`
 }
 
@@ -47,7 +51,43 @@ var (
 	reValidFrom = regexp.MustCompile(`(?i)^(?:valid_from|valido\s+dal)\s*:\s*(\d{4}-\d{2}-\d{2})`)
 	reUpdated   = regexp.MustCompile(`(?i)^(?:updated|aggiornat[oa])\s*:\s*≤?(\d{4}-\d{2}-\d{2})`)
 	reOwner     = regexp.MustCompile(`(?i)^(?:owner|proprietario)\s*:\s*(\S+)`)
+	reTrust     = regexp.MustCompile(`(?i)^trust\s*:\s*(\S+)`)
 )
+
+// Trust provenance levels for notes.
+const (
+	TrustHuman       = "human"
+	TrustAgent       = "agent"
+	TrustImported    = "imported"
+	TrustQuarantined = "quarantined"
+)
+
+// NormalizeTrust lowercases raw and returns it when it is an allowed trust level.
+// Otherwise it returns the default for relPath: imported for notes under imported/,
+// human everywhere else.
+func NormalizeTrust(raw, relPath string) string {
+	switch t := strings.ToLower(strings.Trim(strings.TrimSpace(raw), `"'`)); t {
+	case TrustHuman, TrustAgent, TrustImported, TrustQuarantined:
+		return t
+	}
+	if IsImportedPath(relPath) {
+		return TrustImported
+	}
+	return TrustHuman
+}
+
+// IsImportedPath reports whether relPath lives under the imported/ quarantine tree.
+func IsImportedPath(relPath string) bool {
+	rel := strings.ToLower(filepath.ToSlash(strings.TrimPrefix(relPath, "/")))
+	return rel == "imported" || strings.HasPrefix(rel, "imported/")
+}
+
+// IsUntrustedTrust reports whether trust marks raw imported or quarantined content
+// that must never be laundered into higher-trust notes (persona/profile.md).
+func IsUntrustedTrust(trust string) bool {
+	t := strings.ToLower(strings.TrimSpace(trust))
+	return t == TrustImported || t == TrustQuarantined
+}
 
 // IsDecisionLog reports whether relPath is an append-only monthly decision log (decisions/ or decisioni/).
 func IsDecisionLog(relPath string) bool {
@@ -241,6 +281,7 @@ func ParseNote(vaultName, root, relPath string) (Note, error) {
 				n.ValidFrom = fm.ValidFrom
 				n.Updated = fm.Updated
 				n.Owner = fm.Owner
+				n.Trust = fm.Trust
 				n.Tags = fm.Tags
 			}
 			after := rest[idx+4:]
@@ -276,7 +317,13 @@ func ParseNote(vaultName, root, relPath string) (Note, error) {
 				n.Owner = m[1]
 			}
 		}
+		if n.Trust == "" {
+			if m := reTrust.FindStringSubmatch(trimmed); len(m) == 2 {
+				n.Trust = m[1]
+			}
+		}
 	}
+	n.Trust = NormalizeTrust(n.Trust, n.RelPath)
 
 	if m := reHeading.FindStringSubmatch(n.Body); len(m) == 2 {
 		n.Title = strings.TrimSpace(m[1])

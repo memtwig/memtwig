@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/memtwig/memtwig/internal/config"
+	"github.com/memtwig/memtwig/internal/lint"
+	"github.com/memtwig/memtwig/internal/vault"
 )
 
 const (
@@ -167,6 +169,10 @@ func BuildProfileContext(vaultRoot string, since time.Time, maxChars int) (curre
 				lower == "private" || lower == "bin" || lower == "node_modules" {
 				return filepath.SkipDir
 			}
+			// TMA-NM taint guard (arXiv:2606.24322): raw imports never feed the profile.
+			if relDir, err := filepath.Rel(vaultRoot, p); err == nil && vault.IsImportedPath(relDir) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if !strings.HasSuffix(strings.ToLower(name), ".md") {
@@ -211,7 +217,11 @@ func BuildProfileContext(vaultRoot string, since time.Time, maxChars int) (curre
 		if rErr != nil {
 			continue
 		}
-		body := strings.TrimSpace(string(raw))
+		// TMA-NM taint guard: never launder imported/quarantined text into persona/profile.md.
+		if parsed, pErr := vault.ParseNote("", vaultRoot, c.rel); pErr != nil || vault.IsUntrustedTrust(parsed.Trust) {
+			continue
+		}
+		body := strings.TrimSpace(lint.StripInvisibleUnicode(lint.StripPrivateBlocks(string(raw))))
 		if body == "" {
 			continue
 		}

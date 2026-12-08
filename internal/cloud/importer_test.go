@@ -199,7 +199,7 @@ func TestImportObsidianZIPEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read alpha note: %v", err)
 	}
-	if !strings.Contains(string(alphaBytes), "status: active") || !strings.Contains(string(alphaBytes), "Ship cold-start import.") {
+	if !strings.Contains(string(alphaBytes), "status: active") || !strings.Contains(string(alphaBytes), "trust: imported") || !strings.Contains(string(alphaBytes), "Ship cold-start import.") {
 		t.Fatalf("unexpected alpha note content:\n%s", string(alphaBytes))
 	}
 
@@ -390,7 +390,7 @@ func TestImportChatGPTAndClaudeStreamingAndRedaction(t *testing.T) {
 	}
 
 	_, vaultDir, _, _, _ := tm.tenantDirs(tenant.ID)
-	gptPath := filepath.Join(vaultDir, "imported/chatgpt/2025-12/api-key-architecture.md")
+	gptPath := filepath.Join(vaultDir, "imported/raw/chatgpt/2025-12/api-key-architecture.md")
 	gptNote, err := os.ReadFile(gptPath)
 	if err != nil {
 		t.Fatalf("read chatgpt note: %v", err)
@@ -402,7 +402,7 @@ func TestImportChatGPTAndClaudeStreamingAndRedaction(t *testing.T) {
 	if strings.Contains(gptText, "ABANDONED BRANCH") {
 		t.Fatalf("abandoned ChatGPT branch should not be included:\n%s", gptText)
 	}
-	if !strings.Contains(gptText, "[REDACTED]") || !strings.Contains(gptText, "architecture decision cleanly") {
+	if !strings.Contains(gptText, "[REDACTED_SECRET]") || !strings.Contains(gptText, "architecture decision cleanly") {
 		t.Fatalf("unexpected ChatGPT note content:\n%s", gptText)
 	}
 
@@ -453,12 +453,13 @@ func TestImportChatGPTAndClaudeStreamingAndRedaction(t *testing.T) {
 		t.Fatalf("unexpected claude import job: %+v", ijClaude)
 	}
 
-	claudePath := filepath.Join(vaultDir, "imported/claude/2026-11/postgres-migration-plan.md")
+	claudePath := filepath.Join(vaultDir, "imported/raw/claude/2026-11/postgres-migration-plan.md")
 	claudeNote, err := os.ReadFile(claudePath)
 	if err != nil {
 		t.Fatalf("read claude note: %v", err)
 	}
-	if !strings.Contains(string(claudeNote), "idempotent Postgres migrations") || !strings.Contains(string(claudeNote), "source: claude") {
+	if !strings.Contains(string(claudeNote), "idempotent Postgres migrations") || !strings.Contains(string(claudeNote), "source: claude") ||
+		!strings.Contains(string(claudeNote), "status: archived") || !strings.Contains(string(claudeNote), "trust: imported") {
 		t.Fatalf("unexpected claude note:\n%s", string(claudeNote))
 	}
 }

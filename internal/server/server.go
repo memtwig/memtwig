@@ -22,6 +22,7 @@ import (
 	"github.com/memtwig/memtwig/internal/curator"
 	"github.com/memtwig/memtwig/internal/index"
 	"github.com/memtwig/memtwig/internal/install"
+	"github.com/memtwig/memtwig/internal/lint"
 	"github.com/memtwig/memtwig/internal/mcp"
 	"github.com/memtwig/memtwig/internal/proposal"
 	"github.com/memtwig/memtwig/internal/scope"
@@ -222,11 +223,17 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request, p principal) 
 		return
 	}
 	scopedCfg := s.scopedConfigFor(p)
+	forced := s.activeVaultsFor(p, "")
+	if forced == nil {
+		forced = []scope.ActiveVault{} // non-nil: never fall back to scope.Resolve
+	}
 	mcpSrv := &mcp.Server{
-		Cfg:     scopedCfg,
-		Store:   s.Store,
-		Cwd:     r.Header.Get("X-Memtwig-Cwd"),
-		Version: s.Version,
+		Cfg:                scopedCfg,
+		Store:              s.Store,
+		Cwd:                r.Header.Get("X-Memtwig-Cwd"),
+		Version:            s.Version,
+		PrincipalRole:      p.Role,
+		ForcedActiveVaults: forced,
 	}
 	var out bytes.Buffer
 	if err := mcpSrv.ServeStdio(r.Context(), bytes.NewReader(append(bytes.TrimSpace(body), '\n')), &out); err != nil {
@@ -334,6 +341,21 @@ func (s *Server) handleProposals(w http.ResponseWriter, r *http.Request, p princ
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "vault not found"})
 			return
 		}
+		req.Path = filepath.ToSlash(strings.TrimPrefix(req.Path, "/"))
+		if !s.principalAllowsPath(p, req.Vault, req.Path) {
+			_ = s.Audit.Log(audit.Event{Actor: p.Name, Role: p.Role, Action: "propose", Vault: req.Vault, Path: req.Path, Outcome: "denied", Detail: "path outside principal scope"})
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "path not allowed"})
+			return
+		}
+		if vc.DefaultWrite == "readonly" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "vault is readonly"})
+			return
+		}
+		if findings := s.scanWriteSecrets(req.Content + "\n" + req.Reason); len(findings) > 0 {
+			_ = s.Audit.Log(audit.Event{Actor: p.Name, Role: p.Role, Action: "propose", Vault: req.Vault, Path: req.Path, Outcome: "denied", Detail: "secret scan: " + strings.Join(lint.SecretFindingKinds(findings), ",")})
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": lint.SecretRejectionMessage(findings), "secret_kinds": lint.SecretFindingKinds(findings)})
+			return
+		}
 		root := config.ExpandHome(vc.Path)
 		if req.Kind == "delete" {
 			if err := vault.ValidateDeletableNotePath(req.Path); err != nil {
@@ -391,7 +413,25 @@ func (s *Server) handleProposalAction(w http.ResponseWriter, r *http.Request, p 
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "vault not found"})
 		return
 	}
+	if vc.DefaultWrite == "readonly" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "vault is readonly"})
+		return
+	}
 	root := config.ExpandHome(vc.Path)
+	target, found, err := proposal.Get(root, id)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if !found {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "proposal not found"})
+		return
+	}
+	if !s.principalAllowsPath(p, vName, target.Path) {
+		_ = s.Audit.Log(audit.Event{Actor: p.Name, Role: p.Role, Action: "proposal_" + action, Vault: vName, Path: target.Path, Outcome: "denied", Detail: "path outside principal scope"})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "path not allowed"})
+		return
+	}
 	switch action {
 	case "approve":
 		pr, err := proposal.Approve(root, id)
@@ -650,6 +690,11 @@ func (s *Server) handleNote(w http.ResponseWriter, r *http.Request, p principal)
 			}
 			if existing, err := vault.ParseNote(req.Vault, root, relPath); err == nil && existing.Owner != "" {
 				writeJSON(w, http.StatusConflict, map[string]string{"error": "note is owner-locked (" + existing.Owner + "); use POST /api/v1/proposals"})
+				return
+			}
+			if findings := s.scanWriteSecrets(req.Content); len(findings) > 0 {
+				_ = s.Audit.Log(audit.Event{Actor: p.Name, Role: p.Role, Action: "note_write", Vault: req.Vault, Path: relPath, Outcome: "denied", Detail: "secret scan: " + strings.Join(lint.SecretFindingKinds(findings), ",")})
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": lint.SecretRejectionMessage(findings), "secret_kinds": lint.SecretFindingKinds(findings)})
 				return
 			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -1133,4 +1178,19 @@ func safeJoin(root, rel string) (string, error) {
 		return "", fmt.Errorf("path traversal rejected: %s", rel)
 	}
 	return target, nil
+}
+
+// principalAllowsPath reports whether p's RBAC scope (vault allowlist + PathGlobs) covers relPath in vName.
+func (s *Server) principalAllowsPath(p principal, vName, relPath string) bool {
+	for _, av := range s.activeVaultsFor(p, vName) {
+		if av.Name == vName && av.AllowsPath(relPath) {
+			return true
+		}
+	}
+	return false
+}
+
+// scanWriteSecrets runs the shared write-time secret scanner (patterns + configured env literals).
+func (s *Server) scanWriteSecrets(content string) []lint.SecretFinding {
+	return lint.ScanSecrets(content, config.ExtractSecretLiterals(s.Cfg.EffectiveScanEnvFiles()))
 }

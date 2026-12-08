@@ -186,3 +186,196 @@ func CheckVaultWithOptions(vaultName, root string, opts CheckOptions) (Report, e
 
 	return rep, nil
 }
+
+// RedactedSecretPlaceholder replaces secret tokens removed by RedactSecrets.
+const RedactedSecretPlaceholder = "[REDACTED_SECRET]"
+
+// SecretFinding describes a potential secret detected by ScanSecrets. It never
+// carries the matched value, so it is safe to echo back to clients and logs.
+type SecretFinding struct {
+	Kind  string `json:"kind"`
+	Line  int    `json:"line"`
+	Count int    `json:"count"`
+}
+
+var (
+	// rePEMBlock matches a whole PEM private key block (header through footer) for redaction;
+	// an unterminated block is redacted to end of input.
+	rePEMBlock = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:.*?-----END [A-Z0-9 ]*PRIVATE KEY-----|.*\z)`)
+	// Value-only redaction for patterns whose prefix is useful context.
+	reSecretAssignValue = regexp.MustCompile(`(?i)(\b(?:password|passwd|secret|token|api[_-]?key)\b\s*[:=]\s*["']?)[A-Za-z0-9_\-/+=]{12,}`)
+	reBearerValue       = regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9_\-\.=]{24,}`)
+	reURLCredsValue     = regexp.MustCompile(`(https?://)[^/\s:@]+:[^/\s@]+@`)
+
+	rePrivateBlock     = regexp.MustCompile(`(?is)<\s*private\b[^>]*>.*?<\s*/\s*private\s*>`)
+	rePrivateUnclosed  = regexp.MustCompile(`(?is)<\s*private\b[^>]*>.*\z`)
+	reInvisibleUnicode = regexp.MustCompile(`[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{FEFF}]`)
+)
+
+// ScanSecrets reports every secret pattern (and configured env literal) found in raw,
+// with the 1-based line of the first match. Findings never include the secret value.
+func ScanSecrets(raw string, envLiterals []string) []SecretFinding {
+	var out []SecretFinding
+	lineOf := func(offset int) int { return strings.Count(raw[:offset], "\n") + 1 }
+	for _, sp := range secretPatterns {
+		locs := sp.re.FindAllStringIndex(raw, -1)
+		if len(locs) == 0 {
+			continue
+		}
+		out = append(out, SecretFinding{Kind: sp.name, Line: lineOf(locs[0][0]), Count: len(locs)})
+	}
+	for _, lit := range envLiterals {
+		if lit == "" {
+			continue
+		}
+		if idx := strings.Index(raw, lit); idx >= 0 {
+			out = append(out, SecretFinding{Kind: "env_literal", Line: lineOf(idx), Count: strings.Count(raw, lit)})
+		}
+	}
+	return out
+}
+
+// SecretFindingKinds returns the distinct finding kinds, in order, for error messages.
+func SecretFindingKinds(findings []SecretFinding) []string {
+	seen := map[string]bool{}
+	var kinds []string
+	for _, f := range findings {
+		if !seen[f.Kind] {
+			seen[f.Kind] = true
+			kinds = append(kinds, f.Kind)
+		}
+	}
+	return kinds
+}
+
+// SecretRejectionMessage is a client-safe explanation naming finding kinds and lines
+// (never the secret value) for writes rejected by the write-time secret scanner.
+func SecretRejectionMessage(findings []SecretFinding) string {
+	parts := make([]string, 0, len(findings))
+	for _, f := range findings {
+		parts = append(parts, fmt.Sprintf("%s (line %d)", f.Kind, f.Line))
+	}
+	return "write rejected: content contains potential secret(s): " + strings.Join(parts, ", ") +
+		". Remove the value (store it in a secret manager and reference it by name) and retry."
+}
+
+// RedactSecrets replaces every secret token matched by the shared secret patterns with
+// [REDACTED_SECRET], keeping harmless context such as "password=" or "Bearer ".
+func RedactSecrets(raw string) (string, int) {
+	count := 0
+	repl := func(in string, re *regexp.Regexp, keepPrefix bool) string {
+		return re.ReplaceAllStringFunc(in, func(m string) string {
+			count++
+			if keepPrefix {
+				if sub := re.FindStringSubmatch(m); len(sub) > 1 {
+					return sub[1] + RedactedSecretPlaceholder
+				}
+			}
+			return RedactedSecretPlaceholder
+		})
+	}
+	out := repl(raw, rePEMBlock, false)
+	out = repl(out, reSecretAssignValue, true)
+	out = repl(out, reBearerValue, true)
+	out = repl(out, reURLCredsValue, true)
+	for _, sp := range secretPatterns {
+		switch sp.name {
+		case "secret_assignment", "bearer_token", "url_with_creds", "private_key":
+			continue // handled above with context-preserving or whole-block regexes
+		}
+		out = repl(out, sp.re, false)
+	}
+	return out, count
+}
+
+// ReplacePrivateBlocks replaces every <private>...</private> block (case-insensitive,
+// multiline, non-greedy) with repl. An unclosed trailing <private> hides everything to EOF.
+func ReplacePrivateBlocks(raw, repl string) string {
+	if !strings.Contains(strings.ToLower(raw), "private") {
+		return raw
+	}
+	out := rePrivateBlock.ReplaceAllLiteralString(raw, repl)
+	return rePrivateUnclosed.ReplaceAllLiteralString(out, repl)
+}
+
+// StripPrivateBlocks removes every <private>...</private> block from raw.
+func StripPrivateBlocks(raw string) string {
+	return ReplacePrivateBlocks(raw, "")
+}
+
+// PrivateBlocks returns the <private> blocks of raw in order (an unclosed trailing block
+// runs to EOF).
+func PrivateBlocks(raw string) []string {
+	if !strings.Contains(strings.ToLower(raw), "private") {
+		return nil
+	}
+	blocks := rePrivateBlock.FindAllString(raw, -1)
+	rest := rePrivateBlock.ReplaceAllLiteralString(raw, "")
+	if tail := rePrivateUnclosed.FindString(rest); tail != "" {
+		blocks = append(blocks, tail)
+	}
+	return blocks
+}
+
+// StripInvisibleUnicode removes zero-width, bidi-override, and other invisible format
+// characters (U+200B-200F, U+202A-202E, U+2060-206F, U+FEFF) used to smuggle instructions.
+func StripInvisibleUnicode(s string) string {
+	return reInvisibleUnicode.ReplaceAllString(s, "")
+}
+
+// WrapUntrustedData wraps content in <tag attrs>...</tag> after stripping invisible
+// Unicode and neutralizing any embedded opening or closing <tag> (case-insensitive,
+// whitespace-tolerant), so the data can never break out of its boundary.
+func WrapUntrustedData(tag, attrs, content string) string {
+	tag = strings.TrimSpace(tag)
+	clean := StripInvisibleUnicode(content)
+	if tag != "" {
+		reTag := regexp.MustCompile(`(?i)<(\s*/?\s*)(` + regexp.QuoteMeta(tag) + `)`)
+		clean = reTag.ReplaceAllString(clean, "&lt;${1}${2}")
+	}
+	open := "<" + tag
+	if a := strings.TrimSpace(attrs); a != "" {
+		open += " " + a
+	}
+	return open + ">\n" + strings.TrimRight(clean, "\n") + "\n</" + tag + ">"
+}
+
+// UntrustedAttr formats key="value" for WrapUntrustedData with quotes and angle brackets escaped.
+func UntrustedAttr(key, value string) string {
+	r := strings.NewReplacer(`&`, "&amp;", `"`, "&quot;", `<`, "&lt;", `>`, "&gt;", "\n", " ", "\r", " ")
+	return key + `="` + r.Replace(StripInvisibleUnicode(value)) + `"`
+}
+
+var reOrphanPrivateClose = regexp.MustCompile(`(?is)\A.*<\s*/\s*private\s*>`)
+
+// RedactPrivateSnippet removes private content from a search/recall snippet taken from
+// a note whose full text is fullRaw. Complete and dangling <private> fragments are
+// stripped; when the snippet still overlaps text that lives inside a private block of
+// fullRaw (a chunk cut from the middle of a block), the overlapping lines are dropped.
+func RedactPrivateSnippet(snippet, fullRaw string) string {
+	out := StripPrivateBlocks(snippet)
+	if reOrphanPrivateClose.MatchString(out) {
+		out = reOrphanPrivateClose.ReplaceAllLiteralString(out, "")
+	}
+	blocks := PrivateBlocks(fullRaw)
+	if len(blocks) == 0 {
+		return out
+	}
+	var kept []string
+	for _, line := range strings.Split(out, "\n") {
+		t := strings.TrimSpace(line)
+		hidden := false
+		if len(t) >= 4 {
+			for _, b := range blocks {
+				if strings.Contains(b, t) {
+					hidden = true
+					break
+				}
+			}
+		}
+		if !hidden {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
