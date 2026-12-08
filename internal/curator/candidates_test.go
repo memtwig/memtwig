@@ -168,8 +168,8 @@ func TestFindCandidatePairsVectorAndRotation(t *testing.T) {
 func TestCurateSemanticRotationAndKeywordFallback(t *testing.T) {
 	tmp := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(tmp, "projects"), 0o755)
-	_ = os.WriteFile(filepath.Join(tmp, "projects", "acme-deploy.md"), []byte("status: active\n# Acme Deploy\nHeroku.\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(tmp, "projects", "acme-infra.md"), []byte("status: active\n# Acme Infra\nFly.io.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(tmp, "projects", "acme-deploy.md"), []byte("status: active\n# Acme Deploy\nRuns on Heroku dynos in the EU region.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(tmp, "projects", "acme-infra.md"), []byte("status: active\n# Acme Infra\nThe Acme deploy migrated from Heroku dynos to Fly.io in the EU region.\n"), 0o644)
 
 	calls := 0
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

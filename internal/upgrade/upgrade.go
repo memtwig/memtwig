@@ -21,7 +21,7 @@ import (
 )
 
 // RoutineRevision is the revision marker at the top of the nightly routine.
-const RoutineRevision = "v2"
+const RoutineRevision = "v3"
 
 // DocAction is one action parsed from docs/upgrade.md.
 type DocAction struct {
