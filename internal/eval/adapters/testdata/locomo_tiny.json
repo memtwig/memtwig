@@ -1,0 +1,212 @@
+[
+ {
+  "sample_id": "conv-a",
+  "conversation": {
+   "speaker_a": "Caroline",
+   "speaker_b": "Melanie",
+   "session_1": [
+    {
+     "speaker": "Caroline",
+     "dia_id": "D1:1",
+     "text": "I went to an LGBTQ support group meeting yesterday, it was powerful."
+    },
+    {
+     "speaker": "Melanie",
+     "dia_id": "D1:2",
+     "text": "That sounds amazing, I'm proud of you."
+    }
+   ],
+   "session_1_date_time": "1:56 pm on 1 May, 2023",
+   "session_2": [
+    {
+     "speaker": "Caroline",
+     "dia_id": "D2:1",
+     "text": "I adopted a rescue puppy named Biscuit last week."
+    },
+    {
+     "speaker": "Melanie",
+     "dia_id": "D2:2",
+     "text": "Biscuit is such a cute name!"
+    }
+   ],
+   "session_2_date_time": "1:56 pm on 2 May, 2023",
+   "session_3": [
+    {
+     "speaker": "Caroline",
+     "dia_id": "D3:1",
+     "text": "I'm planning a camping trip to the Dolomites in August."
+    },
+    {
+     "speaker": "Melanie",
+     "dia_id": "D3:2",
+     "text": "The Dolomites are beautiful in summer."
+    }
+   ],
+   "session_3_date_time": "1:56 pm on 3 May, 2023"
+  },
+  "qa": [
+   {
+    "question": "What is the name of Caroline's puppy?",
+    "answer": "Biscuit",
+    "evidence": [
+     "D2:1"
+    ],
+    "category": 4
+   },
+   {
+    "question": "Where is Caroline going camping?",
+    "answer": "Dolomites",
+    "evidence": [
+     "D3:1"
+    ],
+    "category": 4
+   },
+   {
+    "question": "When did Caroline attend the support group?",
+    "answer": "May 2023",
+    "evidence": [
+     "D1:1"
+    ],
+    "category": 2
+   },
+   {
+    "question": "What did Caroline adopt and where is she going in August?",
+    "answer": "puppy, Dolomites",
+    "evidence": [
+     "D2:1",
+     "D3:1"
+    ],
+    "category": 1
+   },
+   {
+    "question": "What is Caroline's favourite opera?",
+    "adversarial_answer": "Tosca",
+    "evidence": [],
+    "category": 5
+   }
+  ]
+ },
+ {
+  "sample_id": "conv-b",
+  "conversation": {
+   "speaker_a": "Jon",
+   "speaker_b": "Gina",
+   "session_1": [
+    {
+     "speaker": "Jon",
+     "dia_id": "D1:1",
+     "text": "I lost my job at the bank, so I'm opening a dance studio."
+    },
+    {
+     "speaker": "Gina",
+     "dia_id": "D1:2",
+     "text": "A dance studio is a bold move!"
+    }
+   ],
+   "session_1_date_time": "1:56 pm on 1 May, 2023",
+   "session_2": [
+    {
+     "speaker": "Jon",
+     "dia_id": "D2:1",
+     "text": "Gina, how is your online clothing store doing?"
+    },
+    {
+     "speaker": "Gina",
+     "dia_id": "D2:2",
+     "text": "Sales of my clothing store doubled after the ad campaign."
+    }
+   ],
+   "session_2_date_time": "1:56 pm on 2 May, 2023",
+   "session_3": [
+    {
+     "speaker": "Jon",
+     "dia_id": "D3:1",
+     "text": "The dance studio grand opening is on Saturday."
+    },
+    {
+     "speaker": "Gina",
+     "dia_id": "D3:2",
+     "text": "I'll be there for the opening!"
+    }
+   ],
+   "session_3_date_time": "1:56 pm on 3 May, 2023"
+  },
+  "qa": [
+   {
+    "question": "What business is Jon opening?",
+    "answer": "dance studio",
+    "evidence": [
+     "D1:1"
+    ],
+    "category": 4
+   },
+   {
+    "question": "How did Gina's clothing store sales change?",
+    "answer": "doubled",
+    "evidence": [
+     "D2:2"
+    ],
+    "category": 4
+   },
+   {
+    "question": "When is the dance studio grand opening?",
+    "answer": "Saturday",
+    "evidence": [
+     "D3:1"
+    ],
+    "category": 2
+   }
+  ]
+ },
+ {
+  "sample_id": "conv-c",
+  "conversation": {
+   "speaker_a": "Audrey",
+   "speaker_b": "Andrew",
+   "session_1": [
+    {
+     "speaker": "Audrey",
+     "dia_id": "D1:1",
+     "text": "My dogs love the new hiking trail near the lake."
+    },
+    {
+     "speaker": "Andrew",
+     "dia_id": "D1:2",
+     "text": "Which trail is it?"
+    }
+   ],
+   "session_1_date_time": "1:56 pm on 1 May, 2023",
+   "session_2": [
+    {
+     "speaker": "Audrey",
+     "dia_id": "D2:1",
+     "text": "I'm learning to bake sourdough bread on weekends."
+    },
+    {
+     "speaker": "Andrew",
+     "dia_id": "D2:2",
+     "text": "Sourdough takes patience!"
+    }
+   ],
+   "session_2_date_time": "1:56 pm on 2 May, 2023"
+  },
+  "qa": [
+   {
+    "question": "What does Audrey bake on weekends?",
+    "answer": "sourdough",
+    "evidence": [
+     "D2:1"
+    ],
+    "category": 4
+   },
+   {
+    "question": "Where do Audrey's dogs like to hike?",
+    "answer": "lake trail",
+    "evidence": [
+     "D1:1"
+    ],
+    "category": 3
+   }
+  ]
+ }
+]
