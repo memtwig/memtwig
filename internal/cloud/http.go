@@ -50,6 +50,7 @@ var DefaultMCPAllowedOriginHosts = []string{
 	"chatgpt.com",
 	"chat.openai.com",
 	"gemini.google.com",
+	"agent.meta.ai",
 	"localhost",
 	"127.0.0.1",
 }
