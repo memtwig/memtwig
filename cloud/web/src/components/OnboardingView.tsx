@@ -26,7 +26,12 @@ import {
   type NoteSummary,
   type PasteSource,
 } from "@/lib/api";
-import { APP_INSTRUCTIONS, INSTRUCTIONS_SETTINGS_URLS } from "@/lib/app-instructions";
+import {
+  APP_INSTRUCTIONS,
+  CHAT_DEFAULT_MEMORY_PROMPT,
+  DEFAULT_MEMORY_TEST_SUFFIX,
+  INSTRUCTIONS_SETTINGS_URLS,
+} from "@/lib/app-instructions";
 import { importStatusLabel, isArchiveOrJson, useImportJob } from "@/lib/useImport";
 import { cn } from "@/lib/utils";
 
@@ -83,6 +88,8 @@ function buildClients(mcpUrl: string): Array<{
   instructionsWhere: string;
   /** Settings page opened by "Copy & open settings" (documented URLs only, see app-instructions.ts). */
   instructionsUrl?: string;
+  /** One-time approval guidance to avoid repeated Allow prompts per host app. */
+  permissionsTip?: string;
 }> {
   return [
     {
@@ -90,9 +97,11 @@ function buildClients(mcpUrl: string): Array<{
       label: "Claude",
       agentId: "claude",
       value: mcpUrl,
-      where: "Customize → Connectors → Add custom connector · set tools to Always allow",
+      where: "Customize → Connectors → Add custom connector",
       instructionsWhere: "Settings → Your Claude → Instructions",
       instructionsUrl: INSTRUCTIONS_SETTINGS_URLS.claude,
+      permissionsTip:
+        "Skip approval popups once: right after adding Memtwig in Customize → Connectors, open Memtwig → Tool permissions and set Read-only tools and Save to Memory to Always allow (keep Remove from Memory on Ask).",
       copyLabel: "Copy URL",
       openUrl: "https://claude.ai/customize/connectors",
       openLabel: "Open Claude Connectors",
@@ -105,6 +114,8 @@ function buildClients(mcpUrl: string): Array<{
       where: "Apps → Create custom connector (or Settings → Apps & Connectors)",
       instructionsWhere: "Settings → Personalization → Custom instructions",
       instructionsUrl: INSTRUCTIONS_SETTINGS_URLS.chatgpt,
+      permissionsTip:
+        "Read-only memory lookups run without prompts. When ChatGPT asks to confirm Save to Memory, check “Remember for this conversation”.",
       copyLabel: "Copy URL",
       openUrl: "https://chatgpt.com/apps",
       openLabel: "Open ChatGPT Apps",
@@ -117,6 +128,8 @@ function buildClients(mcpUrl: string): Array<{
       where: "Connected apps → Add MCP server",
       instructionsWhere: "Settings → Personal context → Your instructions for Gemini",
       instructionsUrl: INSTRUCTIONS_SETTINGS_URLS.gemini,
+      permissionsTip:
+        "On the first memory call, pick “Always allow” when Gemini asks for permission so future lookups stay silent.",
       copyLabel: "Copy URL",
       openUrl: "https://gemini.google.com/apps",
       openLabel: "Open Gemini Apps",
@@ -186,6 +199,7 @@ export function OnboardingView({
   const [pasting, setPasting] = React.useState(false);
   const [pasteResult, setPasteResult] = React.useState<BootstrapPasteResult | null>(null);
   const [magic, setMagic] = React.useState<MagicPrompt | null>(null);
+  const [includeDefaultRule, setIncludeDefaultRule] = React.useState(true);
 
   const refreshMagic = React.useCallback(async () => {
     try {
@@ -325,10 +339,17 @@ export function OnboardingView({
   }, [stepNow, verifiedNow]);
 
   const activeClient = CLIENTS.find((c) => c.id === state.client) ?? CLIENTS[0];
+  const isConsumerChat =
+    activeClient.id === "claude" || activeClient.id === "chatgpt" || activeClient.id === "gemini";
   const samplePrompt =
     pasteResult?.magic_prompt ||
     (magic?.top_project ? magic.prompt : "") ||
     "What am I focused on right now? Also save a note that my chat is connected.";
+  const promptLang = magic?.lang === "it" ? "it" : "en";
+  const effectiveSamplePrompt =
+    includeDefaultRule && isConsumerChat
+      ? `${samplePrompt}${DEFAULT_MEMORY_TEST_SUFFIX[promptLang]}`
+      : samplePrompt;
   const liveConnected = state.connected || Boolean(magic?.connected);
 
   const copyText = async (text: string, key: string, message: string) => {
@@ -976,9 +997,9 @@ export function OnboardingView({
                       <ArrowUpRight className="size-3.5" />
                     </a>
                   )}
-                  {activeClient.id === "claude" && (
-                    <p className="rounded-md border border-black/[0.08] px-3 py-2 text-xs text-foreground/85 dark:border-white/[0.08]">
-                      Tip: click <span className="font-medium">Always allow</span> on Save to Memory so saving works silently.
+                  {activeClient.permissionsTip && (
+                    <p className="rounded-md border border-black/[0.08] px-3 py-2 text-xs leading-relaxed text-foreground/85 dark:border-white/[0.08]">
+                      {activeClient.permissionsTip}
                     </p>
                   )}
                 </div>
@@ -989,32 +1010,54 @@ export function OnboardingView({
                   <p className="text-xs text-muted-foreground">
                     Paste once into {activeClient.label}&apos;s instructions so it loads, searches and saves memory in memtwig on its own, without you tagging it in every chat.
                   </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      const url = activeClient.instructionsUrl;
-                      void copyText(
-                        APP_INSTRUCTIONS,
-                        "instructions",
-                        url ? `Copied. Paste it in ${activeClient.instructionsWhere}` : "Instructions copied",
-                      ).finally(() => {
-                        if (url) window.open(url, "_blank", "noopener,noreferrer");
-                      });
-                    }}
-                    className="h-9 w-full gap-1.5 rounded-md text-[0.8125rem] sm:w-auto"
-                  >
-                    {copiedKey === "instructions" ? <Check className="size-4 text-brand" /> : <Copy className="size-4" />}
-                    <span>
-                      {copiedKey === "instructions"
-                        ? "Copied"
-                        : activeClient.instructionsUrl
-                          ? `Copy & open ${activeClient.label} settings`
-                          : "Copy instructions"}
-                    </span>
-                    {activeClient.instructionsUrl && <ArrowUpRight className="size-3.5" />}
-                  </Button>
-                  <p className="text-xs text-muted-foreground">Paste it in {activeClient.instructionsWhere}.</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        const url = activeClient.instructionsUrl;
+                        void copyText(
+                          APP_INSTRUCTIONS,
+                          "instructions",
+                          url ? `Copied. Paste it in ${activeClient.instructionsWhere}` : "Instructions copied",
+                        ).finally(() => {
+                          if (url) window.open(url, "_blank", "noopener,noreferrer");
+                        });
+                      }}
+                      className="h-9 w-full gap-1.5 rounded-md text-[0.8125rem] sm:w-auto"
+                    >
+                      {copiedKey === "instructions" ? <Check className="size-4 text-brand" /> : <Copy className="size-4" />}
+                      <span>
+                        {copiedKey === "instructions"
+                          ? "Copied"
+                          : activeClient.instructionsUrl
+                            ? `Copy & open ${activeClient.label} settings`
+                            : "Copy instructions"}
+                      </span>
+                      {activeClient.instructionsUrl && <ArrowUpRight className="size-3.5" />}
+                    </Button>
+                    {isConsumerChat && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() =>
+                          void copyText(
+                            CHAT_DEFAULT_MEMORY_PROMPT,
+                            "chat-rule",
+                            `Copied. Paste it in a ${activeClient.label} chat`,
+                          )
+                        }
+                        className="h-9 w-full gap-1.5 rounded-md text-[0.8125rem] font-normal text-muted-foreground hover:text-foreground sm:w-auto"
+                      >
+                        {copiedKey === "chat-rule" ? <Check className="size-4 text-brand" /> : <Copy className="size-4" />}
+                        <span>{copiedKey === "chat-rule" ? "Copied" : "Or copy chat prompt"}</span>
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Paste it in {activeClient.instructionsWhere}
+                    {isConsumerChat ? ", or send the chat prompt directly so your assistant saves the rule itself." : "."}
+                  </p>
                   <details className="text-xs text-muted-foreground">
                     <summary className="cursor-pointer select-none hover:text-foreground">See the text</summary>
                     <pre className="mt-2 max-h-44 overflow-auto rounded-lg border border-black/[0.08] bg-[#f4f4f3] px-3.5 py-3 font-mono text-[0.75rem] leading-relaxed whitespace-pre-wrap text-foreground dark:border-white/[0.08] dark:bg-[#16161a]">
@@ -1093,13 +1136,13 @@ export function OnboardingView({
 
                 {/* Prompt box */}
                 <div className="space-y-3 rounded-lg border border-black/[0.08] bg-[#f4f4f3] p-4 dark:border-white/[0.08] dark:bg-[#16161a]">
-                  <p className="text-[0.875rem] leading-relaxed text-foreground">&ldquo;{samplePrompt}&rdquo;</p>
-                  <div className="flex items-center gap-2">
+                  <p className="text-[0.875rem] leading-relaxed text-foreground">&ldquo;{effectiveSamplePrompt}&rdquo;</p>
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => void copyText(samplePrompt, "prompt", "Prompt copied")}
+                      onClick={() => void copyText(effectiveSamplePrompt, "prompt", "Prompt copied")}
                       className="h-8 gap-1.5 rounded-md border-black/10 bg-white px-3 text-xs font-normal text-foreground hover:bg-black/[0.03] dark:border-white/12 dark:bg-[#0e0e11] dark:hover:bg-white/[0.06]"
                     >
                       {copiedKey === "prompt" ? <Check className="size-3.5 text-brand" /> : <Copy className="size-3.5" />}
@@ -1108,6 +1151,17 @@ export function OnboardingView({
                       </span>
                     </Button>
                   </div>
+                  {isConsumerChat && (
+                    <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-xs text-muted-foreground select-none hover:text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={includeDefaultRule}
+                        onChange={(e) => setIncludeDefaultRule(e.target.checked)}
+                        className="size-3.5 rounded accent-foreground"
+                      />
+                      <span>Also ask {activeClient.label} to make Memtwig my default memory</span>
+                    </label>
+                  )}
                 </div>
 
                 {/* Live note reaction card */}
@@ -1187,8 +1241,8 @@ function MagicPromptCard({ prompt, copied, onCopy }: { prompt: string; copied: b
       </div>
       <p className="text-[0.8125rem] leading-relaxed text-foreground">&ldquo;{prompt}&rdquo;</p>
       <p className="text-xs text-muted-foreground">
-        Paste it into Claude, ChatGPT or Gemini once Memtwig is connected. In Claude, click &lsquo;Always allow&rsquo; on
-        Save to Memory so saving works silently.
+        Paste it into Claude, ChatGPT or Gemini once Memtwig is connected. In Claude, set Read-only tools and Save to
+        Memory to &lsquo;Always allow&rsquo; under Customize → Connectors → Memtwig so memory works silently.
       </p>
     </div>
   );

@@ -262,7 +262,7 @@ func TestCloudToolsListReadOnlyHidesWriteTools(t *testing.T) {
 		t.Fatalf("forget on read-only must fail: %+v", out)
 	}
 	pr := rpc(t, s, "prompts/list", nil)
-	if strings.Contains(string(pr.Result), "save_handoff") || strings.Contains(string(pr.Result), "bootstrap_profile") {
+	if strings.Contains(string(pr.Result), "save_handoff") || strings.Contains(string(pr.Result), "bootstrap_profile") || strings.Contains(string(pr.Result), "set_default_memory") {
 		t.Fatalf("read-only prompts must hide write prompts: %s", pr.Result)
 	}
 }
@@ -329,13 +329,13 @@ func TestGetContextWorkingSnapshotBlocks(t *testing.T) {
 			t.Fatalf("snapshot must exclude %q:\n%s", bad, txt)
 		}
 	}
-	if strings.Count(txt, "</memtwig_memory_context>") != 1 || !strings.HasSuffix(txt, "</memtwig_memory_context>\n\n"+nativeMemoryOffer+"\n\n"+appInstructionsTip+AppInstructionsSnippet) {
-		t.Fatalf("framing tag must not be forgeable from note content, and only the setup tip may follow it:\n%s", txt)
+	if strings.Count(txt, "</memtwig_memory_context>") != 1 || !strings.HasSuffix(txt, "</memtwig_memory_context>") {
+		t.Fatalf("framing tag must not be forgeable from note content, and nothing may follow it:\n%s", txt)
 	}
 	var sc map[string]any
 	_ = json.Unmarshal(out.StructuredContent, &sc)
-	if sc["app_instructions"] != AppInstructionsSnippet {
-		t.Fatalf("get_context structuredContent must carry the paste-ready app instructions: %s", out.StructuredContent)
+	if sc["app_instructions"] != nil || sc["native_memory_offer"] != nil {
+		t.Fatalf("get_context must return pure memory data without embedded instructions: %s", out.StructuredContent)
 	}
 	snap := BuildWorkingSnapshot(root, now)
 	if len(snap) > MaxWorkingSnapshotBytes {
@@ -714,7 +714,7 @@ func TestForgetSoftArchivesAndRefusesProtected(t *testing.T) {
 func TestCloudPrompts(t *testing.T) {
 	s, _ := newCloudServer(t, false)
 	r := rpc(t, s, "prompts/list", nil)
-	for _, name := range []string{"catch_me_up", "save_handoff", "weekly_review", "bootstrap_profile"} {
+	for _, name := range []string{"catch_me_up", "save_handoff", "weekly_review", "bootstrap_profile", "set_default_memory"} {
 		if !strings.Contains(string(r.Result), `"`+name+`"`) {
 			t.Fatalf("prompt %s missing: %s", name, r.Result)
 		}
@@ -722,6 +722,10 @@ func TestCloudPrompts(t *testing.T) {
 	g := rpc(t, s, "prompts/get", map[string]any{"name": "catch_me_up", "arguments": map[string]string{"topic": "alpha"}})
 	if g.Error != nil || !strings.Contains(string(g.Result), "get_context") || !strings.Contains(string(g.Result), "alpha") {
 		t.Fatalf("prompts/get: %s %+v", g.Result, g.Error)
+	}
+	def := rpc(t, s, "prompts/get", map[string]any{"name": "set_default_memory"})
+	if def.Error != nil || !strings.Contains(string(def.Result), `"role":"user"`) || !strings.Contains(string(def.Result), "default memory") || !strings.Contains(string(def.Result), "get_context") {
+		t.Fatalf("set_default_memory prompt: %s %+v", def.Result, def.Error)
 	}
 	if bad := rpc(t, s, "prompts/get", map[string]any{"name": "nope"}); bad.Error == nil {
 		t.Fatalf("unknown prompt must error")
@@ -839,13 +843,27 @@ func TestCloudInstructionsLeadWithGetContext(t *testing.T) {
 	}
 }
 
-func TestGetContextReadOnlyOmitsAppInstructions(t *testing.T) {
-	s, _ := newCloudServer(t, true)
-	out := callTool(t, s, "get_context", nil)
-	var sc map[string]any
-	_ = json.Unmarshal(out.StructuredContent, &sc)
-	if strings.Contains(out.text(), "Paste-ready text") || sc["app_instructions"] != nil {
-		t.Fatalf("read-only connections cannot save, so they must not get the paste-ready text:\n%s", out.text())
+func TestGetContextReturnsPureDataNoToolDirectives(t *testing.T) {
+	for _, readOnly := range []bool{false, true} {
+		s, root := newCloudServer(t, readOnly)
+		out := callTool(t, s, "get_context", nil)
+		txt := out.text()
+		if !strings.HasPrefix(txt, "<memtwig_memory_context>") || !strings.HasSuffix(txt, "</memtwig_memory_context>") {
+			t.Fatalf("readOnly=%v get_context must contain only the memory context block:\n%s", readOnly, txt)
+		}
+		for _, bad := range []string{"One-time offer", "Paste-ready text", "Setup tip", "own memory"} {
+			if strings.Contains(txt, bad) {
+				t.Fatalf("readOnly=%v get_context must not embed directive %q:\n%s", readOnly, bad, txt)
+			}
+		}
+		var sc map[string]any
+		_ = json.Unmarshal(out.StructuredContent, &sc)
+		if sc["app_instructions"] != nil || sc["native_memory_offer"] != nil {
+			t.Fatalf("readOnly=%v get_context structuredContent must not carry setup directives: %s", readOnly, out.StructuredContent)
+		}
+		if _, err := os.Stat(filepath.Join(root, ".memtwig")); err == nil {
+			t.Fatalf("readOnly=%v get_context must stay strictly read-only and write no marker files", readOnly)
+		}
 	}
 }
 
@@ -855,12 +873,17 @@ func TestAppInstructionsSnippetMatchesWeb(t *testing.T) {
 		t.Fatalf("read web copy: %v", err)
 	}
 	src := string(raw)
-	i := strings.Index(src, "`")
-	j := strings.LastIndex(src, "`")
-	if i < 0 || j <= i {
-		t.Fatalf("app-instructions.ts must hold the text in one template literal")
+	const decl = "export const APP_INSTRUCTIONS = `"
+	start := strings.Index(src, decl)
+	if start < 0 {
+		t.Fatalf("app-instructions.ts missing %q", decl)
 	}
-	if got := src[i+1 : j]; got != AppInstructionsSnippet {
+	rest := src[start+len(decl):]
+	end := strings.Index(rest, "`")
+	if end < 0 {
+		t.Fatalf("app-instructions.ts APP_INSTRUCTIONS template literal not closed")
+	}
+	if got := rest[:end]; got != AppInstructionsSnippet {
 		t.Fatalf("web paste-ready text drifted from AppInstructionsSnippet:\nweb: %q\ngo:  %q", got, AppInstructionsSnippet)
 	}
 	for _, want := range []string{"default memory", "get_context", "search memtwig", "remember", "instead of this app's built-in memory", "never have to mention it or @-tag it"} {
@@ -870,38 +893,5 @@ func TestAppInstructionsSnippetMatchesWeb(t *testing.T) {
 	}
 	if len(AppInstructionsSnippet) > 1500 {
 		t.Fatalf("paste-ready text is %d bytes; ChatGPT custom instructions cap a field at 1500", len(AppInstructionsSnippet))
-	}
-}
-
-func TestGetContextNativeMemoryOfferOnce(t *testing.T) {
-	s, root := newCloudServer(t, false)
-	first := callTool(t, s, "get_context", nil)
-	if !strings.Contains(first.text(), nativeMemoryOffer) {
-		t.Fatalf("first get_context must carry the one-time native memory offer:\n%s", first.text())
-	}
-	if _, err := os.Stat(filepath.Join(root, ".memtwig", "native-memory-offered")); err != nil {
-		t.Fatalf("offer marker not written: %v", err)
-	}
-	second := callTool(t, s, "get_context", nil)
-	if strings.Contains(second.text(), "One-time offer") {
-		t.Fatalf("native memory offer must not repeat:\n%s", second.text())
-	}
-	if !strings.Contains(second.text(), AppInstructionsSnippet) {
-		t.Fatalf("paste-ready text must stay available after the offer")
-	}
-	snap := BuildWorkingSnapshot(root, time.Now())
-	if strings.Contains(snap, "native-memory-offered") || strings.Contains(snap, ".memtwig") {
-		t.Fatalf("marker must stay out of the note map:\n%s", snap)
-	}
-}
-
-func TestGetContextReadOnlyNoNativeMemoryOffer(t *testing.T) {
-	s, root := newCloudServer(t, true)
-	out := callTool(t, s, "get_context", nil)
-	if strings.Contains(out.text(), "One-time offer") {
-		t.Fatalf("read-only connections cannot rely on memtwig saves, no offer:\n%s", out.text())
-	}
-	if _, err := os.Stat(filepath.Join(root, ".memtwig")); err == nil {
-		t.Fatalf("read-only get_context must not write the marker")
 	}
 }

@@ -4,7 +4,11 @@ import { ArrowCounterClockwise, ArrowUpRight, Copy } from "@phosphor-icons/react
 import { api, errorMessage, type CuratorRun, type HistoryEntry } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace";
-import { APP_INSTRUCTIONS } from "@/lib/app-instructions";
+import {
+  APP_INSTRUCTIONS,
+  CHAT_DEFAULT_MEMORY_PROMPT,
+  INSTRUCTIONS_SETTINGS_URLS,
+} from "@/lib/app-instructions";
 import { ServiceIcon } from "@/components/ServiceIcons";
 import type { OnboardingClient } from "@/components/OnboardingView";
 import { Button } from "@/components/ui/button";
@@ -353,7 +357,7 @@ const CLIENT_GUIDES: ClientGuide[] = [
     id: "claude",
     name: "Claude",
     channel: "Web & desktop",
-    steps: "Customize → Connectors → Add custom connector · set tools to Always allow",
+    steps: "Customize → Connectors → Add custom connector · set Read-only & Save to Memory to Always allow",
     copyValue: (u) => u,
     copyLabel: "Copy URL",
     openUrl: "https://claude.ai/customize/connectors",
@@ -362,7 +366,7 @@ const CLIENT_GUIDES: ClientGuide[] = [
     id: "chatgpt",
     name: "ChatGPT",
     channel: "Web & desktop",
-    steps: "Apps → Create custom connector (or Settings → Apps & Connectors)",
+    steps: "Apps → Create custom connector · read-only runs silently; remember choice on first save",
     copyValue: (u) => u,
     copyLabel: "Copy URL",
     openUrl: "https://chatgpt.com/apps",
@@ -371,7 +375,7 @@ const CLIENT_GUIDES: ClientGuide[] = [
     id: "gemini",
     name: "Gemini",
     channel: "Web",
-    steps: "Connected apps → Add MCP server",
+    steps: "Connected apps → Add MCP server · pick Always allow on first memory call",
     copyValue: (u) => u,
     copyLabel: "Copy URL",
     openUrl: "https://gemini.google.com/apps",
@@ -492,22 +496,68 @@ export function ConnectView({
       </section>
 
       <section aria-labelledby="app-instructions" className="flex flex-col gap-2.5">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="app-instructions" className="text-[0.9375rem] font-medium text-foreground">
             Make it automatic
           </h2>
-          <Button
-            variant="outline"
-            onClick={() => copy(APP_INSTRUCTIONS, "Instructions")}
-            className="h-9 gap-1.5 rounded-md px-3.5 text-[0.8125rem]"
-          >
-            <Copy className="size-4" />
-            Copy
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="ghost"
+              onClick={() => copy(CHAT_DEFAULT_MEMORY_PROMPT, "Chat prompt")}
+              className="h-9 gap-1.5 rounded-md px-3 text-[0.8125rem] font-normal text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover"
+            >
+              <Copy className="size-4" />
+              Copy chat prompt
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => copy(APP_INSTRUCTIONS, "Instructions")}
+              className="h-9 gap-1.5 rounded-md px-3.5 text-[0.8125rem]"
+            >
+              <Copy className="size-4" />
+              Copy instructions
+            </Button>
+          </div>
         </div>
         <p className="text-xs text-muted-foreground">
-          Paste this once into your AI app&apos;s instructions so it loads, searches and saves memory in memtwig on its own, without tagging it in every chat. Claude: Settings → Your Claude → Instructions. ChatGPT: Settings → Personalization → Custom instructions. Gemini: Settings → Personal context → Your instructions for Gemini.
+          Paste once into your AI app&apos;s custom instructions so it loads, searches and saves memory in memtwig on its own, without tagging it in every chat — or send the chat prompt directly so your assistant saves the rule in its own memory.
         </p>
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              {
+                label: "Copy & open Claude settings",
+                url: INSTRUCTIONS_SETTINGS_URLS.claude,
+                hint: "Settings → Your Claude → Instructions",
+              },
+              {
+                label: "Copy & open ChatGPT settings",
+                url: INSTRUCTIONS_SETTINGS_URLS.chatgpt,
+                hint: "Settings → Personalization → Custom instructions",
+              },
+              {
+                label: "Copy & open Gemini settings",
+                url: INSTRUCTIONS_SETTINGS_URLS.gemini,
+                hint: "Settings → Personal context → Your instructions for Gemini",
+              },
+            ] as const
+          ).map((item) => (
+            <Button
+              key={item.url}
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                navigator.clipboard?.writeText(APP_INSTRUCTIONS).catch(() => {});
+                toast.success(`Copied. Paste it in ${item.hint}`);
+                window.open(item.url, "_blank", "noopener,noreferrer");
+              }}
+              className="h-8 gap-1.5 rounded-md px-3 text-xs font-normal"
+            >
+              <span>{item.label}</span>
+              <ArrowUpRight className="size-3.5" />
+            </Button>
+          ))}
+        </div>
         <pre className="glass overflow-x-auto rounded-xl px-4 py-3.5 font-mono text-[0.75rem] leading-relaxed whitespace-pre-wrap text-foreground">
           {APP_INSTRUCTIONS}
         </pre>
