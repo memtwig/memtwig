@@ -711,6 +711,7 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			return err.Error(), true
 		}
 		_ = s.Store.DeleteDocument(vName, relPath)
+		s.refreshIndexAfterDelete(ctx)
 		s.recordNoteUsage(ctx, vName, curator.UsageCorrection, relPath)
 		return fmt.Sprintf("deleted %s:%s", vName, relPath), false
 
@@ -1151,4 +1152,20 @@ func toolDefinitions() []map[string]any {
 			},
 		},
 	}
+}
+
+// refreshIndexAfterDelete runs an incremental EnsureFresh right after a note was
+// removed or archived, so the index is coherent immediately (same embedding
+// policy as memory_search: cloud profiles never call out to a provider).
+func (s *Server) refreshIndexAfterDelete(ctx context.Context) {
+	if s.Store == nil || s.Cfg == nil {
+		return
+	}
+	cfg := s.Cfg
+	if s.Profile == ProfileCloud {
+		cp := *s.Cfg
+		cp.Embeddings.Provider = "none"
+		cfg = &cp
+	}
+	_, _ = s.Store.EnsureFresh(ctx, cfg)
 }

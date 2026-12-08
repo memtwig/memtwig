@@ -2185,6 +2185,7 @@ func (s *Server) toolForget(ctx context.Context, args map[string]any) cloudToolR
 	}
 	if s.Store != nil {
 		_ = s.Store.DeleteDocument(av.Name, id)
+		s.refreshIndexAfterDelete(ctx)
 	}
 	s.recordNoteUsage(ctx, av.Name, curator.UsageCorrection, id)
 	return cloudToolResult{
