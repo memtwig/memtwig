@@ -1209,6 +1209,7 @@ func cmdDelete() *cobra.Command {
 			}
 			if st, err := index.Open(dbPath); err == nil {
 				_ = st.DeleteDocument(av.Name, relPath)
+				_, _ = st.EnsureFresh(context.Background(), cfg)
 				_ = st.Close()
 			}
 			fmt.Printf("deleted %s:%s\n", av.Name, relPath)

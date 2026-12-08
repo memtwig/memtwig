@@ -23,6 +23,7 @@ var fakeAWSKey = "AKIA" + "IOSFODNN7EXAMPLE"
 
 type rbacEnv struct {
 	ts                       *httptest.Server
+	st                       *index.Store
 	orgDir, directDir, roDir string
 }
 
@@ -58,6 +59,7 @@ func newRBACEnv(t *testing.T) rbacEnv {
 		t.Fatal(err)
 	}
 	srv := &server.Server{Cfg: cfg, Store: st, Audit: audit.New(filepath.Join(tmp, "audit.jsonl")), Version: "test"}
+	env.st = st
 	env.ts = httptest.NewServer(srv.Handler())
 	t.Cleanup(env.ts.Close)
 	return env

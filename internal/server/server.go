@@ -790,6 +790,7 @@ func (s *Server) handleNote(w http.ResponseWriter, r *http.Request, p principal)
 				return
 			}
 			_ = s.Store.DeleteDocument(vName, relPath)
+			_, _ = s.Store.EnsureFresh(r.Context(), s.Cfg)
 			_ = s.Audit.Log(audit.Event{Actor: p.Name, Role: p.Role, Action: "note_delete", Vault: vName, Path: relPath, Outcome: "ok"})
 			writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "vault": vName, "path": relPath})
 			return
