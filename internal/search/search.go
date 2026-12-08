@@ -19,6 +19,7 @@ import (
 	"github.com/memtwig/memtwig/internal/embed"
 	"github.com/memtwig/memtwig/internal/graph"
 	"github.com/memtwig/memtwig/internal/index"
+	"github.com/memtwig/memtwig/internal/rerank"
 	"github.com/memtwig/memtwig/internal/scope"
 	"github.com/memtwig/memtwig/internal/vecindex"
 )
@@ -41,6 +42,8 @@ type Result struct {
 	Trust       string  `json:"trust,omitempty"`
 	EventDate   string  `json:"event_date,omitempty"`
 	IsArchived  bool    `json:"is_archived,omitempty"`
+	// ChunkSHA is the chunk content hash (session dedup / telemetry key); never serialized.
+	ChunkSHA string `json:"-"`
 }
 
 // Options tunes one query. Every v2 field is optional; zero values keep defaults.
@@ -67,6 +70,10 @@ type Options struct {
 	TokenBudget int
 	// FusionMode: "cc" (default, calibrated convex combination) or "rrf".
 	FusionMode string
+	// Reranker overrides the cross-encoder built from cfg.Reranker (tests, callers
+	// that cache a client). NoRerank disables the reranking stage entirely.
+	Reranker rerank.Reranker
+	NoRerank bool
 }
 
 const (
@@ -119,6 +126,7 @@ type cand struct {
 	updated    string
 	trust      string
 	folder     string
+	sha        string
 
 	bm25    float64 // -bm25() (higher is better), 0 when no lexical match
 	lexical bool
@@ -387,6 +395,14 @@ func Query(ctx context.Context, st *index.Store, cfg *config.Config, activeVault
 		}
 	}
 
+	// 4b. Optional confidence-gated cross-encoder rerank (position-aware blending).
+	if w := applyRerank(ctx, cfg, opts, query, cands, len(qv) > 0); w != "" {
+		if warn != "" {
+			warn += "; "
+		}
+		warn += w
+	}
+
 	// 5. Bi-temporal, status, intent and folder-aware recency post-ranking.
 	for _, c := range cands {
 		c.score *= statusWeight(c, historical) * recencyWeight(c, now, historical) * intentWeight(c, ti)
@@ -428,7 +444,7 @@ func Query(ctx context.Context, st *index.Store, cfg *config.Config, activeVault
 			Vault: c.vault, Path: c.rel, Title: c.title, Heading: c.heading,
 			Snippet: makeSnippet(c.content, opts.MaxChars, qt), Score: c.score,
 			Status: c.status, UpdatedAt: c.updated, HeadingPath: c.hpath, LineStart: c.lineStart, LineEnd: c.lineEnd,
-			DocID: c.docID, Trust: c.trust, EventDate: c.eventDate, IsArchived: c.archived,
+			DocID: c.docID, Trust: c.trust, EventDate: c.eventDate, IsArchived: c.archived, ChunkSHA: c.sha,
 		}
 		if c.hasCos {
 			r.Cosine = c.cos
@@ -627,7 +643,7 @@ func hydrate(ctx context.Context, st *index.Store, cands map[int64]*cand) error 
 			ph[i], args[i] = "?", id
 		}
 		rows, err := st.DB.QueryContext(ctx, `SELECT c.id, c.doc_id, c.vault_id, c.rel_path, c.title, c.heading, c.heading_path, c.content, c.stems,
-			c.line_start, c.line_end, c.event_date, c.valid_from, c.valid_until, c.is_superseded, d.is_archived, d.status, d.updated_at, d.trust, d.folder
+			c.line_start, c.line_end, c.event_date, c.valid_from, c.valid_until, c.is_superseded, d.is_archived, d.status, d.updated_at, d.trust, d.folder, c.chunk_sha256
 			FROM chunks c JOIN documents d ON d.id = c.doc_id WHERE c.id IN (`+strings.Join(ph, ",")+`)`, args...)
 		if err != nil {
 			return err
@@ -637,7 +653,7 @@ func hydrate(ctx context.Context, st *index.Store, cands map[int64]*cand) error 
 			var sup, arch int
 			var tmp cand
 			if err := rows.Scan(&id, &tmp.docID, &tmp.vault, &tmp.rel, &tmp.title, &tmp.heading, &tmp.hpath, &tmp.content, &tmp.stems,
-				&tmp.lineStart, &tmp.lineEnd, &tmp.eventDate, &tmp.validFrom, &tmp.validUntil, &sup, &arch, &tmp.status, &tmp.updated, &tmp.trust, &tmp.folder); err != nil {
+				&tmp.lineStart, &tmp.lineEnd, &tmp.eventDate, &tmp.validFrom, &tmp.validUntil, &sup, &arch, &tmp.status, &tmp.updated, &tmp.trust, &tmp.folder, &tmp.sha); err != nil {
 				continue
 			}
 			c := cands[id]

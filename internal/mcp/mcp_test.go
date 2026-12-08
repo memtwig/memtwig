@@ -269,6 +269,7 @@ func TestMCPToolAnnotations(t *testing.T) {
 		"memory_decide":          {readOnly: false, destructive: false, idempotent: false},
 		"memory_proposal_decide": {readOnly: false, destructive: false, idempotent: false},
 		"memory_delete":          {readOnly: false, destructive: true, idempotent: true},
+		"memory_edit":            {readOnly: false, destructive: true, idempotent: false},
 	}
 
 	if len(resp.Result.Tools) != len(expected) {

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -73,6 +74,9 @@ type Server struct {
 	SkipEnsureFresh  bool   // caller guarantees the index is fresh: skip the directory walk
 	ClientSupportsUI bool   // host advertised the MCP Apps UI extension
 	ProtocolVersion  string // negotiated revision (set on initialize or by the HTTP transport)
+
+	progOnce sync.Once
+	progMem  *progressiveState // local search->read conversion memory (local_progressive.go)
 }
 
 type rpcRequest struct {
@@ -298,7 +302,7 @@ func (s *Server) handle(ctx context.Context, req rpcRequest) rpcResponse {
 			},
 		}
 	case "tools/list":
-		resp.Result = map[string]any{"tools": s.visibleToolDefinitions()}
+		resp.Result = map[string]any{"tools": s.progressiveToolDefinitions(s.visibleToolDefinitions())}
 	case "tools/call":
 		var params struct {
 			Name      string         `json:"name"`
@@ -386,6 +390,9 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 	if !s.roleAllowsTool(name) {
 		return fmt.Sprintf("forbidden: role %q may not call %s", s.normalizedRole(), name), true
 	}
+	if name == "memory_edit" && s.isLocalProfile() {
+		return s.callMemoryEdit(ctx, args) // local_progressive.go
+	}
 
 	switch name {
 	case "memory_status":
@@ -442,14 +449,22 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			}
 			searchCfg = &cp
 		}
-		results, warn, err := search.Query(ctx, s.Store, searchCfg, active, q, search.Options{
-			TopK:        intArg("limit", s.Cfg.Retrieval.DefaultTopK),
+		limit := intArg("limit", s.Cfg.Retrieval.DefaultTopK)
+		opts := search.Options{
+			TopK:        limit,
 			QueryVector: s.QueryVector,
 			// With QueryEmbeddings the vector must come precomputed: never call the provider here.
 			NoVectors: s.QueryEmbedFailed || (s.QueryEmbeddings != nil && len(s.QueryVector) == 0),
-		})
+		}
+		compact, statusFilter := s.applyProgressiveSearchArgs(args, &opts) // local only
+		results, warn, err := search.Query(ctx, s.Store, searchCfg, active, q, opts)
 		if err != nil {
 			return err.Error(), true
+		}
+		results = filterByStatus(results, statusFilter, limit)
+		s.recordSearchTelemetry(ctx, results)
+		if compact {
+			return compactSearchPayload(results, warn), false
 		}
 		if s.Profile == ProfileCloud && (warn != "" || s.QueryEmbedFailed) {
 			// Never pass raw provider errors (endpoint URL, account id) to the client.
@@ -463,6 +478,9 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		return string(b), false
 
 	case "memory_read":
+		if text, isErr, handled := s.progressiveRead(ctx, args); handled { // local_progressive.go
+			return text, isErr
+		}
 		vName := strArg("vault")
 		relPath := filepath.ToSlash(strings.TrimPrefix(strArg("path"), "/"))
 		if vName == "" || relPath == "" {
@@ -494,6 +512,7 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		if parsed, perr := vault.ParseNote(vName, root, relPath); perr == nil {
 			trust = parsed.Trust
 		}
+		s.recordReadTelemetry(ctx, vName, relPath)
 		return noteForModel(vName, relPath, trust, string(data)), false
 
 	case "memory_write":

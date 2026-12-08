@@ -157,7 +157,7 @@ func TestRunCorrectionNudge(t *testing.T) {
 	}
 }
 
-func TestRunDedupViaCacheDir(t *testing.T) {
+func TestRunDedupViaSQLiteSessions(t *testing.T) {
 	cfg, st, cwd := setupHookEnv(t)
 
 	payload, _ := json.Marshal(map[string]any{
@@ -182,8 +182,16 @@ func TestRunDedupViaCacheDir(t *testing.T) {
 		t.Fatalf("expected second identical call to dedup to {}, got %q", second.String())
 	}
 
+	// Session state now lives in SQLite, never in a JSON cache file.
 	seenFile := filepath.Join(os.Getenv("MEMTWIG_CACHE_DIR"), "hook-seen.json")
-	if _, err := os.Stat(seenFile); err != nil {
-		t.Errorf("expected hook-seen.json in MEMTWIG_CACHE_DIR: %v", err)
+	if _, err := os.Stat(seenFile); err == nil {
+		t.Errorf("hook-seen.json must no longer be written")
+	}
+	var turns, injected int
+	if err := st.DB.QueryRow(`SELECT turn_count FROM hook_session_state WHERE session_id = 'conv-dedup'`).Scan(&turns); err != nil || turns != 1 {
+		t.Errorf("expected turn_count=1 in hook_session_state, got %d (%v)", turns, err)
+	}
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM hook_sessions WHERE session_id = 'conv-dedup' AND rel_path = 'projects/deploy.md'`).Scan(&injected); err != nil || injected == 0 {
+		t.Errorf("expected injected chunk rows in hook_sessions, got %d (%v)", injected, err)
 	}
 }

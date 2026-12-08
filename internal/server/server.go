@@ -505,28 +505,39 @@ var (
 	rePathRef  = regexp.MustCompile(`\b([A-Za-z0-9_-]+/[A-Za-z0-9_./-]+\.md)\b`)
 )
 
+// graphNode / graphEdge are the Studio /api/v1/graph payload (shared by the SQLite
+// fast path in graph_sqlite.go and the legacy WalkNotes fallback below).
+type graphNode struct {
+	ID            string `json:"id"`
+	Kind          string `json:"kind"` // vault | note
+	Vault         string `json:"vault"`
+	VaultKind     string `json:"vault_kind"`
+	Label         string `json:"label"`
+	Path          string `json:"path,omitempty"`
+	Folder        string `json:"folder,omitempty"`
+	Status        string `json:"status,omitempty"`
+	Owner         string `json:"owner,omitempty"`
+	DefaultWrite  string `json:"default_write,omitempty"`
+	SizeBytes     int64  `json:"size_bytes,omitempty"`
+	OpenProposals int    `json:"open_proposals,omitempty"`
+}
+
+type graphEdge struct {
+	Source string `json:"source"`
+	Target string `json:"target"`
+	Kind   string `json:"kind"` // contains | link | decision
+}
+
 func (s *Server) handleGraph(w http.ResponseWriter, r *http.Request, p principal) {
 	active := s.activeVaultsFor(p, r.URL.Query().Get("vault"))
 
-	type graphNode struct {
-		ID            string `json:"id"`
-		Kind          string `json:"kind"` // vault | note
-		Vault         string `json:"vault"`
-		VaultKind     string `json:"vault_kind"`
-		Label         string `json:"label"`
-		Path          string `json:"path,omitempty"`
-		Folder        string `json:"folder,omitempty"`
-		Status        string `json:"status,omitempty"`
-		Owner         string `json:"owner,omitempty"`
-		DefaultWrite  string `json:"default_write,omitempty"`
-		SizeBytes     int64  `json:"size_bytes,omitempty"`
-		OpenProposals int    `json:"open_proposals,omitempty"`
+	// Fast path: the derived SQLite graph (no full-disk walk per Studio refresh).
+	if nodes, edges, ok := s.graphFromSQLite(r.Context(), active); ok {
+		w.Header().Set("X-Memtwig-Graph-Source", "sqlite")
+		writeJSON(w, http.StatusOK, map[string]any{"nodes": nodes, "edges": edges})
+		return
 	}
-	type graphEdge struct {
-		Source string `json:"source"`
-		Target string `json:"target"`
-		Kind   string `json:"kind"` // contains | link | decision
-	}
+	w.Header().Set("X-Memtwig-Graph-Source", "walk")
 
 	var nodes []graphNode
 	var edges []graphEdge
