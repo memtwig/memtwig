@@ -19,6 +19,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/memtwig/memtwig/internal/lint"
 )
 
 const (
@@ -54,9 +56,7 @@ var (
 	errImportTooLarge          = errors.New("import upload exceeds maximum size")
 	errImportQuotaExceeded     = errors.New("import exceeds remaining tenant storage quota")
 
-	reSecretPEM    = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	reSecretSK     = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}\b`)
-	reSecretGitHub = regexp.MustCompile(`\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b`)
+	reTrustHeader = regexp.MustCompile(`(?im)^\s*trust\s*:`)
 )
 
 type importJobPayload struct {
@@ -747,7 +747,11 @@ func parseMarkdownZIP(tmpPath, vaultDir, sourceKind, target string, now time.Tim
 			continue
 		}
 
-		content := normalizeImportMarkdown(string(data), dateStr)
+		cleaned, redactions := redactImportSecrets(string(data))
+		if redactions > 0 {
+			res.addWarning(fmt.Sprintf("redacted %d potential secret(s) in %s", redactions, relPath))
+		}
+		content := normalizeImportMarkdown(cleaned, dateStr)
 		if nRead > maxImportMDEntryBytes || len(content) > maxImportNoteBytes {
 			content = truncateUTF8Clean(content, maxImportNoteBytes) + "\n\n_(truncated)_"
 			res.addWarning(fmt.Sprintf("truncated %s to %d KB", relPath, maxImportNoteBytes/1024))
@@ -905,9 +909,46 @@ func normalizeImportMarkdown(raw, dateStr string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.TrimSpace(s)
 	if hasNoteHeaderOrFrontmatter(s) {
-		return s + "\n"
+		return ensureImportedTrust(s) + "\n"
 	}
-	return fmt.Sprintf("---\nstatus: active\nupdated: %s\n---\n\n%s\n", dateStr, s)
+	return fmt.Sprintf("---\nstatus: active\nupdated: %s\ntrust: imported\n---\n\n%s\n", dateStr, s)
+}
+
+// ensureImportedTrust adds trust: imported to an imported note's frontmatter (or its
+// lightweight top-of-file headers) unless the note already declares a trust level.
+func ensureImportedTrust(s string) string {
+	if strings.HasPrefix(s, "---\n") {
+		if end := strings.Index(s[4:], "\n---"); end >= 0 {
+			if reTrustHeader.MatchString(s[4 : 4+end]) {
+				return s
+			}
+			return "---\ntrust: imported\n" + s[4:]
+		}
+	}
+	lines := strings.SplitN(s, "\n", 13)
+	head := lines
+	if len(head) > 12 {
+		head = head[:12]
+	}
+	insertAt := -1
+	for i, line := range head {
+		low := strings.ToLower(strings.TrimSpace(line))
+		if strings.HasPrefix(low, "trust:") {
+			return s
+		}
+		if strings.HasPrefix(low, "status:") || strings.HasPrefix(low, "stato:") ||
+			strings.HasPrefix(low, "updated:") || strings.HasPrefix(low, "aggiornato:") {
+			insertAt = i
+		}
+	}
+	if insertAt < 0 {
+		return "trust: imported\n" + s
+	}
+	out := make([]string, 0, len(lines)+1)
+	out = append(out, lines[:insertAt+1]...)
+	out = append(out, "trust: imported")
+	out = append(out, lines[insertAt+1:]...)
+	return strings.Join(out, "\n")
 }
 
 func hasNoteHeaderOrFrontmatter(s string) bool {
@@ -941,18 +982,10 @@ func truncateUTF8Clean(s string, maxBytes int) string {
 	return strings.TrimRight(s[:cut], " \t\n")
 }
 
+// redactImportSecrets strips <private>...</private> blocks and replaces every secret
+// matched by the shared lint scanner (all patterns) with [REDACTED_SECRET].
 func redactImportSecrets(s string) (string, int) {
-	count := 0
-	replaceAll := func(re *regexp.Regexp, in string) string {
-		return re.ReplaceAllStringFunc(in, func(_ string) string {
-			count++
-			return "[REDACTED]"
-		})
-	}
-	s = replaceAll(reSecretPEM, s)
-	s = replaceAll(reSecretSK, s)
-	s = replaceAll(reSecretGitHub, s)
-	return s, count
+	return lint.RedactSecrets(lint.StripPrivateBlocks(s))
 }
 
 // --- ChatGPT & Claude conversations.json streaming parsers ---
@@ -1101,10 +1134,10 @@ func parseConversationJSONStream(r io.Reader, vaultDir, provider, target string,
 		return res, errors.New("conversations json must be a top-level array")
 	}
 
-	prefix := "imported/" + provider
-	if target == "root" {
-		prefix = provider
-	}
+	// Raw chat transcripts are always quarantined under imported/raw/<provider>/YYYY-MM/
+	// (even with target=root): they are untrusted and must never land among live notes.
+	_ = target
+	prefix := "imported/raw/" + provider
 	seenPaths := make(map[string]int)
 
 	for dec.More() {
@@ -1321,7 +1354,7 @@ func isTrivialConversation(turns []convTurn) bool {
 
 func formatConversationMarkdown(title, provider, dateStr string, turns []convTurn) (string, bool) {
 	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "---\nstatus: active\nupdated: %s\nsource: %s\n---\n\n# %s\n\n", dateStr, provider, title)
+	fmt.Fprintf(&buf, "---\nstatus: archived\nupdated: %s\nsource: %s\ntrust: imported\n---\n\n# %s\n\n", dateStr, provider, title)
 	for _, t := range turns {
 		fmt.Fprintf(&buf, "**%s:** %s\n\n", t.Role, t.Text)
 		if buf.Len() > maxImportConvNoteBytes+512 {

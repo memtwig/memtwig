@@ -236,3 +236,34 @@ func TestValidateDeletableNotePath(t *testing.T) {
 		}
 	}
 }
+
+func TestParseNoteTrust(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"a.md":            "---\nstatus: active\ntrust: Agent\n---\n# A\n",
+		"b.md":            "# B\ntrust: quarantined\n",
+		"c.md":            "# C\n",
+		"d.md":            "# D\ntrust: root\n",
+		"imported/x/e.md": "# E\n",
+		"imported/x/f.md": "# F\ntrust: human\n",
+	}
+	want := map[string]string{"a.md": "agent", "b.md": "quarantined", "c.md": "human", "d.md": "human", "imported/x/e.md": "imported", "imported/x/f.md": "human"}
+	for rel, body := range files {
+		abs := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(abs, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for rel, w := range want {
+		n, err := ParseNote("v", root, rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n.Trust != w {
+			t.Fatalf("%s: trust=%q want %q", rel, n.Trust, w)
+		}
+	}
+}
