@@ -41,6 +41,10 @@ const CHILD_INSET = 10;
 /** Gap between the parent row (and its hover box) and the start of the first child's line. */
 const FIRST_GAP = 3;
 const CURVE_R = 5;
+/** Stroke width shared with the other sidebar outlines: one device pixel on high-density screens. */
+const HAIRLINE = typeof window !== "undefined" && window.devicePixelRatio >= 2 ? 0.5 : 1;
+/** Centre of a HAIRLINE stroke, so it lands on whole device pixels. */
+const H = HAIRLINE / 2;
 /** Space left between the connector tip and the child row, so it never touches a hover or active box. */
 const TIP_GAP = 3;
 
@@ -137,8 +141,8 @@ export function Sidebar({
             {!isLast && (
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute bottom-0 left-0 w-px bg-[var(--tree-line)]"
-                style={{ top: lineTop }}
+                className="pointer-events-none absolute bottom-0 left-0 bg-[var(--tree-line)]"
+                style={{ top: lineTop, width: HAIRLINE }}
               />
             )}
             <svg
@@ -150,9 +154,9 @@ export function Sidebar({
               className="pointer-events-none absolute top-0 left-0 overflow-visible"
             >
               <path
-                d={`M 0.5 ${isLast ? lineTop : curveY - CURVE_R} L 0.5 ${curveY - CURVE_R} Q 0.5 ${curveY - 0.5} ${CURVE_R + 0.5} ${curveY - 0.5} L ${CHILD_INSET - TIP_GAP} ${curveY - 0.5}`}
+                d={`M ${H} ${isLast ? lineTop : curveY - CURVE_R} L ${H} ${curveY - CURVE_R} Q ${H} ${curveY - H} ${CURVE_R + H} ${curveY - H} L ${CHILD_INSET - TIP_GAP} ${curveY - H}`}
                 stroke="var(--tree-line)"
-                strokeWidth="1"
+                strokeWidth={HAIRLINE}
               />
             </svg>
           </>
@@ -339,7 +343,7 @@ export function Sidebar({
             }}
             placeholder="Search"
             aria-label="Search notes"
-            className="h-9 rounded-md border border-border bg-black/[0.03] pr-9 pl-9 text-[0.875rem] shadow-none placeholder:text-faint focus-visible:border-ring/50 focus-visible:bg-background md:text-[0.875rem] dark:bg-white/[0.035] dark:focus-visible:bg-white/[0.06] [&::-webkit-search-cancel-button]:hidden"
+            className="hairline-field h-9 rounded-md border-0 bg-black/[0.03] pr-9 pl-9 text-[0.875rem] shadow-none placeholder:text-faint focus-visible:bg-background md:text-[0.875rem] dark:bg-white/[0.035] dark:focus-visible:bg-white/[0.06] [&::-webkit-search-cancel-button]:hidden"
           />
           {isSearching || searchOpen ? (
             <Button
