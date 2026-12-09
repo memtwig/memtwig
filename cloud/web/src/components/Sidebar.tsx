@@ -37,7 +37,7 @@ const LINE_X = 14;
 /** Horizontal run of the connector curve before it reaches the child row. */
 const CHILD_INSET = 10;
 /** How far the first child's line reaches up towards the parent caret. */
-const FIRST_REACH = 8;
+const FIRST_REACH = 5;
 const CURVE_R = 7;
 
 export type SidebarActions = {
@@ -167,7 +167,7 @@ export function Sidebar({
               type="button"
               aria-label={isExpanded ? `Collapse ${label}` : `Expand ${label}`}
               onClick={() => tree.toggleNode(node.id)}
-              className="-mx-1 flex size-6 shrink-0 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+              className="-mx-1 flex size-6 shrink-0 items-center justify-center rounded-xs text-faint transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
             >
               <CaretRight
                 weight="bold"
