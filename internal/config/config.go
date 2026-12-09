@@ -148,11 +148,13 @@ func (c *Config) EffectiveScanEnvFiles() []string {
 }
 
 type LLMConfig struct {
-	Provider  string `toml:"provider" json:"provider"` // none | openai | ollama | openrouter | groq
-	Model     string `toml:"model" json:"model"`
-	Endpoint  string `toml:"endpoint" json:"endpoint"`
-	APIKeyEnv string `toml:"api_key_env" json:"api_key_env"`
-	TimeoutMS int    `toml:"timeout_ms" json:"timeout_ms"`
+	Provider          string `toml:"provider" json:"provider"` // none | openai | ollama | openrouter | groq | gemini
+	Model             string `toml:"model" json:"model"`
+	Endpoint          string `toml:"endpoint" json:"endpoint"`
+	APIKeyEnv         string `toml:"api_key_env" json:"api_key_env"`
+	TimeoutMS         int    `toml:"timeout_ms" json:"timeout_ms"`
+	ReasoningEffort   string `toml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"`
+	ZeroDataRetention bool   `toml:"zero_data_retention,omitempty" json:"zero_data_retention,omitempty"`
 }
 
 type ServerConfig struct {

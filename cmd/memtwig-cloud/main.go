@@ -221,11 +221,15 @@ func main() {
 		log.Fatalf("init billing service: %v", err)
 	}
 
+	llmProvider := envOr("MEMTWIG_CLOUD_LLM_PROVIDER", "none")
 	llmCfg := config.LLMConfig{
-		Provider:  envOr("MEMTWIG_CLOUD_LLM_PROVIDER", "none"),
-		Model:     strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_LLM_MODEL")),
-		APIKeyEnv: strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_LLM_API_KEY_ENV")),
-		Endpoint:  strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_LLM_ENDPOINT")),
+		Provider:          llmProvider,
+		Model:             strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_LLM_MODEL")),
+		APIKeyEnv:         strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_LLM_API_KEY_ENV")),
+		Endpoint:          strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_LLM_ENDPOINT")),
+		ReasoningEffort:   strings.TrimSpace(os.Getenv("MEMTWIG_CLOUD_LLM_REASONING_EFFORT")),
+		ZeroDataRetention: envBool("MEMTWIG_CLOUD_LLM_ZDR", strings.EqualFold(llmProvider, "openrouter")),
+		TimeoutMS:         envInt("MEMTWIG_CLOUD_LLM_TIMEOUT_MS", 30000),
 	}
 
 	workers, err := cloud.NewWorkerPool(cloud.WorkerPoolConfig{
@@ -288,8 +292,8 @@ func main() {
 		_ = httpSrv.Shutdown(shutCtx)
 	}()
 
-	log.Printf("memtwig-cloud %s listening on %s (max_tenants=%d, workers=%d, quota_mb=%d)",
-		version, addr, maxTenants, workerCount, maxTenantBytes/(1024*1024))
+	log.Printf("memtwig-cloud %s listening on %s (max_tenants=%d, workers=%d, quota_mb=%d, llm=%s model=%s zdr=%v reasoning=%s)",
+		version, addr, maxTenants, workerCount, maxTenantBytes/(1024*1024), llmCfg.Provider, llmCfg.Model, llmCfg.ZeroDataRetention, llmCfg.ReasoningEffort)
 	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("http server error: %v", err)
 	}

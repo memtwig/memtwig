@@ -143,7 +143,8 @@ func chatJSON(ctx context.Context, client *http.Client, cfg config.LLMConfig, sy
 	endpoint := cfg.Endpoint
 	model := cfg.Model
 	defaultKeyEnv := "OPENAI_API_KEY"
-	switch strings.ToLower(strings.TrimSpace(cfg.Provider)) {
+	provider := strings.ToLower(strings.TrimSpace(cfg.Provider))
+	switch provider {
 	case "ollama":
 		if endpoint == "" {
 			endpoint = "http://127.0.0.1:11434/v1/chat/completions"
@@ -168,6 +169,14 @@ func chatJSON(ctx context.Context, client *http.Client, cfg config.LLMConfig, sy
 			model = "llama-3.3-70b-versatile"
 		}
 		defaultKeyEnv = "GROQ_API_KEY"
+	case "gemini", "google":
+		if endpoint == "" {
+			endpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+		}
+		if model == "" {
+			model = "gemini-2.5-flash-lite"
+		}
+		defaultKeyEnv = "GEMINI_API_KEY"
 	default:
 		if endpoint == "" {
 			endpoint = "https://api.openai.com/v1/chat/completions"
@@ -177,14 +186,30 @@ func chatJSON(ctx context.Context, client *http.Client, cfg config.LLMConfig, sy
 		}
 	}
 
-	reqBody, _ := json.Marshal(map[string]any{
-		"model":       model,
-		"temperature": 0,
+	body := map[string]any{
+		"model": model,
 		"messages": []map[string]string{
 			{"role": "system", "content": system},
 			{"role": "user", "content": prompt},
 		},
-	})
+	}
+	// gpt-5 family only accepts the default temperature (matching cloud distill).
+	lowerModel := strings.ToLower(model)
+	if !strings.HasPrefix(lowerModel, "gpt-5") && !strings.HasPrefix(lowerModel, "o") {
+		body["temperature"] = 0
+	}
+	if provider != "ollama" {
+		body["response_format"] = map[string]string{"type": "json_object"}
+	}
+	if provider == "openrouter" {
+		if cfg.ZeroDataRetention {
+			body["provider"] = map[string]any{"data_collection": "deny", "zdr": true}
+		}
+		if effort := strings.TrimSpace(cfg.ReasoningEffort); effort != "" {
+			body["reasoning"] = map[string]any{"effort": effort}
+		}
+	}
+	reqBody, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody))
 	if err != nil {
 		return "", err
@@ -199,7 +224,7 @@ func chatJSON(ctx context.Context, client *http.Client, cfg config.LLMConfig, sy
 			req.Header.Set("Authorization", "Bearer "+key)
 		}
 	}
-	if strings.EqualFold(cfg.Provider, "openrouter") {
+	if provider == "openrouter" {
 		req.Header.Set("HTTP-Referer", "https://memtwig.com")
 		req.Header.Set("X-Title", "memtwig")
 	}
@@ -230,7 +255,24 @@ func chatJSON(ctx context.Context, client *http.Client, cfg config.LLMConfig, sy
 	content = strings.TrimPrefix(content, "```")
 	content = strings.TrimSuffix(content, "```")
 	content = strings.TrimSpace(content)
+	if !json.Valid([]byte(content)) {
+		if extracted, err := extractJSONObject(content); err == nil {
+			content = extracted
+		}
+	}
 	return content, nil
+}
+
+// extractJSONObject returns the substring from the first '{' to the last '}'
+// (same logic as cloud.extractJSONObject), so incidental prose around a valid
+// JSON object does not break parsing.
+func extractJSONObject(s string) (string, error) {
+	start := strings.IndexByte(s, '{')
+	end := strings.LastIndexByte(s, '}')
+	if start < 0 || end <= start {
+		return "", errors.New("LLM reply has no JSON object")
+	}
+	return s[start : end+1], nil
 }
 
 func compareCandidateWithLLM(ctx context.Context, client *http.Client, cfg config.LLMConfig, cand CandidatePair) (*SemanticFinding, error) {

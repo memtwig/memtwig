@@ -374,6 +374,16 @@ func (p *WorkerPool) runEmbedJob(ctx context.Context, job Job) error {
 	return nil
 }
 
+// llmCallTimeout returns the per-call timeout for curator LLM work in runCurateJob:
+// the configured TimeoutMS when positive, otherwise a 30s default so reasoning
+// models on OpenRouter do not spuriously hit a short timeout.
+func (p *WorkerPool) llmCallTimeout() time.Duration {
+	if p.llm.TimeoutMS > 0 {
+		return time.Duration(p.llm.TimeoutMS) * time.Millisecond
+	}
+	return 30 * time.Second
+}
+
 // runCurateJob commits pending user edits BEFORE curating (inside a single per-tenant lock)
 // so curator revert only undoes curator changes and never deletes user notes (Vera #1 + #9).
 func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
@@ -495,7 +505,7 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 	if readErr == nil && !profileLocked {
 		if llmOn && profileRecent != "" && budget.allow(p.maxMonthlyCalls) {
 			budget.charge()
-			synthCtx, synthCancel := context.WithTimeout(ctx, 20*time.Second)
+			synthCtx, synthCancel := context.WithTimeout(ctx, p.llmCallTimeout())
 			autoMD, changed, sErr := curator.SynthesizeProfileAutoSectionAt(synthCtx, p.llm, profileCurAuto, profileRecent, startedAt)
 			synthCancel()
 			if sErr != nil {
@@ -516,7 +526,7 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 			continue
 		}
 		budget.charge()
-		adjCtx, adjCancel := context.WithTimeout(ctx, 20*time.Second)
+		adjCtx, adjCancel := context.WithTimeout(ctx, p.llmCallTimeout())
 		adj, aErr := curator.AdjudicatePair(adjCtx, p.llm, c)
 		adjCancel()
 		if aErr != nil {
@@ -530,7 +540,7 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 		h := &hubs[i]
 		if llmOn && budget.allow(p.maxMonthlyCalls) {
 			budget.charge()
-			dCtx, dCancel := context.WithTimeout(ctx, 20*time.Second)
+			dCtx, dCancel := context.WithTimeout(ctx, p.llmCallTimeout())
 			auto, changed, dErr := curator.SynthesizeHubDossier(dCtx, p.llm, h.cand.RelPath, h.cand.Title, h.currentAuto, h.body, h.evidence, startedAt)
 			dCancel()
 			if dErr != nil {

@@ -567,3 +567,106 @@ func TestObsidianProfileBootstrapNonDestructive(t *testing.T) {
 		t.Fatalf("locked profile modified:\n%s", after)
 	}
 }
+
+func TestDistillChatJSONOpenRouterZDRReasoning(t *testing.T) {
+	t.Setenv("MEMTWIG_TEST_OPENROUTER_KEY", "sk-or-test")
+	var mu sync.Mutex
+	var gotHeader http.Header
+	var gotBody []byte
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		gotHeader = r.Header.Clone()
+		gotBody = raw
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": `{"ok":true}`}}},
+		})
+	}))
+	defer ts.Close()
+
+	got, err := distillChatJSON(context.Background(), config.LLMConfig{
+		Provider:          "openrouter",
+		Endpoint:          ts.URL,
+		Model:             "meta/muse-ember-1.1",
+		APIKeyEnv:         "MEMTWIG_TEST_OPENROUTER_KEY",
+		TimeoutMS:         5000,
+		ReasoningEffort:   "minimal",
+		ZeroDataRetention: true,
+	}, "system", "prompt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != `{"ok":true}` {
+		t.Fatalf("content = %q", got)
+	}
+
+	mu.Lock()
+	header, body := gotHeader, gotBody
+	mu.Unlock()
+	if h := header.Get("HTTP-Referer"); h != "https://memtwig.com" {
+		t.Fatalf("HTTP-Referer = %q, want https://memtwig.com", h)
+	}
+	if h := header.Get("X-Title"); h != "memtwig" {
+		t.Fatalf("X-Title = %q, want memtwig", h)
+	}
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatalf("decode captured request: %v (%s)", err, body)
+	}
+	if req["model"] != "meta/muse-ember-1.1" {
+		t.Fatalf("model = %v", req["model"])
+	}
+	if req["temperature"] != float64(0) {
+		t.Fatalf("temperature = %v, want 0", req["temperature"])
+	}
+	rf, _ := req["response_format"].(map[string]any)
+	if rf["type"] != "json_object" {
+		t.Fatalf("response_format = %v, want json_object", req["response_format"])
+	}
+	prov, _ := req["provider"].(map[string]any)
+	if prov["data_collection"] != "deny" || prov["zdr"] != true {
+		t.Fatalf("provider = %v, want data_collection=deny zdr=true", req["provider"])
+	}
+	reasoning, _ := req["reasoning"].(map[string]any)
+	if reasoning["effort"] != "minimal" {
+		t.Fatalf("reasoning = %v, want effort=minimal", req["reasoning"])
+	}
+}
+
+func TestDistillChatJSONOllamaOmitsResponseFormat(t *testing.T) {
+	var gotBody []byte
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": `{"ok":true}`}}},
+		})
+	}))
+	defer ts.Close()
+
+	if _, err := distillChatJSON(context.Background(), config.LLMConfig{
+		Provider:  "ollama",
+		Endpoint:  ts.URL,
+		Model:     "llama3.2",
+		TimeoutMS: 5000,
+	}, "system", "prompt"); err != nil {
+		t.Fatal(err)
+	}
+	var req map[string]any
+	if err := json.Unmarshal(gotBody, &req); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := req["response_format"]; ok {
+		t.Fatalf("ollama request must not carry response_format: %s", gotBody)
+	}
+}
+
+func TestLLMCallTimeoutDefaultsAndConfig(t *testing.T) {
+	if got := (&WorkerPool{}).llmCallTimeout(); got != 30*time.Second {
+		t.Fatalf("default llmCallTimeout = %v, want 30s", got)
+	}
+	p := &WorkerPool{llm: config.LLMConfig{TimeoutMS: 45000}}
+	if got := p.llmCallTimeout(); got != 45*time.Second {
+		t.Fatalf("configured llmCallTimeout = %v, want 45s", got)
+	}
+}

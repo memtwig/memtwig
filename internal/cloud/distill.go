@@ -403,9 +403,22 @@ func distillChatJSON(ctx context.Context, cfg config.LLMConfig, system, prompt s
 			{"role": "user", "content": prompt},
 		},
 	}
+	provider := strings.ToLower(strings.TrimSpace(cfg.Provider))
+	isOpenRouter := provider == "openrouter"
 	// gpt-5 family only accepts the default temperature.
 	if !strings.HasPrefix(strings.ToLower(model), "gpt-5") && !strings.HasPrefix(strings.ToLower(model), "o") {
 		body["temperature"] = 0
+	}
+	if provider != "ollama" {
+		body["response_format"] = map[string]string{"type": "json_object"}
+	}
+	if isOpenRouter {
+		if cfg.ZeroDataRetention {
+			body["provider"] = map[string]any{"data_collection": "deny", "zdr": true}
+		}
+		if effort := strings.TrimSpace(cfg.ReasoningEffort); effort != "" {
+			body["reasoning"] = map[string]any{"effort": effort}
+		}
 	}
 	reqBody, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody))
@@ -420,6 +433,10 @@ func distillChatJSON(ctx context.Context, cfg config.LLMConfig, system, prompt s
 		if key := os.Getenv(keyEnv); key != "" {
 			req.Header.Set("Authorization", "Bearer "+key)
 		}
+	}
+	if isOpenRouter {
+		req.Header.Set("HTTP-Referer", "https://memtwig.com")
+		req.Header.Set("X-Title", "memtwig")
 	}
 	client := distillHTTPClient
 	if cfg.TimeoutMS > 0 {
