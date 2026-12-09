@@ -1,35 +1,119 @@
-<!doctype html><html><head><meta charset="utf-8"><style>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
 @font-face{font-family:GSF;src:url(../../node_modules/@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-wght-normal.woff2) format("woff2");font-weight:100 1000}
-@font-face{font-family:JBM;src:url(../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2) format("woff2");font-weight:100 800}
-*{box-sizing:border-box;margin:0}
-body{width:1200px;height:630px;overflow:hidden;background:#141415;font-family:GSF,sans-serif;color:#f5f5f7;position:relative}
-.glow{position:absolute;right:-180px;top:-220px;width:760px;height:760px;border-radius:50%;background:radial-gradient(circle,rgba(88,204,125,.20),transparent 62%)}
-.grid{position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:40px 40px;mask-image:linear-gradient(90deg,transparent,#000 60%)}
-.left{position:absolute;left:72px;top:68px;width:500px;height:494px;display:flex;flex-direction:column}
-.brand{display:flex;align-items:center;gap:14px;font-size:30px;font-weight:500;letter-spacing:-.02em}
-h1{margin-top:auto;font-size:66px;line-height:1.02;font-weight:500;letter-spacing:-.045em}
-p{margin-top:22px;font-size:23px;line-height:1.4;color:#9b9ba6;max-width:440px}
-.foot{margin-top:auto;font-family:JBM,monospace;font-size:17px;color:#9b9ba6;display:flex;gap:18px;align-items:center}
-.foot b{color:#58cc7d;font-weight:500}
-.deck{position:absolute;left:640px;top:92px;width:640px;height:600px}
-.c{position:absolute;inset:0;border-radius:22px}
-.win{position:absolute;inset:0;border-radius:18px;overflow:hidden;background:#1c1c1f;border:1px solid rgba(255,255,255,.10);box-shadow:0 30px 80px rgba(0,0,0,.55)}
-.bar{height:34px;display:flex;align-items:center;gap:7px;padding:0 14px;background:#1a1a1d;border-bottom:1px solid rgba(255,255,255,.07)}
-.bar i{width:10px;height:10px;border-radius:50%;background:#3a3a40}
-.bar span{margin-left:10px;font-family:JBM,monospace;font-size:12px;color:#6e6e78}
-.win img{display:block;width:900px;margin-left:-6px}
-</style></head><body>
-<div class="glow"></div><div class="grid"></div>
-<div class="left">
-  <div class="brand"><svg width="46" height="46" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="8" fill="#58cc7d"/><path d="M16 24.5V8" stroke="#111312" stroke-width="2.6" stroke-linecap="round"/><path d="M16 18.2L22 12.2" stroke="#111312" stroke-width="2.6" stroke-linecap="round"/><path d="M16 13.8L10.2 9.4" stroke="#111312" stroke-width="2.6" stroke-linecap="round"/><circle cx="22.5" cy="11.7" r="2.2" fill="#111312"/></svg>memtwig</div>
-  <h1>Git-native memory for every AI&nbsp;agent.</h1>
-  <p>Plain Markdown vaults, isolated per client, in one local binary.</p>
-  <div class="foot"><b>memtwig.com</b><span>open source</span></div>
+</style>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+    font-family: GSF, -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .og {
+    width: 1200px;
+    height: 630px;
+    background-color: #1B2636;
+    background-image: linear-gradient(180deg, #141B26 0%, #1B2636 74%, #273547 92%, #443A32 100%);
+    border-bottom: 4px solid #D68C45;
+    color: #F6F3EC;
+    padding: 72px 84px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    position: relative;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .wm {
+    font-size: 36px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    color: #F6F3EC;
+  }
+  .tag {
+    font-size: 16px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #F2C185;
+    padding: 8px 16px;
+    border-radius: 6px;
+    background-color: #243040;
+    border: 1px solid rgba(232, 169, 98, 0.36);
+  }
+  .center {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    max-width: 880px;
+  }
+  h1 {
+    font-size: 68px;
+    font-weight: 600;
+    line-height: 1.06;
+    letter-spacing: -0.035em;
+    color: #F6F3EC;
+  }
+  p {
+    font-size: 26px;
+    font-weight: 400;
+    line-height: 1.4;
+    color: #DCE3EC;
+    max-width: 720px;
+  }
+  .bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 24px;
+    border-top: 1px solid rgba(246, 243, 236, 0.18);
+    font-size: 20px;
+    color: #DCE3EC;
+  }
+  .url {
+    font-weight: 600;
+    color: #F6F3EC;
+    letter-spacing: -0.01em;
+  }
+</style>
+</head>
+<body>
+<div class="og">
+  <div class="top">
+    <div class="brand">
+      <svg width="52" height="52" viewBox="0 0 64 64" fill="none">
+        <rect width="64" height="64" rx="14" fill="rgba(246,243,236,0.08)" stroke="rgba(246,243,236,0.18)" stroke-width="1.5"/>
+        <path d="M15 44.5V28C15 23 18.8 19.5 23.5 19.5C28.2 19.5 32 23 32 28V44.5" stroke="#F6F3EC" stroke-width="5.2" stroke-linecap="round"/>
+        <path d="M32 28C32 23 35.8 19.5 40.5 19.5C45.2 19.5 49 23 49 28V35" stroke="#F6F3EC" stroke-width="5.2" stroke-linecap="round"/>
+        <circle cx="49" cy="43.8" r="4.2" fill="#E8A962"/>
+      </svg>
+      <span class="wm">memtwig</span>
+    </div>
+    <span class="tag">Second brain · Plain Markdown</span>
+  </div>
+
+  <div class="center">
+    <h1>Your second brain, ready by morning.</h1>
+    <p>Shared memory across Claude and ChatGPT. Cleaned overnight in plain .md files you own.</p>
+  </div>
+
+  <div class="bottom">
+    <span>Open-source local CLI + Managed Cloud</span>
+    <span class="url">memtwig.com</span>
+  </div>
 </div>
-<div class="deck">
-  <div class="c" style="background:#ebb85e;transform:translateY(-42px) scale(.88);transform-origin:50% 0;filter:brightness(.6)"></div>
-  <div class="c" style="background:#d5a8f8;transform:translateY(-28px) scale(.92);transform-origin:50% 0;filter:brightness(.7)"></div>
-  <div class="c" style="background:#6bb5ff;transform:translateY(-14px) scale(.96);transform-origin:50% 0;filter:brightness(.8)"></div>
-  <div class="win"><div class="bar"><i></i><i></i><i></i><span>memtwig ui · graph</span></div><img src="../../public/studio/graph.png"></div>
-</div>
-</body></html>
+</body>
+</html>

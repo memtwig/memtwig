@@ -442,7 +442,7 @@ export function GraphView({
                 <circle cx="1" cy="1" r="0.7" fill="#1e1e23" />
               </pattern>
               <marker id="arrow-link" viewBox="0 0 10 10" refX="16" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#58cc7d" />
+                <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#e8a962" />
               </marker>
               <marker id="arrow-decision" viewBox="0 0 10 10" refX="16" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#a1a1aa" />
@@ -520,7 +520,7 @@ export function GraphView({
                     strokeWidth = 1;
                     markerEnd = undefined;
                   } else if (isFocused) {
-                    stroke = e.kind === "decision" ? "#a1a1aa" : "#58cc7d";
+                    stroke = e.kind === "decision" ? "#a1a1aa" : "#e8a962";
                     strokeOpacity = 0.9;
                     strokeWidth = 1.6;
                   } else {

@@ -473,9 +473,11 @@ export function App() {
         <div className="space-y-6">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-[5px] border border-white/15 bg-white/5 text-[11px] font-semibold text-white">
-                mt
-              </span>
+              <svg viewBox="0 0 64 64" fill="none" aria-hidden="true" className="h-6 w-6 shrink-0">
+                <path d="M13 46V27C13 21.5 17.2 17.5 22.5 17.5C27.8 17.5 32 21.5 32 27V46" stroke="#F6F3EC" strokeWidth="5.2" strokeLinecap="round" />
+                <path d="M32 27C32 21.5 36.2 17.5 41.5 17.5C46.8 17.5 51 21.5 51 27V35.5" stroke="#F6F3EC" strokeWidth="5.2" strokeLinecap="round" />
+                <circle cx="51" cy="45" r="4.4" fill="#E8A962" />
+              </svg>
               <span className="text-sm font-medium tracking-tight text-foreground">memtwig</span>
             </div>
             <span className="text-[11px] text-muted-foreground">local</span>
@@ -527,7 +529,7 @@ export function App() {
                     y1={y1}
                     x2={x2}
                     y2={y2}
-                    stroke={lit ? "#58cc7d" : "#2b2d36"}
+                    stroke={lit ? "#e8a962" : "#2b2d36"}
                     strokeOpacity={lit ? 0.85 : 0.7}
                     strokeWidth={2}
                     strokeLinecap="round"

@@ -69,7 +69,7 @@
   font-feature-settings: "calt" 0;
   tab-size: 2;
 }
-.tok-cmd { color: #58cc7d; }
+.tok-cmd { color: #e8a962; }
 .tok-flag { color: #6bb5ff; }
 .tok-str { color: #ebb85e; }
 .tok-var { color: #d5a8f8; }
@@ -78,10 +78,10 @@
 .tok-key { color: #6bb5ff; }
 .tok-punct { color: #7a7a86; }
 .tok-sec { color: #d5a8f8; }
-.tok-head { color: #58cc7d; }
+.tok-head { color: #e8a962; }
 .tok-list { color: #d5a8f8; }
 .tok-code { color: #ebb85e; }
 .tok-url { color: #6bb5ff; text-decoration: underline; text-decoration-color: rgba(107, 181, 255, 0.35); text-underline-offset: 3px; }
 .tok-hunk { color: #6bb5ff; }
-.tok-add { color: #8be3a6; background: rgba(88, 204, 125, 0.1); display: inline-block; min-width: 100%; }
+.tok-add { color: #7eb08e; background: rgba(126, 176, 142, 0.1); display: inline-block; min-width: 100%; }
 .tok-del { color: #f4a493; background: rgba(240, 138, 122, 0.1); display: inline-block; min-width: 100%; }

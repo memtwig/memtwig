@@ -65,9 +65,9 @@ function CodeFence({ code, lang }: { code: string; lang: string }) {
           type="button"
           onClick={copy}
           aria-label={copied ? "Copied" : "Copy code"}
-          className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#58cc7d]"
+          className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#e8a962]"
         >
-          {copied ? <Check size={13} className="text-[#58cc7d]" /> : <Copy size={13} />}
+          {copied ? <Check size={13} className="text-[#e8a962]" /> : <Copy size={13} />}
         </button>
       </figcaption>
       <pre className="code-surface overflow-x-auto px-4 py-3 text-[12.5px] leading-[1.7] text-zinc-300 whitespace-pre">
@@ -107,7 +107,7 @@ function renderInline(text: string): React.ReactNode[] {
     }
     if (tok.startsWith("[[") && tok.endsWith("]]")) {
       return (
-        <span key={i} className="text-[#7ee09e] underline decoration-[#58cc7d]/35 underline-offset-[3px]">
+        <span key={i} className="text-[#f0be82] underline decoration-[#e8a962]/35 underline-offset-[3px]">
           {tok.slice(2, -2)}
         </span>
       );
@@ -115,7 +115,7 @@ function renderInline(text: string): React.ReactNode[] {
     const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(tok);
     if (link) {
       return (
-        <span key={i} className="text-[#7ee09e] underline decoration-[#58cc7d]/35 underline-offset-[3px]">
+        <span key={i} className="text-[#f0be82] underline decoration-[#e8a962]/35 underline-offset-[3px]">
           {link[1]}
         </span>
       );

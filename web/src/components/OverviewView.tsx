@@ -40,7 +40,7 @@ type AuditEvent = {
   outcome: string;
 };
 
-const BAR_COLORS = ["#e4e4e7", "#94a3b8", "#58cc7d", "#a1a1aa"];
+const BAR_COLORS = ["#e4e4e7", "#94a3b8", "#e8a962", "#a1a1aa"];
 
 export function OverviewView({
   vaults,
@@ -298,7 +298,7 @@ export function OverviewView({
                       width={2.5}
                       height={h}
                       rx={1}
-                      fill={highlight ? "#58cc7d" : "#2a2b33"}
+                      fill={highlight ? "#e8a962" : "#2a2b33"}
                     />
                   );
                 })}
@@ -340,7 +340,7 @@ export function OverviewView({
                 const t = miniGraph.map.get(e.target);
                 if (!s || !t) return null;
                 const decision = e.kind === "decision";
-                const stroke = decision ? "#8a8b94" : "#58cc7d";
+                const stroke = decision ? "#8a8b94" : "#e8a962";
                 if (s.x === t.x) {
                   // column-to-column: arc bulging toward the hub, away from the labels
                   const bulge = 14 + Math.abs(t.y - s.y) * 0.35;
@@ -377,8 +377,8 @@ export function OverviewView({
                   <g key={n.id} transform={`translate(${n.x}, ${n.y})`}>
                     <circle
                       r={isHub ? 5.5 : 3.6}
-                      fill={isHub ? "#58cc7d" : "#0e1015"}
-                      stroke={isHub ? "#58cc7d" : "#d4d4d8"}
+                      fill={isHub ? "#e8a962" : "#0e1015"}
+                      stroke={isHub ? "#e8a962" : "#d4d4d8"}
                       strokeWidth={1.3}
                     />
                     <text

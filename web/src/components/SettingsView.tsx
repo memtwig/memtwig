@@ -74,7 +74,7 @@ function StatusDot({ tone, children }: { tone: "ok" | "warn" | "off"; children: 
       <span
         className={cn(
           "h-1.5 w-1.5 rounded-full",
-          tone === "ok" && "bg-[#58cc7d]",
+          tone === "ok" && "bg-[#7eb08e]",
           tone === "warn" && "bg-amber-500",
           tone === "off" && "bg-zinc-600",
         )}
