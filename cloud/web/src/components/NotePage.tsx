@@ -56,7 +56,12 @@ export function NotePage({
   );
 
   return (
-    <article className="mx-auto w-full max-w-[720px] px-6 pt-24 pb-40 md:px-12 md:pt-28">
+    <article
+      className={cn(
+        "mx-auto w-full max-w-[720px] px-6 pt-24 pb-40 md:px-12 md:pt-28",
+        childNodes.length > 0 && "note-page-has-children",
+      )}
+    >
       <Textarea
         ref={titleRef}
         value={note.title}
@@ -105,7 +110,7 @@ export function NotePage({
       </div>
 
       {(childNodes.length > 0 || onAddSubpage) && (
-        <section aria-labelledby="subnotes-title" className="mt-16 border-t border-border pt-7">
+        <section aria-labelledby="subnotes-title" className="mt-12 border-t border-border pt-7">
           <div className="flex items-center justify-between gap-3 pb-4">
             <h2 id="subnotes-title" className="flex items-baseline gap-2 text-[0.9375rem] font-medium text-foreground">
               Sub-notes
@@ -118,7 +123,7 @@ export function NotePage({
                 variant="ghost"
                 size="sm"
                 onClick={onAddSubpage}
-                className="h-8 gap-1.5 rounded-md px-2.5 text-[0.8125rem] font-normal text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover"
+                className="-mr-2.5 h-8 gap-1.5 rounded-md px-2.5 text-[0.8125rem] font-normal text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover"
               >
                 <Plus className="size-4" />
                 New sub-note
@@ -128,7 +133,7 @@ export function NotePage({
           {childNodes.length === 0 ? (
             <p className="text-[0.875rem] text-faint">No sub-notes yet.</p>
           ) : (
-            <ul className="grid grid-cols-[repeat(auto-fill,minmax(188px,1fr))] gap-2.5">
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2.5">
               {childNodes.map((child) => {
                 const branch = child.children.length > 0 || !child.note;
                 const childAi = child.note && child.note.source !== "you";

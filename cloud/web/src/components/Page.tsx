@@ -12,16 +12,15 @@ export function Page({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex h-full min-h-0 md:py-2 md:pr-2">
-      <div className="min-h-0 flex-1 overflow-y-auto bg-background md:rounded-xl md:bg-surface">
-        <div className="mx-auto w-full max-w-[760px] px-5 pt-8 pb-32 md:px-10 md:pt-14 md:pb-20">
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-4">
-            <h1 className="text-3xl font-semibold tracking-tight md:text-4xl">{title}</h1>
-            {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
-          </div>
-          <div className="mt-8 space-y-4 md:mt-10">{children}</div>
-        </div>
-      </div>
+    // Same column and title as Connect and Curator; the Shell scroller owns scrolling and the surface.
+    <div className="mx-auto flex w-full max-w-[760px] flex-col gap-12 px-6 pt-24 pb-24 md:px-12 md:pt-28">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <h1 className="text-[2.5rem] leading-[1.08] font-medium tracking-[-0.032em] text-foreground md:text-[3.25rem]">
+          {title}
+        </h1>
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      </header>
+      <div className="space-y-4">{children}</div>
     </div>
   );
 }

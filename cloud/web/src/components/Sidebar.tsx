@@ -8,8 +8,10 @@ import {
   NotePencil,
   PencilSimple,
   Plus,
+  PlugsConnected,
   SidebarSimple,
   Sparkle,
+  UserCircle,
   Trash,
   X,
 } from "@phosphor-icons/react";
@@ -194,7 +196,7 @@ export function Sidebar({
               <FileText aria-hidden="true" className={cn("size-4 shrink-0", active ? "text-foreground/70" : "text-faint")} />
             )}
             <span className={cn("min-w-0 flex-1 truncate", note && !note.title && "text-faint")}>{label}</span>
-            {node.id === PROFILE_PATH && (
+            {node.id === PROFILE_PATH && label.trim().toLowerCase() !== "profile" && (
               <span className="shrink-0 rounded-full bg-black/[0.06] px-1.5 py-px text-[0.75rem] leading-4 text-faint dark:bg-white/[0.08]">
                 Profile
               </span>
@@ -363,8 +365,8 @@ export function Sidebar({
             [
               ["graph", "Graph", Graph],
               ["curator", "Curator", Sparkle],
-              ["connect", "Connect", null],
-              ["account", "Account", null],
+              ["connect", "Connect", PlugsConnected],
+              ["account", "Account", UserCircle],
             ] as const
           ).map(([key, text, Icon]) => (
             <Button
@@ -374,11 +376,11 @@ export function Sidebar({
               aria-current={section === key ? "page" : undefined}
               onClick={() => onSection(key)}
               className={cn(
-                "h-9 justify-center gap-1 rounded-md px-1.5 text-[0.8125rem] font-normal text-muted-foreground",
+                "h-auto flex-col justify-center gap-1 rounded-md px-1 py-2 text-[0.75rem] font-normal text-muted-foreground",
                 section === key && "nav-pill-active text-foreground",
               )}
             >
-              {Icon && <Icon className="size-3.5" />}
+              <Icon className="size-[18px]" />
               <span>{text}</span>
             </Button>
           ))}

@@ -1,6 +1,20 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { CaretRight, DotsThree, List, Moon, NotePencil, Plus, SidebarSimple, Sun } from "@phosphor-icons/react";
+import {
+  CaretRight,
+  DotsThree,
+  Eye,
+  EyeSlash,
+  LinkSimple,
+  List,
+  MarkdownLogo,
+  Moon,
+  NotePencil,
+  Plus,
+  SidebarSimple,
+  Sun,
+  Trash,
+} from "@phosphor-icons/react";
 import { api, errorMessage, type Graph, type NoteSummary } from "@/lib/api";
 import { formatDay } from "@/lib/format";
 import {
@@ -236,8 +250,12 @@ export function Shell() {
 
   // Reveal the open note: expand every ancestor in the sidebar.
   React.useEffect(() => {
-    if (activePath) expandNodes(ancestorIds(activePath, pathSet));
-  }, [activePath, pathSet, expandNodes]);
+    // Reveal the open note and its own sub-notes.
+    if (!activePath) return;
+    const ids = ancestorIds(activePath, pathSet);
+    if (nodeIndex.get(activePath)?.children.length) ids.push(activePath);
+    expandNodes(ids);
+  }, [activePath, pathSet, nodeIndex, expandNodes]);
 
   // Pick first note when vault loads and nothing is selected
   React.useEffect(() => {
@@ -771,7 +789,7 @@ export function Shell() {
                       size="icon-sm"
                       aria-label="Open menu"
                       onClick={() => setNavSheet(true)}
-                      className={cn(iconBtn, "glass md:hidden")}
+                      className={cn(iconBtn, "glass size-10 rounded-lg md:hidden")}
                     >
                       <List className="size-[18px]" />
                     </Button>
@@ -783,7 +801,7 @@ export function Shell() {
                             size="icon-sm"
                             aria-label="Show sidebar"
                             onClick={() => setSidebarOpen(true)}
-                            className={cn(iconBtn, "glass hidden md:inline-flex")}
+                            className={cn(iconBtn, "glass hidden size-10 rounded-lg md:inline-flex")}
                           >
                             <SidebarSimple className="size-[18px]" />
                           </Button>
@@ -796,7 +814,7 @@ export function Shell() {
                     {showNote && note && (
                       <nav
                         aria-label="Breadcrumb"
-                        className="glass ml-1 hidden min-w-0 items-center gap-0.5 rounded-lg px-1.5 py-1 text-[0.875rem] text-muted-foreground md:flex"
+                        className="glass ml-1 hidden h-10 min-w-0 items-center gap-0.5 rounded-lg px-1 text-[0.875rem] text-muted-foreground md:flex"
                       >
                         <ol className="flex min-w-0 items-center gap-0.5">
                           {breadcrumb.map((crumb) => (
@@ -805,18 +823,18 @@ export function Shell() {
                                 <button
                                   type="button"
                                   onClick={() => openNode(crumb.node!)}
-                                  className="max-w-[12rem] truncate rounded-md px-1.5 py-0.5 transition-colors hover:bg-hover hover:text-foreground"
+                                  className="flex h-8 max-w-[12rem] items-center truncate rounded-md px-2 transition-colors hover:bg-hover hover:text-foreground"
                                 >
                                   {crumb.label}
                                 </button>
                               ) : (
-                                <span className="shrink-0 px-1.5 py-0.5 text-faint">{crumb.label}</span>
+                                <span className="flex h-8 shrink-0 items-center px-2 text-faint">{crumb.label}</span>
                               )}
                               <CaretRight aria-hidden="true" className="size-3 shrink-0 text-faint/70" />
                             </li>
                           ))}
                           <li className="min-w-0">
-                            <span aria-current="page" className="block truncate px-1.5 py-0.5 text-foreground/90">
+                            <span aria-current="page" className="flex h-8 items-center truncate px-2 text-foreground/90">
                               {note.title || "Untitled"}
                             </span>
                           </li>
@@ -886,6 +904,7 @@ export function Shell() {
                               </>
                             )}
                             <DropdownMenuItem onSelect={() => toggleContext(note.path)}>
+                              {note.inAiContext ? <EyeSlash className="size-4" /> : <Eye className="size-4" />}
                               {note.inAiContext ? "Hide from AI context" : "Include in AI context"}
                             </DropdownMenuItem>
                             <DropdownMenuItem
@@ -896,6 +915,7 @@ export function Shell() {
                                 toast.success("Markdown copied");
                               }}
                             >
+                              <MarkdownLogo className="size-4" />
                               Copy as Markdown
                             </DropdownMenuItem>
                             <DropdownMenuItem
@@ -904,12 +924,14 @@ export function Shell() {
                                 toast.success("Link copied");
                               }}
                             >
+                              <LinkSimple className="size-4" />
                               Copy link
                             </DropdownMenuItem>
                             {!readOnly && (
                               <>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem variant="destructive" onSelect={() => requestDelete(note.path)}>
+                                  <Trash className="size-4" />
                                   Delete
                                 </DropdownMenuItem>
                               </>
@@ -999,11 +1021,7 @@ export function Shell() {
                     {section === "connect" && (
                       <ConnectView notes={portalNotes} onOpenOnboarding={() => setOnboardingOpen(true)} />
                     )}
-                    {section === "account" && (
-                      <div className="pt-10 md:pt-12">
-                        <AccountPage />
-                      </div>
-                    )}
+                    {section === "account" && <AccountPage />}
                   </div>
                 )}
               </div>
@@ -1027,7 +1045,13 @@ export function Shell() {
         </div>
 
         <Sheet open={navSheet} onOpenChange={setNavSheet}>
-          <SheetContent side="left" showClose={false} className="sidebar-surface gap-0 p-0" aria-describedby={undefined}>
+          <SheetContent
+            side="left"
+            showClose={false}
+            className="sidebar-surface gap-0 p-0"
+            aria-describedby={undefined}
+            onOpenAutoFocus={(e) => e.preventDefault()}
+          >
             <SheetTitle className="sr-only">Workspace</SheetTitle>
             <Sidebar {...sidebarProps} className="w-full" />
           </SheetContent>

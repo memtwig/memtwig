@@ -257,6 +257,10 @@ body {
   min-height: 40vh;
   caret-color: var(--brand-dot);
 }
+/* A parent note shows its sub-notes right below the body, so the empty click area stays short. */
+.note-page-has-children .note-editor .tiptap {
+  min-height: 6rem;
+}
 .note-editor .tiptap > * + * {
   margin-top: 0.75em;
 }
