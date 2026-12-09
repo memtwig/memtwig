@@ -35,7 +35,7 @@ import { cn } from "@/lib/utils";
 const ROW_H = 36;
 const ROW_MID = ROW_H / 2;
 /** Child list offset: puts the connector line under the parent caret's centre. */
-const LINE_X = 14;
+const LINE_X = 15;
 /** Horizontal run of the connector curve before it reaches the child row. */
 const CHILD_INSET = 10;
 /** Gap between the parent row (and its hover box) and the start of the first child's line. */
@@ -168,12 +168,12 @@ export function Sidebar({
               type="button"
               aria-label={isExpanded ? `Collapse ${label}` : `Expand ${label}`}
               onClick={() => tree.toggleNode(node.id)}
-              className="-mx-1 flex size-6 shrink-0 items-center justify-center rounded-xs text-faint transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              className="-mx-1 flex size-[26px] shrink-0 items-center justify-center rounded-xs text-faint transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
             >
               <CaretRight
                 weight="bold"
                 className={cn(
-                  "size-3.5 transition-transform duration-150 motion-reduce:transition-none",
+                  "size-4 transition-transform duration-150 motion-reduce:transition-none",
                   isExpanded && "rotate-90",
                 )}
               />
@@ -193,7 +193,7 @@ export function Sidebar({
             {hasChildren ? null : isAi ? (
               <AgentAvatar agent={note!.source as Exclude<PortalNote["source"], "you">} size="xs" />
             ) : (
-              <FileText aria-hidden="true" className={cn("size-4 shrink-0", active ? "text-foreground/70" : "text-faint")} />
+              <FileText aria-hidden="true" className={cn("size-[18px] shrink-0", active ? "text-foreground/70" : "text-faint")} />
             )}
             <span className={cn("min-w-0 flex-1 truncate", note && !note.title && "text-faint")}>{label}</span>
             {node.id === PROFILE_PATH && label.trim().toLowerCase() !== "profile" && (
@@ -234,7 +234,7 @@ export function Sidebar({
                       }}
                       className="size-6 rounded-xs text-muted-foreground hover:bg-hover hover:text-foreground"
                     >
-                      <Plus className="size-3.5" />
+                      <Plus className="size-4" />
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom">New sub-note</TooltipContent>
@@ -284,7 +284,7 @@ export function Sidebar({
                 onClick={onNewNote}
                 className="text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover"
               >
-                <NotePencil className="size-[18px]" />
+                <NotePencil className="size-5" />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="bottom">
@@ -301,7 +301,7 @@ export function Sidebar({
                   onClick={onCollapse}
                   className="text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover"
                 >
-                  <SidebarSimple className="size-[18px]" />
+                  <SidebarSimple className="size-5" />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">
@@ -317,7 +317,7 @@ export function Sidebar({
         <div className="relative">
           <MagnifyingGlass
             aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint"
+            className="pointer-events-none absolute top-1/2 left-3 size-[17px] -translate-y-1/2 text-faint"
           />
           <Input
             ref={searchRef}
@@ -380,7 +380,7 @@ export function Sidebar({
                 section === key && "nav-pill-active text-foreground",
               )}
             >
-              <Icon className="size-[18px]" />
+              <Icon className="size-5" />
               <span>{text}</span>
             </Button>
           ))}
@@ -403,10 +403,10 @@ export function Sidebar({
                   onClick={() => tree.toggleSpace(space.name)}
                   className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left text-[0.8125rem] font-medium text-muted-foreground transition-colors hover:text-foreground"
                 >
-                  <span className="flex size-4 shrink-0 items-center justify-center text-faint">
+                  <span className="flex size-[18px] shrink-0 items-center justify-center text-faint">
                     <CaretRight
                       weight="bold"
-                      className={cn("size-3 transition-transform duration-150 motion-reduce:transition-none", isOpen && "rotate-90")}
+                      className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", isOpen && "rotate-90")}
                     />
                   </span>
                   <span className="truncate">{space.name}</span>
@@ -422,7 +422,7 @@ export function Sidebar({
                         onClick={() => actions.onNewInSpace(space)}
                         className="size-6 rounded-xs text-muted-foreground hover:bg-hover hover:text-foreground"
                       >
-                        <Plus className="size-3.5" />
+                        <Plus className="size-4" />
                       </Button>
                     </TooltipTrigger>
                     <TooltipContent side="bottom">New note in {space.name}</TooltipContent>
@@ -487,7 +487,7 @@ function RowMenu({
           aria-label={`Actions for ${label}`}
           className="size-6 rounded-xs text-muted-foreground hover:bg-hover hover:text-foreground data-[state=open]:bg-hover data-[state=open]:text-foreground"
         >
-          <DotsThree className="size-4" weight="bold" />
+          <DotsThree className="size-[18px]" weight="bold" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="right" sideOffset={6} className="w-48">

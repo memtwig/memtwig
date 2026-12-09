@@ -149,7 +149,7 @@ export function NotePage({
                         {childAi ? (
                           <AgentAvatar agent={child.note!.source as Exclude<PortalNote["source"], "you">} size="sm" />
                         ) : (
-                          <span className="grid size-8 place-items-center rounded-lg bg-black/[0.05] text-muted-foreground dark:bg-white/[0.06]">
+                          <span className="grid size-8 place-items-center text-muted-foreground">
                             <Icon className="size-[17px]" weight={branch ? "fill" : "regular"} />
                           </span>
                         )}

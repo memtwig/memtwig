@@ -752,7 +752,7 @@ export function Shell() {
         )}
 
         <div className="relative flex min-w-0 flex-1 overflow-hidden md:p-2.5 md:pl-2">
-          <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden md:rounded-[16px] md:border md:border-black/[0.08] md:bg-white/45 md:shadow-[0_14px_40px_-16px_rgb(15_23_42/0.16),inset_0_1px_0_rgb(255_255_255/0.8)] md:backdrop-blur-xl dark:md:border-white/[0.08] dark:md:bg-white/[0.025] dark:md:shadow-[0_20px_50px_-16px_rgb(0_0_0/0.7)]">
+          <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <div
               className={cn(
                 "relative z-10 hidden shrink-0 overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none md:block",
@@ -789,7 +789,7 @@ export function Shell() {
                       size="icon-sm"
                       aria-label="Open menu"
                       onClick={() => setNavSheet(true)}
-                      className={cn(iconBtn, "glass size-10 rounded-lg md:hidden")}
+                      className={cn(iconBtn, "size-10 rounded-lg md:hidden")}
                     >
                       <List className="size-[18px]" />
                     </Button>
@@ -801,7 +801,7 @@ export function Shell() {
                             size="icon-sm"
                             aria-label="Show sidebar"
                             onClick={() => setSidebarOpen(true)}
-                            className={cn(iconBtn, "glass hidden size-10 rounded-lg md:inline-flex")}
+                            className={cn(iconBtn, "hidden size-10 rounded-lg md:inline-flex")}
                           >
                             <SidebarSimple className="size-[18px]" />
                           </Button>
@@ -814,7 +814,7 @@ export function Shell() {
                     {showNote && note && (
                       <nav
                         aria-label="Breadcrumb"
-                        className="glass ml-1 hidden h-10 min-w-0 items-center gap-0.5 rounded-lg px-1 text-[0.875rem] text-muted-foreground md:flex"
+                        className="ml-1 hidden h-10 min-w-0 items-center gap-0.5 rounded-lg px-1 text-[0.875rem] text-muted-foreground md:flex"
                       >
                         <ol className="flex min-w-0 items-center gap-0.5">
                           {breadcrumb.map((crumb) => (
@@ -846,7 +846,7 @@ export function Shell() {
                   {(showNote || section !== "graph") && (
                     <div
                       className={cn(
-                        "glass pointer-events-auto flex items-center gap-0.5 rounded-lg p-1",
+                        "pointer-events-auto flex items-center gap-0.5 rounded-lg p-1",
                         !showNote && "md:hidden",
                       )}
                     >

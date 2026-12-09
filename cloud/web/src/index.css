@@ -772,7 +772,7 @@ body {
 
 /* Sub-note cards under a parent note (knowledge-base grid). */
 .subnote-card {
-  background: color-mix(in oklab, var(--foreground) 2%, transparent);
+  background: transparent;
 }
 .subnote-card:hover {
   background: var(--hover);
