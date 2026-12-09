@@ -395,9 +395,9 @@ export function OnboardingView({
 
   // Shared surface tokens faithful to ref 2 in both dark (#050507) and light (#ffffff)
   const fieldClass =
-    "rounded-lg border border-black/[0.08] bg-[#f4f4f3] text-base text-foreground shadow-none placeholder:text-muted-foreground/70 focus-visible:border-black/25 focus-visible:ring-0 md:text-sm dark:border-white/[0.08] dark:bg-[#16161a] dark:placeholder:text-white/35 dark:focus-visible:border-white/25";
+    "rounded-lg border border-border bg-[#f4f4f3] text-base text-foreground shadow-none placeholder:text-muted-foreground/70 focus-visible:border-black/25 focus-visible:ring-0 md:text-sm dark:bg-[#16161a] dark:placeholder:text-white/35 dark:focus-visible:border-white/25";
   const tileBtnClass =
-    "h-11 rounded-lg border border-black/[0.1] bg-transparent text-[0.875rem] font-normal text-foreground hover:bg-black/[0.03] dark:border-white/[0.12] dark:bg-transparent dark:text-white/90 dark:hover:bg-white/[0.05]";
+    "h-11 rounded-lg border border-input bg-transparent text-[0.875rem] font-normal text-foreground hover:bg-black/[0.03] dark:bg-transparent dark:text-white/90 dark:hover:bg-white/[0.05]";
   const primaryCtaClass =
     "h-11 w-full rounded-lg bg-[#111114] text-[0.9375rem] font-medium text-white shadow-none hover:bg-[#222228] dark:bg-white dark:text-[#09090b] dark:hover:bg-white/90";
 
@@ -574,7 +574,7 @@ export function OnboardingView({
                 <div
                   role="tablist"
                   aria-label="How to seed your memory"
-                  className="grid grid-cols-2 gap-1 rounded-lg border border-black/[0.08] bg-[#f4f4f3] p-1 dark:border-white/[0.08] dark:bg-[#16161a]"
+                  className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-[#f4f4f3] p-1 dark:bg-[#16161a]"
                 >
                   {(
                     [
@@ -620,7 +620,7 @@ export function OnboardingView({
                           <span>{copiedKey === "extract" ? "Copied" : "Copy prompt"}</span>
                         </Button>
                       </div>
-                      <p className="line-clamp-2 rounded-lg border border-black/[0.08] bg-[#f4f4f3] px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground dark:border-white/[0.08] dark:bg-[#16161a]">
+                      <p className="line-clamp-2 rounded-lg border border-border bg-[#f4f4f3] px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground dark:bg-[#16161a]">
                         {extractPrompt ?? "Loading prompt…"}
                       </p>
                       <p className="text-xs text-muted-foreground">
@@ -955,7 +955,7 @@ export function OnboardingView({
                           "h-11 justify-start gap-2.5 rounded-lg border px-3.5 text-[0.875rem] font-normal transition-colors",
                           selected
                             ? "border-brand/60 bg-brand/[0.08] font-medium text-foreground hover:bg-brand/[0.1] dark:border-brand/50 dark:bg-brand/[0.12] dark:text-white dark:hover:bg-brand/[0.16]"
-                            : "border-black/[0.1] bg-transparent text-muted-foreground hover:bg-black/[0.03] hover:text-foreground dark:border-white/[0.12] dark:text-white/75 dark:hover:bg-white/[0.05] dark:hover:text-white",
+                            : "border-input bg-transparent text-muted-foreground hover:bg-black/[0.03] hover:text-foreground dark:text-white/75 dark:hover:bg-white/[0.05] dark:hover:text-white",
                         )}
                       >
                         <ServiceIcon id={c.id} className="size-4 shrink-0" />
@@ -982,7 +982,7 @@ export function OnboardingView({
                       <span>{copiedKey === "endpoint" ? "Copied" : activeClient.copyLabel}</span>
                     </Button>
                   </div>
-                  <code className="block overflow-x-auto rounded-lg border border-black/[0.08] bg-[#f4f4f3] px-3.5 py-3 font-mono text-[0.8125rem] text-foreground dark:border-white/[0.08] dark:bg-[#16161a]">
+                  <code className="block overflow-x-auto rounded-lg border border-border bg-[#f4f4f3] px-3.5 py-3 font-mono text-[0.8125rem] text-foreground dark:bg-[#16161a]">
                     {activeClient.value}
                   </code>
                   <p className="text-xs text-muted-foreground">{activeClient.where}</p>
@@ -998,7 +998,7 @@ export function OnboardingView({
                     </a>
                   )}
                   {activeClient.permissionsTip && (
-                    <p className="rounded-md border border-black/[0.08] px-3 py-2 text-xs leading-relaxed text-foreground/85 dark:border-white/[0.08]">
+                    <p className="rounded-md border border-border px-3 py-2 text-xs leading-relaxed text-foreground/85">
                       {activeClient.permissionsTip}
                     </p>
                   )}
@@ -1060,7 +1060,7 @@ export function OnboardingView({
                   </p>
                   <details className="text-xs text-muted-foreground">
                     <summary className="cursor-pointer select-none hover:text-foreground">See the text</summary>
-                    <pre className="mt-2 max-h-44 overflow-auto rounded-lg border border-black/[0.08] bg-[#f4f4f3] px-3.5 py-3 font-mono text-[0.75rem] leading-relaxed whitespace-pre-wrap text-foreground dark:border-white/[0.08] dark:bg-[#16161a]">
+                    <pre className="mt-2 max-h-44 overflow-auto rounded-lg border border-border bg-[#f4f4f3] px-3.5 py-3 font-mono text-[0.75rem] leading-relaxed whitespace-pre-wrap text-foreground dark:bg-[#16161a]">
                       {APP_INSTRUCTIONS}
                     </pre>
                   </details>
@@ -1072,7 +1072,7 @@ export function OnboardingView({
                     "flex items-center justify-between gap-3 rounded-lg border px-3.5 py-3 text-xs transition-colors",
                     liveConnected
                       ? "border-brand/35 bg-brand/[0.08] text-foreground dark:border-brand/35 dark:bg-brand/[0.1]"
-                      : "border-black/[0.08] bg-[#f4f4f3] text-muted-foreground dark:border-white/[0.08] dark:bg-[#16161a]",
+                      : "border-border bg-[#f4f4f3] text-muted-foreground dark:bg-[#16161a]",
                   )}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -1135,7 +1135,7 @@ export function OnboardingView({
                 </div>
 
                 {/* Prompt box */}
-                <div className="space-y-3 rounded-lg border border-black/[0.08] bg-[#f4f4f3] p-4 dark:border-white/[0.08] dark:bg-[#16161a]">
+                <div className="space-y-3 rounded-lg border border-border bg-[#f4f4f3] p-4 dark:bg-[#16161a]">
                   <p className="text-[0.875rem] leading-relaxed text-foreground">&ldquo;{effectiveSamplePrompt}&rdquo;</p>
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
@@ -1165,7 +1165,7 @@ export function OnboardingView({
                 </div>
 
                 {/* Live note reaction card */}
-                <div className="rounded-lg border border-black/[0.08] bg-[#f4f4f3] p-4 dark:border-white/[0.08] dark:bg-[#16161a]">
+                <div className="rounded-lg border border-border bg-[#f4f4f3] p-4 dark:bg-[#16161a]">
                   <div className="flex items-center justify-between gap-2 pb-3 text-xs">
                     <span className="font-medium text-foreground">Live sync</span>
                     <span className="inline-flex items-center gap-1.5 text-muted-foreground">
@@ -1225,7 +1225,7 @@ export function OnboardingView({
 
 function MagicPromptCard({ prompt, copied, onCopy }: { prompt: string; copied: boolean; onCopy: () => void }) {
   return (
-    <div className="space-y-2 rounded-md border border-black/[0.08] bg-white p-3 dark:border-white/[0.1] dark:bg-[#0c0c0f]">
+    <div className="space-y-2 rounded-md border border-border bg-white p-3 dark:bg-[#0c0c0f]">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-foreground">Magic test prompt</span>
         <Button
