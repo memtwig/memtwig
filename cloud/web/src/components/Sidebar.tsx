@@ -40,7 +40,9 @@ const LINE_X = 15;
 const CHILD_INSET = 10;
 /** Gap between the parent row (and its hover box) and the start of the first child's line. */
 const FIRST_GAP = 3;
-const CURVE_R = 7;
+const CURVE_R = 5;
+/** Space left between the connector tip and the child row, so it never touches a hover or active box. */
+const TIP_GAP = 3;
 
 export type SidebarActions = {
   onNewChild: (node: TreeNode) => void;
@@ -148,7 +150,7 @@ export function Sidebar({
               className="pointer-events-none absolute top-0 left-0 overflow-visible"
             >
               <path
-                d={`M 0.5 ${isLast ? lineTop : curveY - CURVE_R} L 0.5 ${curveY - CURVE_R} Q 0.5 ${curveY - 0.5} ${CURVE_R + 0.5} ${curveY - 0.5} L ${CHILD_INSET} ${curveY - 0.5}`}
+                d={`M 0.5 ${isLast ? lineTop : curveY - CURVE_R} L 0.5 ${curveY - CURVE_R} Q 0.5 ${curveY - 0.5} ${CURVE_R + 0.5} ${curveY - 0.5} L ${CHILD_INSET - TIP_GAP} ${curveY - 0.5}`}
                 stroke="var(--tree-line)"
                 strokeWidth="1"
               />

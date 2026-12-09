@@ -517,11 +517,11 @@ body {
 .nav-pill-active {
   /* Flat fill + one even 1px ring: no top rim, no horizontal fade, so all four edges read the same. */
   background: rgb(255 255 255 / 0.85);
-  box-shadow: 0 0 0 1px rgb(23 25 24 / 0.08);
+  box-shadow: 0 0 0 0.5px rgb(23 25 24 / 0.1);
 }
 .dark .nav-pill-active {
   background: rgb(214 140 69 / 0.12);
-  box-shadow: 0 0 0 1px rgb(232 169 98 / 0.2);
+  box-shadow: 0 0 0 0.5px rgb(232 169 98 / 0.22);
 }
 
 /* Dawn amber radial atmosphere for the Graph canvas (ref 10) */
