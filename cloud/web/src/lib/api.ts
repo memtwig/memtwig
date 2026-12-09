@@ -282,6 +282,12 @@ export const api = {
   notes: () => request<{ notes: NoteSummary[] }>("GET", "/api/v1/notes"),
   note: (path: string) => request<Note>("GET", `/api/v1/note?path=${encodeURIComponent(path)}`),
   saveNote: (path: string, content: string) => request<Note>("PUT", "/api/v1/note", { path, content }),
+  moveNote: (from: string, to: string) =>
+    request<{ from: string; path: string; moved: Record<string, string>; links_updated: number }>(
+      "POST",
+      "/api/v1/note/move",
+      { from, to },
+    ),
   deleteNote: (path: string) =>
     request<{ status: string; path: string }>("DELETE", `/api/v1/note?path=${encodeURIComponent(path)}`),
   search: (q: string, n = 20) =>

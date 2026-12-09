@@ -52,6 +52,8 @@ export type SidebarActions = {
   onNewChild: (node: TreeNode) => void;
   onRename: (node: TreeNode) => void;
   onDelete: (node: TreeNode) => void;
+  /** Re-parent a note (with its sub-notes) under `target`. */
+  onMove: (path: string, target: TreeNode) => void;
   onNewInSpace: (space: TreeSpace) => void;
 };
 
@@ -121,6 +123,17 @@ export function Sidebar({
 
   const inContext = notes.filter((n) => n.inAiContext).length;
 
+  // Drag a note onto another note or folder to nest it there.
+  const [dragPath, setDragPath] = React.useState<string | null>(null);
+  const [dropId, setDropId] = React.useState<string | null>(null);
+  const canDropOn = (target: TreeNode) => {
+    if (!dragPath || readOnly) return false;
+    if (target.note && target.note.source !== "you") return false;
+    const stem = dragPath.replace(/\.md$/, "");
+    const currentDir = dragPath.includes("/") ? dragPath.slice(0, dragPath.lastIndexOf("/")) : "";
+    return target.id !== dragPath && target.dir !== stem && !target.dir.startsWith(`${stem}/`) && target.dir !== currentDir;
+  };
+
   function renderNode(node: TreeNode, depth: number, isFirst: boolean, isLast: boolean) {
     const note = node.note;
     const hasChildren = node.children.length > 0;
@@ -129,6 +142,8 @@ export function Sidebar({
     const isAi = note !== null && note.source !== "you";
     const canAddChild = !readOnly && !isAi;
     const canEdit = !readOnly && note !== null;
+    const draggable = canEdit && !isAi && note !== null && note.path !== PROFILE_PATH && !isSearching;
+    const isDropTarget = dropId === node.id;
     const label = note ? note.title || "Untitled" : node.label;
 
     const lineTop = isFirst ? FIRST_GAP : 0;
@@ -163,9 +178,38 @@ export function Sidebar({
         )}
 
         <div
+          draggable={draggable}
+          onDragStart={(e) => {
+            if (!note) return;
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", note.path);
+            setDragPath(note.path);
+          }}
+          onDragEnd={() => {
+            setDragPath(null);
+            setDropId(null);
+          }}
+          onDragOver={(e) => {
+            if (!canDropOn(node)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            if (dropId !== node.id) setDropId(node.id);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropId((id) => (id === node.id ? null : id));
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            const from = dragPath;
+            setDragPath(null);
+            setDropId(null);
+            if (from && canDropOn(node)) actions.onMove(from, node);
+          }}
           className={cn(
             "group/row relative flex items-center gap-2 rounded-md pr-1 pl-1.5 text-[0.875rem] transition-colors",
             active ? "nav-pill-active text-foreground" : "text-foreground/85 hover:bg-hover hover:text-foreground",
+            isDropTarget && "drop-target",
+            dragPath === note?.path && "opacity-50",
           )}
           style={{ height: ROW_H }}
         >

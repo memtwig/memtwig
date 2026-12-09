@@ -21,6 +21,8 @@ import {
   ancestorIds,
   buildNoteTree,
   childPathFor,
+  movePathFor,
+  renamePathFor,
   firstNoteIn,
   humanFolder,
   indexTree,
@@ -440,12 +442,55 @@ export function Shell() {
     [readOnly, pathSet, reloadNotes, openNote],
   );
 
+  /** Writes a pending debounced save now, so a move never races with a late write to the old path. */
+  async function flushSave(path: string) {
+    const timer = saveTimers.current[path];
+    const cached = loadedMap[path];
+    if (timer === undefined || !cached?.loaded) return;
+    window.clearTimeout(timer);
+    delete saveTimers.current[path];
+    await api.saveNote(path, toMarkdown(cached.title, cached.content, cached.metaHeader));
+    setSync((s) => ({ ...s, [path]: "synced" }));
+  }
+
+  /** Moves a note (and its sub-notes folder) on the server, then re-keys local state. */
+  async function moveNoteTo(from: string, to: string) {
+    if (from === to) return;
+    const own = `${stemOf(from)}/`;
+    await Promise.all(
+      Object.keys(saveTimers.current)
+        .filter((p) => p === from || p.startsWith(own))
+        .map((p) => flushSave(p)),
+    );
+    const res = await api.moveNote(from, to);
+    const moved = res.moved ?? { [from]: to };
+    // Reload first: until the list has the new paths, the old entries must stay cached or the
+    // active note would be refetched at a path that no longer exists.
+    await reloadNotes();
+    const nextActive = activePath ? moved[activePath] : undefined;
+    if (nextActive) openNote(nextActive);
+    setLoadedMap((prev) => {
+      // Rewritten links may touch any note: refetch everything. Otherwise just follow the new paths.
+      if (res.links_updated > 0) return {};
+      const next: Record<string, LoadedNoteData> = {};
+      for (const [k, v] of Object.entries(prev)) next[moved[k] ?? k] = v;
+      return next;
+    });
+    setSync((prev) => {
+      const next = { ...prev };
+      for (const k of Object.keys(moved)) delete next[k];
+      return next;
+    });
+    expandNodes(ancestorIds(res.path, new Set([...pathSet].map((p) => moved[p] ?? p))));
+  }
+
   async function renameNote(path: string, title: string) {
     if (readOnly) return;
     try {
       const cached = loadedMap[path];
       if (cached?.loaded) {
         window.clearTimeout(saveTimers.current[path]);
+        delete saveTimers.current[path];
         setLoadedMap((prev) => ({ ...prev, [path]: { ...cached, title } }));
         await api.saveNote(path, toMarkdown(title, cached.content, cached.metaHeader));
         setSync((s) => ({ ...s, [path]: "synced" }));
@@ -453,7 +498,23 @@ export function Shell() {
         const full = await api.note(path);
         await api.saveNote(path, replaceMarkdownTitle(full.content, title));
       }
-      await reloadNotes();
+      // The profile keeps its canonical path; every other note follows its title.
+      const to = path === PROFILE_PATH ? path : renamePathFor(path, title, pathSet);
+      if (to !== path) await moveNoteTo(path, to);
+      else await reloadNotes();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
+
+  async function dropNote(path: string, target: TreeNode) {
+    if (readOnly) return;
+    const to = movePathFor(path, target.dir, pathSet);
+    if (to === path) return;
+    try {
+      await moveNoteTo(path, to);
+      expandNodes([target.id]);
+      toast("Note moved");
     } catch (err) {
       toast.error(errorMessage(err));
     }
@@ -655,6 +716,7 @@ export function Shell() {
       onDelete: (node: TreeNode) => {
         if (node.note) requestDelete(node.note.path);
       },
+      onMove: (path: string, target: TreeNode) => void dropNote(path, target),
       onNewInSpace: (space: { name: string }) => {
         void newNote("blank", { folder: space.name });
         setNavSheet(false);
@@ -1067,7 +1129,13 @@ export function Shell() {
 
         <NoteNameDialog
           request={nameRequest}
-          previewPath={(title) => (nameRequest?.mode === "child" ? childPathFor(nameRequest.dir, title, pathSet) : "")}
+          previewPath={(title) =>
+            nameRequest?.mode === "child"
+              ? childPathFor(nameRequest.dir, title, pathSet)
+              : nameRequest?.mode === "rename" && nameRequest.path !== PROFILE_PATH
+                ? renamePathFor(nameRequest.path, title, pathSet)
+                : ""
+          }
           onClose={() => setNameRequest(null)}
           onSubmit={async (title) => {
             const req = nameRequest;

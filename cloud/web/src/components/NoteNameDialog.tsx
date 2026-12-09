@@ -56,7 +56,9 @@ export function NoteNameDialog({
             <DialogDescription>
               {request?.mode === "child"
                 ? `Inside ${request.parentLabel}`
-                : "Changes the title. The file path stays the same."}
+                : previewPath(value.trim() || "untitled") && previewPath(value.trim() || "untitled") !== request?.path
+                  ? "Changes the title and renames the file. Links to it are updated."
+                  : "Changes the title."}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-2">
@@ -68,7 +70,7 @@ export function NoteNameDialog({
               aria-label="Title"
               className="h-10 text-[0.9375rem] md:text-[0.9375rem]"
             />
-            {isChild && (
+            {previewPath(title || "untitled") && (
               <p className="truncate font-mono text-[0.75rem] text-faint">{previewPath(title || "untitled")}</p>
             )}
           </div>

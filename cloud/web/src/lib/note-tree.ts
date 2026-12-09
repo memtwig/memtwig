@@ -205,6 +205,32 @@ export function childPathFor(dir: string, title: string, existing: ReadonlySet<s
   return `${stem}.md`;
 }
 
+/** `existing` without `path` and the notes inside its own sub-notes folder. */
+function withoutSubtree(path: string, existing: ReadonlySet<string>): Set<string> {
+  const own = `${stemOf(path)}/`;
+  return new Set([...existing].filter((p) => p !== path && !p.startsWith(own)));
+}
+
+/** File path a note gets when its title changes: same folder, slug of the title. */
+export function renamePathFor(path: string, title: string, existing: ReadonlySet<string>): string {
+  const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const slug = slugify(title) || "untitled";
+  if (`${dir ? `${dir}/` : ""}${slug}.md` === path) return path;
+  return childPathFor(dir, title, withoutSubtree(path, existing));
+}
+
+/** File path a note gets when it is dropped into folder `dir`, keeping its file name. */
+export function movePathFor(path: string, dir: string, existing: ReadonlySet<string>): string {
+  const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+  const target = `${dir ? `${dir}/` : ""}${name}.md`;
+  if (target === path) return path;
+  const others = withoutSubtree(path, existing);
+  const taken = (stem: string) => others.has(`${stem}.md`) || [...others].some((p) => p.startsWith(`${stem}/`));
+  let stem = `${dir ? `${dir}/` : ""}${name}`;
+  for (let i = 2; taken(stem); i++) stem = `${dir ? `${dir}/` : ""}${name}-${i}`;
+  return `${stem}.md`;
+}
+
 const EXPANDED_KEY = "memtwig-sidebar:expanded";
 const COLLAPSED_SPACES_KEY = "memtwig-sidebar:collapsed-spaces";
 
