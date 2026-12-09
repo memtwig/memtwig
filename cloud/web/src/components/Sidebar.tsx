@@ -36,8 +36,8 @@ const ROW_MID = ROW_H / 2;
 const LINE_X = 14;
 /** Horizontal run of the connector curve before it reaches the child row. */
 const CHILD_INSET = 10;
-/** How far the first child's line reaches up towards the parent caret. */
-const FIRST_REACH = 5;
+/** Gap between the parent row (and its hover box) and the start of the first child's line. */
+const FIRST_GAP = 3;
 const CURVE_R = 7;
 
 export type SidebarActions = {
@@ -123,8 +123,8 @@ export function Sidebar({
     const canEdit = !readOnly && note !== null;
     const label = note ? note.title || "Untitled" : node.label;
 
-    const off = isFirst ? FIRST_REACH : 0;
-    const curveY = ROW_MID + off;
+    const lineTop = isFirst ? FIRST_GAP : 0;
+    const curveY = ROW_MID;
 
     return (
       <li key={node.id} role="treeitem" aria-expanded={hasChildren ? isExpanded : undefined} className="relative" style={depth > 0 ? { paddingLeft: CHILD_INSET } : undefined}>
@@ -134,7 +134,7 @@ export function Sidebar({
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute bottom-0 left-0 w-px bg-[var(--tree-line)]"
-                style={{ top: -off }}
+                style={{ top: lineTop }}
               />
             )}
             <svg
@@ -143,11 +143,10 @@ export function Sidebar({
               height={curveY + 1}
               viewBox={`0 0 ${CHILD_INSET} ${curveY + 1}`}
               fill="none"
-              className="pointer-events-none absolute left-0 overflow-visible"
-              style={{ top: -off }}
+              className="pointer-events-none absolute top-0 left-0 overflow-visible"
             >
               <path
-                d={`M 0.5 ${isLast ? 0 : curveY - CURVE_R} L 0.5 ${curveY - CURVE_R} Q 0.5 ${curveY - 0.5} ${CURVE_R + 0.5} ${curveY - 0.5} L ${CHILD_INSET} ${curveY - 0.5}`}
+                d={`M 0.5 ${isLast ? lineTop : curveY - CURVE_R} L 0.5 ${curveY - CURVE_R} Q 0.5 ${curveY - 0.5} ${CURVE_R + 0.5} ${curveY - 0.5} L ${CHILD_INSET} ${curveY - 0.5}`}
                 stroke="var(--tree-line)"
                 strokeWidth="1"
               />
