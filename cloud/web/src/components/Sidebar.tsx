@@ -3,8 +3,6 @@ import {
   CaretRight,
   DotsThree,
   FileText,
-  Folder,
-  FolderOpen,
   Graph,
   MagnifyingGlass,
   NotePencil,
@@ -159,7 +157,7 @@ export function Sidebar({
 
         <div
           className={cn(
-            "group/row relative flex items-center gap-1 rounded-md pr-1 pl-1 text-[0.875rem] transition-colors",
+            "group/row relative flex items-center gap-2 rounded-md pr-1 pl-1.5 text-[0.875rem] transition-colors",
             active ? "nav-pill-active text-foreground" : "text-foreground/85 hover:bg-hover hover:text-foreground",
           )}
           style={{ height: ROW_H }}
@@ -169,19 +167,17 @@ export function Sidebar({
               type="button"
               aria-label={isExpanded ? `Collapse ${label}` : `Expand ${label}`}
               onClick={() => tree.toggleNode(node.id)}
-              className="flex size-5 shrink-0 items-center justify-center rounded-xs text-faint transition-colors hover:bg-hover hover:text-foreground"
+              className="-mx-1 flex size-6 shrink-0 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
             >
               <CaretRight
                 weight="bold"
                 className={cn(
-                  "size-3 transition-transform duration-150 motion-reduce:transition-none",
+                  "size-3.5 transition-transform duration-150 motion-reduce:transition-none",
                   isExpanded && "rotate-90",
                 )}
               />
             </button>
-          ) : (
-            <span aria-hidden="true" className="size-5 shrink-0" />
-          )}
+          ) : null}
 
           <button
             type="button"
@@ -192,14 +188,9 @@ export function Sidebar({
             }}
             className="flex h-full min-w-0 flex-1 items-center gap-2 text-left outline-none focus-visible:underline"
           >
-            {isAi ? (
+            {/* Branches lead with their caret; leaves lead with their icon, so labels line up. */}
+            {hasChildren ? null : isAi ? (
               <AgentAvatar agent={note!.source as Exclude<PortalNote["source"], "you">} size="xs" />
-            ) : !note ? (
-              isExpanded ? (
-                <FolderOpen aria-hidden="true" className="size-4 shrink-0 text-faint" />
-              ) : (
-                <Folder aria-hidden="true" className="size-4 shrink-0 text-faint" />
-              )
             ) : (
               <FileText aria-hidden="true" className={cn("size-4 shrink-0", active ? "text-foreground/70" : "text-faint")} />
             )}
@@ -404,14 +395,14 @@ export function Sidebar({
           const isAiSpace = space.name === "AI memory";
           return (
             <section key={space.name} aria-label={space.name} className="pt-4 first:pt-1.5">
-              <div className="flex h-8 items-center gap-1 pr-1 pl-1">
+              <div className="flex h-8 items-center gap-1 pr-1 pl-1.5">
                 <button
                   type="button"
                   aria-expanded={isOpen}
                   onClick={() => tree.toggleSpace(space.name)}
-                  className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-md text-left text-[0.8125rem] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                  className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left text-[0.8125rem] font-medium text-muted-foreground transition-colors hover:text-foreground"
                 >
-                  <span className="flex size-5 shrink-0 items-center justify-center text-faint">
+                  <span className="flex size-4 shrink-0 items-center justify-center text-faint">
                     <CaretRight
                       weight="bold"
                       className={cn("size-3 transition-transform duration-150 motion-reduce:transition-none", isOpen && "rotate-90")}
