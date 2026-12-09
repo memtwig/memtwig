@@ -427,3 +427,21 @@ export function applyProposal(html: string, proposal: AiProposal): { html: strin
 
   return { html: body.innerHTML, touched };
 }
+
+/** Replaces the note's `# Title` line in raw Markdown (after optional frontmatter), or inserts one. */
+export function replaceMarkdownTitle(raw: string, title: string): string {
+  const lines = raw.replace(/\r\n/g, "\n").split("\n");
+  let idx = 0;
+  while (idx < lines.length && lines[idx].trim() === "") idx++;
+  if (idx < lines.length && lines[idx].trim() === "---") {
+    const end = lines.indexOf("---", idx + 1);
+    if (end > idx) {
+      idx = end + 1;
+      while (idx < lines.length && lines[idx].trim() === "") idx++;
+    }
+  }
+  const heading = `# ${title.replace(/\n/g, " ").trim()}`;
+  if (idx < lines.length && lines[idx].startsWith("# ")) lines[idx] = heading;
+  else lines.splice(idx, 0, heading, "");
+  return lines.join("\n");
+}

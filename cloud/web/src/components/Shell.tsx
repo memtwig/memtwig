@@ -1,9 +1,22 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { DotsThree, List, Moon, NotePencil, SidebarSimple, Sun } from "@phosphor-icons/react";
+import { CaretRight, DotsThree, List, Moon, NotePencil, Plus, SidebarSimple, Sun } from "@phosphor-icons/react";
 import { api, errorMessage, type Graph, type NoteSummary } from "@/lib/api";
 import { formatDay } from "@/lib/format";
-import { applyProposal, parseStoredMarkdown, toMarkdown } from "@/lib/note-utils";
+import {
+  ancestorIds,
+  buildNoteTree,
+  childPathFor,
+  firstNoteIn,
+  humanFolder,
+  indexTree,
+  parentIdFor,
+  PROFILE_PATH,
+  stemOf,
+  useTreeState,
+  type TreeNode,
+} from "@/lib/note-tree";
+import { applyProposal, parseStoredMarkdown, replaceMarkdownTitle, toMarkdown } from "@/lib/note-utils";
 import { AGENTS, MEETING_TEMPLATE_HTML, type PortalNote } from "@/lib/portal-types";
 import { navigate, useLocation, type Section } from "@/lib/router";
 import { useTheme } from "@/lib/theme";
@@ -11,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace";
 import { AppRail } from "@/components/AppRail";
 import { ContextPanel, type SyncState } from "@/components/ContextPanel";
+import { NoteNameDialog, type NoteNameRequest } from "@/components/NoteNameDialog";
 import { NotePage } from "@/components/NotePage";
 import type { NoteEditorHandle } from "@/components/NoteEditor";
 import {
@@ -48,20 +62,6 @@ const GraphView = React.lazy(() => import("@/components/GraphView").then((m) => 
 
 const isWide = () => window.matchMedia("(min-width: 1280px)").matches;
 const isDesktop = () => window.matchMedia("(min-width: 768px)").matches;
-
-function humanFolder(raw: string): string {
-  const f = raw.trim().replace(/^\/+|\/+$/g, "");
-  if (!f) return "Work";
-  const top = f.split("/")[0].toLowerCase();
-  if (top === "work" || top === "projects" || top === "meetings" || top === "clients" || top === "progetti" || top === "clienti") {
-    return "Work";
-  }
-  if (top === "personal" || top === "personale" || top === "persona") return "Personal";
-  if (top === "memory" || top === "decisions" || top === "ai-memory") return "AI memory";
-  return top.charAt(0).toUpperCase() + top.slice(1);
-}
-
-const PROFILE_PATH = "persona/profile.md";
 
 function buildProfileSeed(name: string, focus: string): string {
   const day = todayStamp();
@@ -145,8 +145,11 @@ export function Shell() {
   const [railOpen, setRailOpen] = React.useState(false);
   const [navSheet, setNavSheet] = React.useState(false);
   const [contextSheet, setContextSheet] = React.useState(false);
-  const [confirmDelete, setConfirmDelete] = React.useState(false);
-  const [scrolled, setScrolled] = React.useState(false);
+  const [deleteTarget, setDeleteTarget] = React.useState<{ path: string; title: string; children: number } | null>(
+    null,
+  );
+  const [nameRequest, setNameRequest] = React.useState<NoteNameRequest | null>(null);
+  const treeState = useTreeState();
   const [lifted, setLifted] = React.useState(false);
 
   const editorRef = React.useRef<NoteEditorHandle | null>(null);
@@ -193,6 +196,8 @@ export function Shell() {
 
   const rawSummaries: NoteSummary[] = notesState.status === "ready" ? notesState.notes : [];
 
+  const pathSet = React.useMemo(() => new Set(rawSummaries.map((s) => s.path)), [rawSummaries]);
+
   const portalNotes: PortalNote[] = React.useMemo(() => {
     return rawSummaries.map((s) => {
       const cached = loadedMap[s.path];
@@ -201,6 +206,7 @@ export function Shell() {
       return {
         path: s.path,
         folder,
+        parentPath: parentIdFor(s.path, pathSet),
         title: cached ? cached.title : s.title || s.path.replace(/\.md$/, ""),
         updatedLabel: s.updated ? formatDay(s.updated) : "",
         updatedOrder: Number.isFinite(ts) ? ts : 0,
@@ -214,7 +220,24 @@ export function Shell() {
         excerpt: s.excerpt,
       };
     });
-  }, [rawSummaries, loadedMap, linksByPath]);
+  }, [rawSummaries, loadedMap, linksByPath, pathSet]);
+
+  const spaces = React.useMemo(() => buildNoteTree(portalNotes), [portalNotes]);
+  const nodeIndex = React.useMemo(() => indexTree(spaces), [spaces]);
+
+  // First visit: open the top level of every space so the tree is visible straight away.
+  const { fresh: treeFresh, expandNodes } = treeState;
+  const seededTree = React.useRef(false);
+  React.useEffect(() => {
+    if (seededTree.current || !treeFresh || spaces.length === 0) return;
+    seededTree.current = true;
+    expandNodes(spaces.flatMap((s) => s.roots.filter((r) => r.children.length > 0).map((r) => r.id)));
+  }, [treeFresh, spaces, expandNodes]);
+
+  // Reveal the open note: expand every ancestor in the sidebar.
+  React.useEffect(() => {
+    if (activePath) expandNodes(ancestorIds(activePath, pathSet));
+  }, [activePath, pathSet, expandNodes]);
 
   // Pick first note when vault loads and nothing is selected
   React.useEffect(() => {
@@ -378,9 +401,70 @@ export function Shell() {
     }
   }, [activePath, section]);
 
+  /** Creates `<dir>/<slug>.md` as a child of the note `<dir>.md` (or of the folder `<dir>/`) and opens it. */
+  const createChild = React.useCallback(
+    async (dir: string, title: string) => {
+      if (readOnly) return;
+      const path = childPathFor(dir, title, pathSet);
+      try {
+        await api.saveNote(path, toMarkdown(title, ""));
+        setLoadedMap((prev) => ({
+          ...prev,
+          [path]: { title, content: "", metaHeader: "", loaded: true, inAiContext: true },
+        }));
+        await reloadNotes();
+        openNote(path);
+        requestAnimationFrame(() => editorRef.current?.focusStart());
+      } catch (err) {
+        toast.error(errorMessage(err));
+      }
+    },
+    [readOnly, pathSet, reloadNotes, openNote],
+  );
+
+  async function renameNote(path: string, title: string) {
+    if (readOnly) return;
+    try {
+      const cached = loadedMap[path];
+      if (cached?.loaded) {
+        window.clearTimeout(saveTimers.current[path]);
+        setLoadedMap((prev) => ({ ...prev, [path]: { ...cached, title } }));
+        await api.saveNote(path, toMarkdown(title, cached.content, cached.metaHeader));
+        setSync((s) => ({ ...s, [path]: "synced" }));
+      } else {
+        const full = await api.note(path);
+        await api.saveNote(path, replaceMarkdownTitle(full.content, title));
+      }
+      await reloadNotes();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
+
+  function requestNewChild(node: TreeNode) {
+    setNameRequest({ mode: "child", dir: node.dir, parentLabel: node.note ? node.note.title || "Untitled" : node.label });
+  }
+
+  function requestDelete(path: string) {
+    const target = portalNotes.find((n) => n.path === path);
+    if (!target) return;
+    setDeleteTarget({ path, title: target.title, children: nodeIndex.get(path)?.descendants ?? 0 });
+  }
+
+  /** Opens a tree node: a note directly, a virtual folder through its first note. */
+  function openNode(node: TreeNode) {
+    if (node.note) {
+      openNote(node.note.path);
+      return;
+    }
+    treeState.expandNodes([...ancestorIds(`${node.dir}.md`, pathSet), node.id]);
+    const first = firstNoteIn(node);
+    if (first) openNote(first.path);
+  }
+
   async function deleteNote() {
-    if (!note || readOnly) return;
-    const removedPath = note.path;
+    if (!deleteTarget || readOnly) return;
+    const removedPath = deleteTarget.path;
     try {
       await api.deleteNote(removedPath);
       setLoadedMap((prev) => {
@@ -388,8 +472,12 @@ export function Shell() {
         delete copy[removedPath];
         return copy;
       });
-      setConfirmDelete(false);
+      setDeleteTarget(null);
       toast("Note deleted");
+      if (removedPath === note?.path) {
+        const parent = parentIdFor(removedPath, pathSet);
+        if (parent && pathSet.has(parent)) openNote(parent);
+      }
       await reloadNotes();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -465,7 +553,6 @@ export function Shell() {
     const el = scrollerRef.current;
     if (!el) return;
     const onScroll = () => {
-      setScrolled(el.scrollTop > 230);
       setLifted(el.scrollTop > 12);
     };
     onScroll();
@@ -537,12 +624,28 @@ export function Shell() {
 
   const sidebarProps = {
     notes: portalNotes,
+    spaces,
+    tree: treeState,
+    actions: {
+      onNewChild: (node: TreeNode) => {
+        setNavSheet(false);
+        requestNewChild(node);
+      },
+      onRename: (node: TreeNode) => {
+        if (node.note) setNameRequest({ mode: "rename", path: node.note.path, title: node.note.title });
+      },
+      onDelete: (node: TreeNode) => {
+        if (node.note) requestDelete(node.note.path);
+      },
+      onNewInSpace: (space: { name: string }) => {
+        void newNote("blank", { folder: space.name });
+        setNavSheet(false);
+      },
+    },
     activePath: note?.path ?? null,
     section,
     query,
     searchOpen,
-    pendingCount,
-    connectedCount: 0,
     userName,
     userEmail: me.user.email,
     readOnly,
@@ -559,13 +662,24 @@ export function Shell() {
     onQuery: setQuery,
     onOpenNote: openNote,
     onSection: setSection,
-    onNewNote: (t: "blank" | "meeting", opts?: { parentPath?: string; folder?: string }) => {
-      void newNote(t, opts);
+    onNewNote: () => {
+      void newNote("blank");
       setNavSheet(false);
     },
   };
 
   const showNote = section === "notes" && Boolean(note);
+  const noteNode = note ? nodeIndex.get(note.path) : undefined;
+  // Full path for the header: space, then every ancestor that is shown in the tree, then the note.
+  const breadcrumb: { id: string; label: string; node?: TreeNode }[] = note
+    ? [
+        { id: `space:${note.folder}`, label: note.folder },
+        ...ancestorIds(note.path, pathSet).flatMap((id) => {
+          const n = nodeIndex.get(id);
+          return n ? [{ id, label: n.note ? n.note.title || "Untitled" : n.label, node: n }] : [];
+        }),
+      ]
+    : [];
   const contextPanel = showNote && note ? (
     <ContextPanel
       note={note}
@@ -624,14 +738,14 @@ export function Shell() {
             <div
               className={cn(
                 "relative z-10 hidden shrink-0 overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none md:block",
-                sidebarOpen ? "w-[252px]" : "w-0",
+                sidebarOpen ? "w-[292px]" : "w-0",
               )}
             >
               <Sidebar
                 {...sidebarProps}
                 searchRef={searchRef}
                 onCollapse={() => setSidebarOpen(false)}
-                className="w-[252px]"
+                className="w-[292px]"
               />
             </div>
 
@@ -682,17 +796,31 @@ export function Shell() {
                     {showNote && note && (
                       <nav
                         aria-label="Breadcrumb"
-                        className="ml-1.5 hidden min-w-0 items-center gap-1 text-[0.8125rem] text-muted-foreground md:flex"
+                        className="glass ml-1 hidden min-w-0 items-center gap-0.5 rounded-lg px-1.5 py-1 text-[0.875rem] text-muted-foreground md:flex"
                       >
-                        <span className="shrink-0 text-faint">{note.folder}</span>
-                        {scrolled && (
-                          <>
-                            <span aria-hidden="true" className="text-faint/60">
-                              /
+                        <ol className="flex min-w-0 items-center gap-0.5">
+                          {breadcrumb.map((crumb) => (
+                            <li key={crumb.id} className="flex min-w-0 items-center gap-0.5">
+                              {crumb.node ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openNode(crumb.node!)}
+                                  className="max-w-[12rem] truncate rounded-md px-1.5 py-0.5 transition-colors hover:bg-hover hover:text-foreground"
+                                >
+                                  {crumb.label}
+                                </button>
+                              ) : (
+                                <span className="shrink-0 px-1.5 py-0.5 text-faint">{crumb.label}</span>
+                              )}
+                              <CaretRight aria-hidden="true" className="size-3 shrink-0 text-faint/70" />
+                            </li>
+                          ))}
+                          <li className="min-w-0">
+                            <span aria-current="page" className="block truncate px-1.5 py-0.5 text-foreground/90">
+                              {note.title || "Untitled"}
                             </span>
-                            <span className="truncate text-foreground/85">{note.title || "Untitled"}</span>
-                          </>
-                        )}
+                          </li>
+                        </ol>
                       </nav>
                     )}
                   </div>
@@ -748,6 +876,15 @@ export function Shell() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" sideOffset={8} className="w-52">
+                            {!readOnly && note.source === "you" && noteNode && (
+                              <>
+                                <DropdownMenuItem onSelect={() => requestNewChild(noteNode)}>
+                                  <Plus className="size-4" />
+                                  New sub-note
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                              </>
+                            )}
                             <DropdownMenuItem onSelect={() => toggleContext(note.path)}>
                               {note.inAiContext ? "Hide from AI context" : "Include in AI context"}
                             </DropdownMenuItem>
@@ -772,7 +909,7 @@ export function Shell() {
                             {!readOnly && (
                               <>
                                 <DropdownMenuSeparator />
-                                <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDelete(true)}>
+                                <DropdownMenuItem variant="destructive" onSelect={() => requestDelete(note.path)}>
                                   Delete
                                 </DropdownMenuItem>
                               </>
@@ -843,7 +980,7 @@ export function Shell() {
                       <NotePage
                         key={note.path}
                         note={note}
-                        childNotes={[]}
+                        childNodes={noteNode?.children ?? []}
                         sync={sync[note.path] ?? "synced"}
                         readOnly={readOnly}
                         loading={loadingPath === note.path}
@@ -854,8 +991,8 @@ export function Shell() {
                         onContent={handleContent}
                         onAccept={acceptProposal}
                         onDismiss={() => {}}
-                        onOpenNote={openNote}
-                        onAddSubpage={() => void newNote("blank", { folder: note.folder })}
+                        onOpenNode={openNode}
+                        onAddSubpage={readOnly || note.source !== "you" || !noteNode ? undefined : () => requestNewChild(noteNode)}
                       />
                     )}
                     {section === "curator" && <CuratorView notes={portalNotes} onOpenNote={openNote} />}
@@ -904,11 +1041,33 @@ export function Shell() {
           </SheetContent>
         </Sheet>
 
-        <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <NoteNameDialog
+          request={nameRequest}
+          previewPath={(title) => (nameRequest?.mode === "child" ? childPathFor(nameRequest.dir, title, pathSet) : "")}
+          onClose={() => setNameRequest(null)}
+          onSubmit={async (title) => {
+            const req = nameRequest;
+            if (!req) return;
+            if (req.mode === "child") await createChild(req.dir, title);
+            else await renameNote(req.path, title);
+            setNameRequest(null);
+          }}
+        />
+
+        <AlertDialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
           <AlertDialogContent className="sm:max-w-sm">
             <AlertDialogHeader>
-              <AlertDialogTitle className="font-medium">Delete “{note?.title || "Untitled"}”?</AlertDialogTitle>
-              <AlertDialogDescription>{note?.path}</AlertDialogDescription>
+              <AlertDialogTitle className="font-medium">Delete “{deleteTarget?.title || "Untitled"}”?</AlertDialogTitle>
+              <AlertDialogDescription>
+                {deleteTarget?.path}
+                {deleteTarget && deleteTarget.children > 0 && (
+                  <>
+                    <br />
+                    Its {deleteTarget.children} {deleteTarget.children === 1 ? "sub-note stays" : "sub-notes stay"} in{" "}
+                    {stemOf(deleteTarget.path)}/.
+                  </>
+                )}
+              </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>

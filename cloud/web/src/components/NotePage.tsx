@@ -1,17 +1,18 @@
 import * as React from "react";
-import { CaretRight } from "@phosphor-icons/react";
+import { CaretRight, FileText, FolderSimple, Plus } from "@phosphor-icons/react";
 import { AgentAvatar, YouAvatar } from "@/components/AgentAvatar";
 import { NoteEditor, type NoteEditorHandle } from "@/components/NoteEditor";
 import type { SyncState } from "@/components/ContextPanel";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { AGENTS, type AiProposal, type PortalNote } from "@/lib/portal-types";
+import type { TreeNode } from "@/lib/note-tree";
 import { wordCount } from "@/lib/note-utils";
 import { cn } from "@/lib/utils";
 
 export function NotePage({
   note,
-  childNotes,
+  childNodes,
   readOnly = false,
   loading = false,
   userInitial = "Y",
@@ -21,11 +22,11 @@ export function NotePage({
   onContent,
   onAccept,
   onDismiss,
-  onOpenNote,
+  onOpenNode,
   onAddSubpage,
 }: {
   note: PortalNote;
-  childNotes: PortalNote[];
+  childNodes: TreeNode[];
   sync: SyncState;
   readOnly?: boolean;
   loading?: boolean;
@@ -36,8 +37,8 @@ export function NotePage({
   onContent: (html: string) => void;
   onAccept: () => void;
   onDismiss: () => void;
-  onOpenNote: (path: string) => void;
-  onAddSubpage: () => void;
+  onOpenNode: (node: TreeNode) => void;
+  onAddSubpage?: () => void;
 }) {
   const isAi = note.source !== "you";
   const words = React.useMemo(() => wordCount(note.content), [note.content]);
@@ -103,47 +104,73 @@ export function NotePage({
         )}
       </div>
 
-      {childNotes.length > 0 && (
-        <section aria-label="Sub-pages" className="mt-14 border-t border-border pt-6">
-          <div className="flex items-center justify-between gap-2 pb-2">
-            <h2 className="text-xs font-medium text-faint">Pages inside</h2>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onAddSubpage}
-              className="h-7 rounded-md px-2.5 text-xs font-normal text-muted-foreground hover:bg-hover hover:text-foreground"
-            >
-              Add page
-            </Button>
+      {(childNodes.length > 0 || onAddSubpage) && (
+        <section aria-labelledby="subnotes-title" className="mt-16 border-t border-border pt-7">
+          <div className="flex items-center justify-between gap-3 pb-4">
+            <h2 id="subnotes-title" className="flex items-baseline gap-2 text-[0.9375rem] font-medium text-foreground">
+              Sub-notes
+              {childNodes.length > 0 && (
+                <span className="tabular text-[0.8125rem] font-normal text-faint">{childNodes.length}</span>
+              )}
+            </h2>
+            {onAddSubpage && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onAddSubpage}
+                className="h-8 gap-1.5 rounded-md px-2.5 text-[0.8125rem] font-normal text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover"
+              >
+                <Plus className="size-4" />
+                New sub-note
+              </Button>
+            )}
           </div>
-          <ul className="flex flex-col gap-0.5">
-            {childNotes.map((child) => {
-              const childAi = child.source !== "you";
-              return (
-                <li key={child.path}>
-                  <Button
-                    variant="ghost"
-                    onClick={() => onOpenNote(child.path)}
-                    className="h-9 w-full justify-between rounded-md px-2.5 text-left text-[0.875rem] font-normal text-foreground/90 hover:bg-hover hover:text-foreground dark:hover:bg-hover"
-                  >
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      {childAi && (
-                        <AgentAvatar
-                          agent={child.source as Exclude<PortalNote["source"], "you">}
-                          size="xs"
-                        />
-                      )}
-                      <span className="truncate">{child.title || "Untitled"}</span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-2 text-xs text-faint">
-                      <span className="tabular">{child.updatedLabel}</span>
-                      <CaretRight className="size-3.5" />
-                    </span>
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
+          {childNodes.length === 0 ? (
+            <p className="text-[0.875rem] text-faint">No sub-notes yet.</p>
+          ) : (
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(188px,1fr))] gap-2.5">
+              {childNodes.map((child) => {
+                const branch = child.children.length > 0 || !child.note;
+                const childAi = child.note && child.note.source !== "you";
+                const Icon = branch ? FolderSimple : FileText;
+                return (
+                  <li key={child.id}>
+                    <button
+                      type="button"
+                      onClick={() => onOpenNode(child)}
+                      className="subnote-card group flex h-full w-full flex-col gap-3 rounded-xl border border-border px-3.5 pt-3.5 pb-3 text-left transition-colors"
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        {childAi ? (
+                          <AgentAvatar agent={child.note!.source as Exclude<PortalNote["source"], "you">} size="sm" />
+                        ) : (
+                          <span className="grid size-8 place-items-center rounded-lg bg-black/[0.05] text-muted-foreground dark:bg-white/[0.06]">
+                            <Icon className="size-[17px]" weight={branch ? "fill" : "regular"} />
+                          </span>
+                        )}
+                        <CaretRight className="size-3.5 text-faint opacity-0 transition-opacity group-hover:opacity-100" />
+                      </span>
+                      <span className="min-w-0">
+                        <span
+                          className={cn(
+                            "block truncate text-[0.9375rem] text-foreground",
+                            !(child.note ? child.note.title : child.label) && "text-faint",
+                          )}
+                        >
+                          {(child.note ? child.note.title : child.label) || "Untitled"}
+                        </span>
+                        <span className="tabular mt-0.5 block truncate text-[0.8125rem] text-faint">
+                          {child.descendants > 0
+                            ? `${child.descendants} ${child.descendants === 1 ? "note" : "notes"}`
+                            : child.note?.updatedLabel || child.id.split("/").pop()}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </section>
       )}
     </article>

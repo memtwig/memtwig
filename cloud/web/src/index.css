@@ -144,7 +144,7 @@
   --ai-soft: rgb(150 135 255 / 0.11);
   --ai-line: rgb(174 162 255 / 0.5);
   --grid-dot: rgb(232 190 140 / 0.1);
-  --tree-line: #232a35;
+  --tree-line: #2f3745;
   --add: #7eb08e;
   --add-soft: rgb(126 176 142 / 0.13);
   --remove: #f39a8c;
@@ -764,4 +764,16 @@ body {
 }
 .graph-ask {
   background: radial-gradient(90% 130% at 50% 100%, rgb(232 169 98 / 0.16), transparent 72%);
+}
+
+/* Sub-note cards under a parent note (knowledge-base grid). */
+.subnote-card {
+  background: color-mix(in oklab, var(--foreground) 2%, transparent);
+}
+.subnote-card:hover {
+  background: var(--hover);
+}
+.subnote-card:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--ring) 60%, transparent);
+  outline-offset: 2px;
 }
