@@ -94,9 +94,9 @@ export function WaitlistForm() {
 
   if (status) {
     return (
-      <div className="rounded-2xl border border-[#58cc7d]/35 bg-[#58cc7d]/10 p-6">
+      <div className="rounded-2xl border border-[#e8a962]/35 bg-[#e8a962]/10 p-6">
         <div className="flex items-center gap-2.5 text-base font-medium text-white">
-          <Check size={18} className="text-[#58cc7d]" />
+          <Check size={18} className="text-[#e8a962]" />
           <span>
             {status === "already_joined"
               ? "Preferences updated. You're already on the waitlist."

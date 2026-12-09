@@ -30,7 +30,7 @@ const installCards: CardSpec[] = [
     badge: "STDIO MCP",
     title: "Cursor & Codex",
     body: "Shared multi-org vaults without bloated rules files copied per repo.",
-    bg: "#58cc7d",
+    bg: "#e8a962",
     span: "md:col-span-2 min-h-[240px]",
     links: [
       { label: "Cursor →", href: "/integrations/cursor" },
@@ -77,7 +77,7 @@ const installCards: CardSpec[] = [
 ];
 
 function CardIcon({ id }: { id: string }) {
-  const cls = "text-[#111312]/80 transition-transform duration-200 group-hover:scale-110 group-hover:-rotate-3";
+  const cls = "text-[#1b2636]/80 transition-transform duration-200 group-hover:scale-110 group-hover:-rotate-3";
   if (id === "claude") return <Terminal size={30} weight="regular" className={cls} aria-hidden="true" />;
   if (id === "cursor-codex") return <Code size={30} weight="regular" className={cls} aria-hidden="true" />;
   if (id === "hermes-t3") return <GitFork size={30} weight="regular" className={cls} aria-hidden="true" />;
@@ -101,22 +101,22 @@ export function InstallGrid() {
               ease: [0.22, 1, 0.36, 1],
             }}
             whileHover={{ y: -5 }}
-            className={`group flex flex-col justify-between rounded-[26px] p-7 text-[#111312] sm:p-8 ${card.span}`}
+            className={`group flex flex-col justify-between rounded-[26px] p-7 text-[#1b2636] sm:p-8 ${card.span}`}
             style={{ backgroundColor: card.bg }}
           >
             <div className="flex items-start justify-between gap-2">
               <CardIcon id={card.id} />
               <span
-                className={`rounded-full bg-black/10 px-3 py-1 text-xs font-medium text-[#111312]/80 ${card.badgeClass ?? ""}`}
+                className={`rounded-full bg-black/10 px-3 py-1 text-xs font-medium text-[#1b2636]/80 ${card.badgeClass ?? ""}`}
               >
                 {card.badge}
               </span>
             </div>
             <div className="mt-8">
-              <h3 className="text-2xl font-medium tracking-[-0.025em] text-[#111312]">
+              <h3 className="text-2xl font-medium tracking-[-0.025em] text-[#1b2636]">
                 {card.title}
               </h3>
-              <p className="mt-2 max-w-md text-sm leading-relaxed text-[#111312]/80">
+              <p className="mt-2 max-w-md text-sm leading-relaxed text-[#1b2636]/80">
                 {card.body}
               </p>
               <div className="mt-5 flex flex-wrap gap-5 text-sm font-medium">

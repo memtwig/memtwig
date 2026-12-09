@@ -56,10 +56,10 @@ export function CopyButton({ text, label, name }: { text: string; label?: string
       onClick={copy}
       aria-label={label ? undefined : copied ? `Copied ${name}` : `Copy ${name}`}
       className={cn(
-        "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border text-xs font-medium transition-[color,background-color,border-color] duration-200 outline-none focus-visible:ring-2 focus-visible:ring-[#58cc7d]/60",
+        "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border text-xs font-medium transition-[color,background-color,border-color] duration-200 outline-none focus-visible:ring-2 focus-visible:ring-[#e8a962]/60",
         label ? "h-8 px-3.5" : "size-8",
         copied
-          ? "border-[#58cc7d]/40 bg-[#58cc7d]/12 text-[#7ee09e]"
+          ? "border-[#e8a962]/40 bg-[#e8a962]/12 text-[#f0be82]"
           : "border-white/[0.09] bg-white/[0.03] text-zinc-400 hover:border-white/20 hover:bg-white/[0.07] hover:text-white",
       )}
     >

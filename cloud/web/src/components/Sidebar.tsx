@@ -296,7 +296,7 @@ export function Sidebar({
           onClick={() => onSection("account")}
           className="flex min-w-0 items-center gap-2.5 rounded-md py-1 pr-2 text-left transition-colors hover:bg-hover"
         >
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#14783a] text-xs font-medium text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#1b2636] text-xs font-medium text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]">
             {(userName?.trim()[0] || userEmail?.trim()[0] || "M").toUpperCase()}
           </span>
           <div className="min-w-0">

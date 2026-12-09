@@ -4,8 +4,8 @@ package cloud
 // Pure HTML + inline CSS + inline SVG so CSP stays strict:
 // default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'
 //
-// Layout mirrors the Cloud portal onboarding (cloud/web OnboardingView): dark obsidian
-// canvas, an inset emerald "lava lamp" glow panel on the left (compact top strip on
+// Layout mirrors the Cloud portal onboarding (cloud/web OnboardingView): dark midnight
+// canvas, an inset dawn-amber "lava lamp" glow panel on the left (compact top strip on
 // mobile) and the working column on the right. No web fonts, no images, no JS.
 
 // authPageIcons declares transparent RGBA PNG favicons before SVG so crawlers and
@@ -29,10 +29,10 @@ const authPageStyle = `<style>
   --faint:#71717a;
   --line:rgba(255,255,255,.08);
   --line-strong:rgba(255,255,255,.12);
-  --brand:#6ad690;
-  --brand-dot:#58cc7d;
-  --brand-soft:rgba(88,204,125,.14);
-  --ring:rgba(88,204,125,.45);
+  --brand:#e8a962;
+  --brand-dot:#e8a962;
+  --brand-soft:rgba(232,169,98,.15);
+  --ring:rgba(232,169,98,.45);
   --warn:#f0b454;
   --warn-bg:rgba(240,180,84,.08);
   --warn-line:rgba(240,180,84,.24);
@@ -66,7 +66,7 @@ a{color:inherit}
   .main-body{align-items:center;padding:48px 48px 24px}
 }
 
-/* ---------- emerald glow panel (ported from .onboarding-glow-panel) ---------- */
+/* ---------- dawn glow panel (ported from .onboarding-glow-panel) ---------- */
 .glow-panel{
   position:relative;
   isolation:isolate;
@@ -78,8 +78,8 @@ a{color:inherit}
   flex-direction:column;
   justify-content:space-between;
   color:#fff;
-  background-color:#050606;
-  background-image:linear-gradient(180deg,#0b3320 0%,#07200f 40%,#050606 100%);
+  background-color:#090b0f;
+  background-image:linear-gradient(180deg,#2a1d12 0%,#1b2636 34%,#090b0f 66%,#090b0f 100%);
 }
 .glow-panel::before{
   content:"";
@@ -87,7 +87,7 @@ a{color:inherit}
   inset:0;
   z-index:1;
   pointer-events:none;
-  background:linear-gradient(180deg,rgba(5,6,6,0) 0%,rgba(5,6,6,.12) 60%,rgba(5,6,6,.5) 100%);
+  background:linear-gradient(180deg,rgba(9,11,15,0) 0%,rgba(9,11,15,.12) 60%,rgba(9,11,15,.5) 100%);
 }
 .glow-panel::after{
   content:"";
@@ -102,10 +102,10 @@ a{color:inherit}
   .glow-panel{
     height:100%;
     padding:28px 40px 56px;
-    background-image:linear-gradient(180deg,#0b3320 0%,#07200f 34%,#050606 66%,#050606 100%);
+    background-image:linear-gradient(180deg,#2a1d12 0%,#1b2636 34%,#090b0f 66%,#090b0f 100%);
   }
   .glow-panel::before{
-    background:linear-gradient(180deg,rgba(5,6,6,0) 0%,rgba(5,6,6,0) 46%,rgba(5,6,6,.78) 62%,rgba(5,6,6,.97) 76%,#050606 88%);
+    background:linear-gradient(180deg,rgba(9,11,15,0) 0%,rgba(9,11,15,0) 46%,rgba(9,11,15,.78) 62%,rgba(9,11,15,.97) 76%,#090b0f 88%);
   }
 }
 .orb{
@@ -117,16 +117,16 @@ a{color:inherit}
   backface-visibility:hidden;
 }
 .orb-a{top:-6%;left:-14%;width:78%;height:40%;
-  background:radial-gradient(ellipse at 50% 50%,rgba(205,252,224,.95) 0%,rgba(86,214,137,.7) 36%,transparent 72%);
+  background:radial-gradient(ellipse at 50% 50%,rgba(250,214,160,.95) 0%,rgba(232,169,98,.7) 36%,transparent 72%);
   filter:blur(22px);animation:lava-a 13s ease-in-out -4s infinite}
 .orb-b{top:14%;right:-20%;width:74%;height:38%;
-  background:radial-gradient(ellipse at 50% 50%,rgba(150,244,214,.9) 0%,rgba(24,181,140,.62) 38%,transparent 72%);
+  background:radial-gradient(ellipse at 50% 50%,rgba(240,190,120,.85) 0%,rgba(214,140,69,.6) 38%,transparent 72%);
   filter:blur(24px);animation:lava-b 16s ease-in-out -9s infinite}
 .orb-c{top:26%;left:4%;width:66%;height:34%;
-  background:radial-gradient(ellipse at 50% 50%,rgba(120,236,160,.88) 0%,rgba(33,170,94,.6) 40%,transparent 72%);
+  background:radial-gradient(ellipse at 50% 50%,rgba(232,169,98,.88) 0%,rgba(214,140,69,.6) 40%,transparent 72%);
   filter:blur(26px);animation:lava-c 10.5s ease-in-out -2s infinite}
 .orb-d{top:0;left:30%;width:52%;height:28%;
-  background:radial-gradient(ellipse at 50% 50%,rgba(224,255,238,.85) 0%,rgba(110,232,182,.55) 40%,transparent 72%);
+  background:radial-gradient(ellipse at 50% 50%,rgba(255,232,196,.8) 0%,rgba(232,169,98,.5) 40%,transparent 72%);
   filter:blur(20px);animation:lava-d 9s ease-in-out -6s infinite}
 @media (max-width:1023.98px){
   .orb-a,.orb-b,.orb-c,.orb-d{height:90%;filter:blur(18px)}
@@ -194,7 +194,7 @@ a{color:inherit}
 }
 .hs-line::after{
   content:"";position:absolute;top:0;left:-40%;width:40%;height:1px;
-  background:linear-gradient(90deg,transparent,#a7f0c1,transparent);
+  background:linear-gradient(90deg,transparent,#e8a962,transparent);
   animation:hs-flow 2.8s cubic-bezier(.4,0,.2,1) infinite;
 }
 .hs-line+svg+.hs-line::after{animation-direction:reverse}
@@ -302,7 +302,7 @@ code{
 </style>`
 
 // memtwigMark is the twig brand mark (same geometry as site/public/favicon.svg).
-const memtwigMark = `<svg class="mark" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#58cc7d"/><path d="M16 24.5V8" stroke="#111312" stroke-width="2.6" stroke-linecap="round"/><path d="M16 18.2L22 12.2" stroke="#111312" stroke-width="2.6" stroke-linecap="round"/><path d="M16 13.8L10.2 9.4" stroke="#111312" stroke-width="2.6" stroke-linecap="round"/><circle cx="22.5" cy="11.7" r="2.2" fill="#111312"/></svg>`
+const memtwigMark = `<svg class="mark" viewBox="0 0 64 64" fill="none" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1B2636"/><path d="M15 44.5V28C15 23 18.8 19.5 23.5 19.5C28.2 19.5 32 23 32 28V44.5" stroke="#F6F3EC" stroke-width="5.2" stroke-linecap="round"/><path d="M32 28C32 23 35.8 19.5 40.5 19.5C45.2 19.5 49 23 49 28V35" stroke="#F6F3EC" stroke-width="5.2" stroke-linecap="round"/><circle cx="49" cy="43.8" r="4.2" fill="#E8A962"/></svg>`
 
 // authShellStart opens the split shell and the glow panel up to (and inside) .panel-top.
 // Callers append their panel content, then authShellMain.

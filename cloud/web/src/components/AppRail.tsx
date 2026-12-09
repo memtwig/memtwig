@@ -58,7 +58,7 @@ export function AppRail({
     >
       {/* Top frosted capsule containing the dark floating rail (faithful to ref 6) */}
       <div className="flex flex-col items-center rounded-[14px] border border-black/[0.08] bg-white/55 p-1.5 shadow-[0_6px_22px_-8px_rgb(15_23_42/0.14),inset_0_1px_0_rgb(255_255_255/0.85)] backdrop-blur-xl dark:border-white/[0.08] dark:bg-white/[0.03] dark:shadow-[0_10px_28px_-8px_rgb(0_0_0/0.65)]">
-        <div className="flex flex-col items-center gap-1 rounded-[10px] bg-[#161a18] p-1.5 text-white/70 shadow-[inset_0_1px_0_rgb(255_255_255/0.09)] dark:bg-[#0d1310] dark:ring-1 dark:ring-white/[0.07]">
+        <div className="flex flex-col items-center gap-1 rounded-[10px] bg-[#141a24] p-1.5 text-white/70 shadow-[inset_0_1px_0_rgb(255_255_255/0.09)] dark:bg-[#0b0e13] dark:ring-1 dark:ring-white/[0.07]">
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -69,7 +69,7 @@ export function AppRail({
                 onClick={() => onSection("notes")}
                 className="mb-1 size-8 rounded-[7px] hover:bg-white/10"
               >
-                <BrandMark className="size-5" />
+                <BrandMark className="size-5 text-[#F6F3EC] dark:text-[#F6F3EC]" />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="right">Memtwig Cloud</TooltipContent>
@@ -131,7 +131,7 @@ export function AppRail({
 
       {/* Bottom compact frosted capsule (theme + setup) */}
       <div className="flex flex-col items-center rounded-[14px] border border-black/[0.08] bg-white/55 p-1.5 shadow-[0_6px_22px_-8px_rgb(15_23_42/0.14),inset_0_1px_0_rgb(255_255_255/0.85)] backdrop-blur-xl dark:border-white/[0.08] dark:bg-white/[0.03] dark:shadow-[0_10px_28px_-8px_rgb(0_0_0/0.65)]">
-        <div className="flex flex-col items-center gap-1 rounded-[10px] bg-[#161a18] p-1.5 text-white/70 shadow-[inset_0_1px_0_rgb(255_255_255/0.09)] dark:bg-[#0d1310] dark:ring-1 dark:ring-white/[0.07]">
+        <div className="flex flex-col items-center gap-1 rounded-[10px] bg-[#141a24] p-1.5 text-white/70 shadow-[inset_0_1px_0_rgb(255_255_255/0.09)] dark:bg-[#0b0e13] dark:ring-1 dark:ring-white/[0.07]">
           <Tooltip>
             <TooltipTrigger asChild>
               <Button

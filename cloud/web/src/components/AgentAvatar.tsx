@@ -45,7 +45,7 @@ export function YouAvatar({
     <span
       aria-hidden="true"
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded-full bg-[#14783a] font-medium text-white uppercase",
+        "inline-flex shrink-0 items-center justify-center rounded-full bg-[#1b2636] font-medium text-white uppercase",
         size === "xs" ? "size-4 text-[0.5625rem]" : size === "sm" ? "size-5 text-[0.625rem]" : "size-7 text-xs",
         className,
       )}

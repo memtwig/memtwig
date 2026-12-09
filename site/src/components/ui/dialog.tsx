@@ -36,7 +36,7 @@ const DialogContent = React.forwardRef<
         </DialogPrimitive.Title>
         <DialogPrimitive.Close
           aria-label="Close"
-          className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:ring-2 focus-visible:ring-[#58cc7d]/60 focus-visible:outline-none"
+          className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:ring-2 focus-visible:ring-[#e8a962]/60 focus-visible:outline-none"
         >
           <X size={18} aria-hidden="true" />
         </DialogPrimitive.Close>

@@ -17,7 +17,7 @@ type Node = {
 
 const color: Record<Kind, string> = {
   person: "#d5a8f8",
-  project: "#58cc7d",
+  project: "#e8a962",
   client: "#6bb5ff",
   idea: "#ebb85e",
   life: "#f09a7a",

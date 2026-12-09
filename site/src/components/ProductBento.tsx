@@ -108,7 +108,7 @@ const workspaces: WorkspaceCase[] = [
 
 const marqueeRowOne = [
   { label: "Claude Code", href: "/integrations/claude-code", dot: "#d5a8f8" },
-  { label: "Cursor", href: "/integrations/cursor", dot: "#58cc7d" },
+  { label: "Cursor", href: "/integrations/cursor", dot: "#e8a962" },
   { label: "OpenAI Codex", href: "/integrations/codex", dot: "#6bb5ff" },
   { label: "Hermes Agent", href: "/integrations/hermes", dot: "#ebb85e" },
   { label: "T3 Code", href: "/integrations/t3-code", dot: "#f09a7a" },
@@ -117,15 +117,15 @@ const marqueeRowOne = [
 const marqueeRowTwo = [
   { label: "Grok Bot", href: "/integrations/grok-bot", dot: "#6bb5ff" },
   { label: "OpenBot", href: "/integrations/openbot", dot: "#d5a8f8" },
-  { label: "Antigravity", href: "/integrations/antigravity", dot: "#58cc7d" },
+  { label: "Antigravity", href: "/integrations/antigravity", dot: "#e8a962" },
   { label: "Stdio MCP", href: "/mcp-memory", dot: "#ebb85e" },
   { label: "HTTP RBAC", href: "/mcp-memory", dot: "#f09a7a" },
 ];
 
 const diffLines = [
   { text: "- region: us-east-1", cls: "bg-red-500/12 text-red-300" },
-  { text: "+ region: eu-central-1", cls: "bg-[#58cc7d]/14 text-[#7ee09e]" },
-  { text: "+ pool_max_conns: 40", cls: "bg-[#58cc7d]/14 text-[#7ee09e]" },
+  { text: "+ region: eu-central-1", cls: "bg-[#e8a962]/14 text-[#f0be82]" },
+  { text: "+ pool_max_conns: 40", cls: "bg-[#e8a962]/14 text-[#f0be82]" },
 ];
 
 /** Centre of column i in an n-column grid with `gap` px gutters, as a CSS length. */
@@ -333,8 +333,8 @@ export function ProductBento() {
                             <span className="text-sm font-medium text-white">{v.name}</span>
                             {v.active ? (
                               <span className="relative flex size-2" aria-label="active">
-                                <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-[#58cc7d] opacity-60" />
-                                <span className="relative inline-flex size-2 rounded-full bg-[#58cc7d]" />
+                                <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-[#e8a962] opacity-60" />
+                                <span className="relative inline-flex size-2 rounded-full bg-[#e8a962]" />
                               </span>
                             ) : (
                               <LockSimple size={14} className="text-zinc-500" aria-label="isolated" />
@@ -360,7 +360,7 @@ export function ProductBento() {
                             className="py-2.5 first:pt-0 last:pb-0"
                           >
                             <div className="flex flex-wrap items-baseline gap-2 text-xs sm:text-sm">
-                              <span className="font-medium text-[#58cc7d]">{r.vault}</span>
+                              <span className="font-medium text-[#e8a962]">{r.vault}</span>
                               <span className="font-medium text-zinc-200 break-all">{r.path}</span>
                             </div>
                             <p className="mt-1 text-xs leading-relaxed text-zinc-400 sm:text-sm">{r.snippet}</p>
@@ -382,7 +382,7 @@ export function ProductBento() {
           </div>
         </motion.div>
 
-        {/* Right Stack: Agent Marquee + Vivid Mint Stored in Plain Git */}
+        {/* Right Stack: Agent Marquee + Dawn Amber Stored in Plain Git */}
         <div className="flex min-w-0 flex-col gap-5 lg:col-span-5">
           {/* Card 2: Agent Marquee */}
           <motion.div
@@ -398,7 +398,7 @@ export function ProductBento() {
                   <a
                     key={`r1-${idx}-${item.label}`}
                     href={item.href}
-                    className="inline-flex shrink-0 items-center gap-2 rounded-full border border-white/10 bg-[#252529] px-4 py-2 text-sm font-medium text-zinc-100 transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.03] hover:border-[#58cc7d]/60 hover:bg-[#2c2c32]"
+                    className="inline-flex shrink-0 items-center gap-2 rounded-full border border-white/10 bg-[#252529] px-4 py-2 text-sm font-medium text-zinc-100 transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.03] hover:border-[#e8a962]/60 hover:bg-[#2c2c32]"
                   >
                     <span
                       className="size-2 shrink-0 rounded-full"
@@ -414,7 +414,7 @@ export function ProductBento() {
                   <a
                     key={`r2-${idx}-${item.label}`}
                     href={item.href}
-                    className="inline-flex shrink-0 items-center gap-2 rounded-full border border-white/10 bg-[#252529] px-4 py-2 text-sm font-medium text-zinc-100 transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.03] hover:border-[#58cc7d]/60 hover:bg-[#2c2c32]"
+                    className="inline-flex shrink-0 items-center gap-2 rounded-full border border-white/10 bg-[#252529] px-4 py-2 text-sm font-medium text-zinc-100 transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.03] hover:border-[#e8a962]/60 hover:bg-[#2c2c32]"
                   >
                     <span
                       className="size-2 shrink-0 rounded-full"
@@ -438,7 +438,7 @@ export function ProductBento() {
             </div>
           </motion.div>
 
-          {/* Card 3: Vivid Mint Card — Stored in plain Git */}
+          {/* Card 3: Dawn Amber Card — Stored in plain Git */}
           <motion.div
             initial={{ opacity: 0, y: 18 }}
             whileInView={{ opacity: 1, y: 0 }}
@@ -446,14 +446,14 @@ export function ProductBento() {
             transition={{ duration: 0.4, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
             onPointerMove={handleVaultPointerMove}
             onPointerLeave={resetVaultTilt}
-            className="group overflow-hidden rounded-[28px] bg-[#58cc7d] p-6 text-[#111312] sm:p-7"
+            className="group overflow-hidden rounded-[28px] bg-[#e8a962] p-6 text-[#1b2636] sm:p-7"
           >
             <div className="grid items-center gap-5 sm:grid-cols-12">
               <div className="sm:col-span-6">
-                <h3 className="text-2xl font-medium leading-[1.12] tracking-[-0.025em] text-[#111312]">
+                <h3 className="text-2xl font-medium leading-[1.12] tracking-[-0.025em] text-[#1b2636]">
                   Stored in plain Git
                 </h3>
-                <p className="mt-2.5 text-sm leading-relaxed text-[#111312]/80">
+                <p className="mt-2.5 text-sm leading-relaxed text-[#1b2636]/80">
                   Notes stay as readable Markdown files in your repos, indexed locally in SQLite FTS5. Zero cloud database.
                 </p>
               </div>
@@ -465,7 +465,7 @@ export function ProductBento() {
                       ? undefined
                       : { rotateX: smoothRotateX, rotateY: smoothRotateY }
                   }
-                  className="rounded-2xl border border-black/12 bg-white/45 p-4 text-[#111312] shadow-[0_14px_34px_rgba(0,0,0,0.14)] backdrop-blur-xs"
+                  className="rounded-2xl border border-black/12 bg-white/45 p-4 text-[#1b2636] shadow-[0_14px_34px_rgba(0,0,0,0.14)] backdrop-blur-xs"
                 >
                   <div className="flex items-center justify-between gap-2 border-b border-black/10 pb-2.5 text-xs font-medium">
                     <span>Your vault</span>
@@ -477,7 +477,7 @@ export function ProductBento() {
                         key={dir}
                         className="flex items-center gap-2.5 transition-transform duration-200 group-hover:translate-x-0.5"
                       >
-                        <Folder size={16} className="shrink-0 text-[#111312]/75" aria-hidden="true" />
+                        <Folder size={16} className="shrink-0 text-[#1b2636]/75" aria-hidden="true" />
                         <span>{dir}</span>
                       </li>
                     ))}
@@ -555,7 +555,7 @@ export function ProductBento() {
                   <div
                     className={
                       diffState === "approved"
-                        ? "flex items-center gap-2.5 rounded-xl border border-[#58cc7d]/30 bg-[#58cc7d]/12 px-4 py-3 text-sm font-medium text-[#7ee09e]"
+                        ? "flex items-center gap-2.5 rounded-xl border border-[#e8a962]/30 bg-[#e8a962]/12 px-4 py-3 text-sm font-medium text-[#f0be82]"
                         : "flex items-center gap-2.5 rounded-xl border border-white/10 bg-[#1c1c1f] px-4 py-3 text-sm font-medium text-zinc-300"
                     }
                   >
@@ -563,7 +563,7 @@ export function ProductBento() {
                       <svg
                         viewBox="0 0 20 20"
                         fill="none"
-                        className="size-4 shrink-0 text-[#58cc7d]"
+                        className="size-4 shrink-0 text-[#e8a962]"
                         aria-hidden="true"
                       >
                         <motion.path
@@ -618,8 +618,8 @@ export function ProductBento() {
                 <div className="mt-0.5 text-xs text-zinc-400">Inject top-3 snippets (~400 chars)</div>
               </div>
               <span className="relative flex size-2 shrink-0" aria-hidden="true">
-                <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-[#58cc7d] opacity-60" />
-                <span className="relative inline-flex size-2 rounded-full bg-[#58cc7d]" />
+                <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-[#e8a962] opacity-60" />
+                <span className="relative inline-flex size-2 rounded-full bg-[#e8a962]" />
               </span>
             </div>
 

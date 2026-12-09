@@ -58,10 +58,10 @@ export function CloudWaitlistForm() {
 
   if (joined) {
     return (
-      <div className="flex flex-col gap-4 rounded-[28px] border border-[#58cc7d]/35 bg-[#58cc7d]/10 p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
+      <div className="flex flex-col gap-4 rounded-[28px] border border-[#e8a962]/35 bg-[#e8a962]/10 p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
         <div>
           <p className="flex items-center gap-2.5 text-xl font-medium text-white">
-            <Check size={20} className="text-[#58cc7d]" aria-hidden />
+            <Check size={20} className="text-[#e8a962]" aria-hidden />
             You're on the list.
           </p>
           <p className="mt-2 text-base text-zinc-300">We'll write to {joined} when your spot opens.</p>
@@ -88,7 +88,7 @@ export function CloudWaitlistForm() {
         />
       </div>
 
-      <div className="flex flex-col gap-2 rounded-[28px] border border-white/12 bg-[#111113] p-2 transition-colors focus-within:border-[#58cc7d]/60 sm:flex-row sm:items-center sm:rounded-full">
+      <div className="flex flex-col gap-2 rounded-[28px] border border-white/12 bg-[#111113] p-2 transition-colors focus-within:border-[#e8a962]/60 sm:flex-row sm:items-center sm:rounded-full">
         <label htmlFor="cloud-waitlist-email" className="sr-only">
           Email
         </label>

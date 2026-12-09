@@ -41,7 +41,7 @@ const others = integrations.filter((item) => item.slug !== integration.slug);
       <h1 class="text-balance text-5xl font-medium leading-[1.04] tracking-[-0.04em] text-white sm:text-6xl">
         Use memtwig with {integration.name}
       </h1>
-      <span class="rounded-full bg-[#58cc7d]/15 px-3 py-1 text-xs font-medium text-[#7ee09e]">
+      <span class="rounded-full bg-[#e8a962]/15 px-3 py-1 text-xs font-medium text-[#f0be82]">
         {integration.transportLabel}
       </span>
     </div>
@@ -62,13 +62,13 @@ const others = integrations.filter((item) => item.slug !== integration.slug);
 
   <section class="mt-10 rounded-[24px] border border-white/[0.08] bg-[#1c1c1f] p-7">
     <h2 class="flex items-center gap-2.5 text-lg font-medium text-white">
-      <span class="size-2 rounded-full bg-[#58cc7d]" aria-hidden="true"></span>
+      <span class="size-2 rounded-full bg-[#e8a962]" aria-hidden="true"></span>
       <span>Why pair memtwig with {integration.name}</span>
     </h2>
     <ul class="mt-4 space-y-2.5 text-sm leading-relaxed text-zinc-400 sm:text-base">
       {integration.highlights.map((item) => (
         <li class="flex items-start gap-2.5">
-          <span class="mt-2 size-1.5 shrink-0 rounded-full bg-[#58cc7d]" aria-hidden="true"></span>
+          <span class="mt-2 size-1.5 shrink-0 rounded-full bg-[#e8a962]" aria-hidden="true"></span>
           <span>{item}</span>
         </li>
       ))}

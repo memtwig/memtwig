@@ -642,13 +642,13 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
             <radialGradient id={id("sphere")} cx="36%" cy="30%" r="72%">
               <stop offset="0%" stopColor="#e6fff0" />
               <stop offset="28%" stopColor="#8ae8ad" />
-              <stop offset="62%" stopColor="#2fae5d" />
+              <stop offset="62%" stopColor="#d68c45" />
               <stop offset="100%" stopColor="#0f5a2e" />
             </radialGradient>
             <radialGradient id={id("sphere-glow")} cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#58cc7d" stopOpacity="0.55" />
-              <stop offset="55%" stopColor="#58cc7d" stopOpacity="0.14" />
-              <stop offset="100%" stopColor="#58cc7d" stopOpacity="0" />
+              <stop offset="0%" stopColor="#e8a962" stopOpacity="0.55" />
+              <stop offset="55%" stopColor="#e8a962" stopOpacity="0.14" />
+              <stop offset="100%" stopColor="#e8a962" stopOpacity="0" />
             </radialGradient>
             <radialGradient id={id("bloom")} cx="50%" cy="50%" r="50%">
               <stop offset="0%" style={{ stopColor: "var(--g-bloom)" }} />

@@ -20,7 +20,7 @@ const cards: CloudCardItem[] = [
     badge: "NIGHTLY HYGIENE",
     title: "Cloud Curator",
     body: "Nightly and on-push LLM hygiene catches stale notes, contradictions, and oversized files as reviewable PRs.",
-    bg: "#58cc7d",
+    bg: "#e8a962",
   },
   {
     id: "mcp",
@@ -51,7 +51,7 @@ const cards: CloudCardItem[] = [
 function DeckIcon({ id }: { id: string }) {
   const props = {
     weight: "light" as const,
-    className: "size-16 sm:size-24 text-[#111312]/80 shrink-0",
+    className: "size-16 sm:size-24 text-[#1b2636]/80 shrink-0",
     "aria-hidden": true as const,
   };
   if (id === "curator") return <GitDiff {...props} />;
@@ -233,7 +233,7 @@ export function CloudDeck({ showHeader = true }: { showHeader?: boolean }) {
                   }}
                   aria-hidden={!isFront}
                   className={cn(
-                    "relative flex min-h-[260px] flex-col justify-between overflow-hidden rounded-[28px] p-7 text-[#111312] bg-architectural-grid will-change-transform [grid-area:1/1] sm:min-h-[370px] sm:p-10",
+                    "relative flex min-h-[260px] flex-col justify-between overflow-hidden rounded-[28px] p-7 text-[#1b2636] bg-architectural-grid will-change-transform [grid-area:1/1] sm:min-h-[370px] sm:p-10",
                     isFront
                       ? "cursor-grab shadow-[0_24px_70px_rgba(0,0,0,0.45)] active:cursor-grabbing"
                       : "shadow-[0_10px_30px_rgba(0,0,0,0.35)]",
@@ -242,10 +242,10 @@ export function CloudDeck({ showHeader = true }: { showHeader?: boolean }) {
                   style={{ backgroundColor: card.bg, transformOrigin: "50% 0%", touchAction: "pan-y", zIndex }}
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <span className="rounded-full bg-black/10 px-3 py-1 text-xs font-medium tracking-wide text-[#111312]/80">
+                    <span className="rounded-full bg-black/10 px-3 py-1 text-xs font-medium tracking-wide text-[#1b2636]/80">
                       {card.badge}
                     </span>
-                    <span className="text-xs font-medium tabular-nums text-[#111312]/70">
+                    <span className="text-xs font-medium tabular-nums text-[#1b2636]/70">
                       {card.num} / 0{n}
                     </span>
                   </div>
@@ -256,10 +256,10 @@ export function CloudDeck({ showHeader = true }: { showHeader?: boolean }) {
                     className="mt-8 flex flex-col-reverse gap-6 sm:flex-row sm:items-end sm:justify-between"
                   >
                     <div className="max-w-md">
-                      <CardTitle className="text-3xl font-medium leading-[1.04] tracking-[-0.035em] text-[#111312] sm:text-5xl">
+                      <CardTitle className="text-3xl font-medium leading-[1.04] tracking-[-0.035em] text-[#1b2636] sm:text-5xl">
                         {card.title}
                       </CardTitle>
-                      <p className="mt-3 text-sm leading-relaxed text-[#111312]/80 sm:text-base">{card.body}</p>
+                      <p className="mt-3 text-sm leading-relaxed text-[#1b2636]/80 sm:text-base">{card.body}</p>
                     </div>
                     <motion.div
                       animate={isFront ? { scale: 1, rotate: 0 } : { scale: 0.84, rotate: -8 }}

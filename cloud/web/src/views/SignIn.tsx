@@ -111,7 +111,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void | Promise<void> 
     <main className="relative flex min-h-full flex-col bg-background">
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(60%_100%_at_50%_0%,rgb(88_204_125/0.07),transparent)]"
+        className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(60%_100%_at_50%_0%,rgb(214_140_69/0.10),transparent)]"
       />
       <header className="relative flex items-center gap-2.5 px-6 pt-6 md:px-10 md:pt-8">
         <BrandMark />

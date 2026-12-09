@@ -46,7 +46,7 @@ export function AgentPromptBox() {
       <div className="rounded-[24px] border border-white/[0.08] bg-[#161619] p-5 sm:p-7">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/[0.1] bg-[#1f2024] text-[#58cc7d]">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/[0.1] bg-[#1f2024] text-[#e8a962]">
               <Robot size={18} weight="regular" aria-hidden="true" />
             </span>
             <div>
@@ -89,7 +89,7 @@ export function AgentPromptBox() {
           lang="prompt"
           wrap
           title={
-            <a href="/llms-full.txt" className="transition-colors hover:text-[#58cc7d]">
+            <a href="/llms-full.txt" className="transition-colors hover:text-[#e8a962]">
               llms-full.txt ↗
             </a>
           }

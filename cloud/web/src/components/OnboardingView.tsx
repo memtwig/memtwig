@@ -418,7 +418,7 @@ export function OnboardingView({
           {/* Mobile compact header inside the radiant card */}
           <div className="relative z-10 flex items-center justify-between lg:hidden">
             <div className="flex items-center gap-2">
-              <BrandMark className="size-6" />
+              <BrandMark className="size-6 text-[#F6F3EC] dark:text-[#F6F3EC]" />
               <span className="text-[0.9375rem] font-medium tracking-tight text-white">Memtwig</span>
             </div>
             <div className="flex items-center gap-1">
@@ -480,7 +480,7 @@ export function OnboardingView({
           {/* Desktop radiant showcase + centered brand + 3 vertical step cards (faithful to ref 2) */}
           <div className="relative z-10 mx-auto hidden w-full max-w-[332px] flex-col items-center text-center lg:flex">
             <div className="flex items-center gap-2.5">
-              <BrandMark className="size-6" />
+              <BrandMark className="size-6 text-[#F6F3EC] dark:text-[#F6F3EC]" />
               <span className="text-[1rem] font-medium tracking-tight text-white">Memtwig</span>
             </div>
 
@@ -515,7 +515,7 @@ export function OnboardingView({
                         active
                           ? "bg-[#0c0c0f] text-white"
                           : done
-                            ? "bg-[#2fae5d]/25 text-[#7be3a0]"
+                            ? "bg-brand/25 text-brand"
                             : "bg-white/[0.14] text-white/80",
                       )}
                     >
@@ -683,10 +683,10 @@ export function OnboardingView({
                       <div
                         role="status"
                         aria-live="polite"
-                        className="stage-enter space-y-3 rounded-lg border border-[#14783a]/35 bg-[#14783a]/[0.06] p-4 dark:border-[#58cc7d]/35 dark:bg-[#58cc7d]/[0.08]"
+                        className="stage-enter space-y-3 rounded-lg border border-brand/35 bg-brand/[0.06] p-4 dark:border-brand/35 dark:bg-brand/[0.08]"
                       >
                         <div className="flex items-center gap-2 text-[0.8125rem] font-medium text-foreground">
-                          <Check className="size-4 text-[#14783a] dark:text-[#6ad690]" weight="bold" />
+                          <Check className="size-4 text-add" weight="bold" />
                           <span>
                             {pasteResult.profile_locked
                               ? "Profile is locked, kept as is"
@@ -781,7 +781,7 @@ export function OnboardingView({
                   >
                     <div className="flex items-center gap-2">
                       {importJob.state.phase === "preview" ? (
-                        <Check className="size-3.5 shrink-0 text-[#14783a] dark:text-[#6ad690]" />
+                        <Check className="size-3.5 shrink-0 text-add" />
                       ) : importJob.busy ? (
                         <CircleNotch className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
                       ) : importJob.state.phase === "done" ? (
@@ -812,7 +812,7 @@ export function OnboardingView({
                 )}
 
                 {(importJob.state.phase === "preview" || importJob.state.phase === "done") && magic?.top_project && (
-                  <div className="stage-enter space-y-3 rounded-lg border border-[#14783a]/35 bg-[#14783a]/[0.06] p-4 dark:border-[#58cc7d]/35 dark:bg-[#58cc7d]/[0.08]">
+                  <div className="stage-enter space-y-3 rounded-lg border border-brand/35 bg-brand/[0.06] p-4 dark:border-brand/35 dark:bg-brand/[0.08]">
                     <p className="text-[0.8125rem] font-medium text-foreground">
                       Extracted {magic.projects.length} {magic.projects.length === 1 ? "project" : "projects"}
                       {magic.has_profile && " and your profile"}
@@ -954,7 +954,7 @@ export function OnboardingView({
                         className={cn(
                           "h-11 justify-start gap-2.5 rounded-lg border px-3.5 text-[0.875rem] font-normal transition-colors",
                           selected
-                            ? "border-[#14783a]/60 bg-[#14783a]/[0.08] font-medium text-foreground hover:bg-[#14783a]/[0.1] dark:border-[#58cc7d]/50 dark:bg-[#58cc7d]/[0.12] dark:text-white dark:hover:bg-[#58cc7d]/[0.16]"
+                            ? "border-brand/60 bg-brand/[0.08] font-medium text-foreground hover:bg-brand/[0.1] dark:border-brand/50 dark:bg-brand/[0.12] dark:text-white dark:hover:bg-brand/[0.16]"
                             : "border-black/[0.1] bg-transparent text-muted-foreground hover:bg-black/[0.03] hover:text-foreground dark:border-white/[0.12] dark:text-white/75 dark:hover:bg-white/[0.05] dark:hover:text-white",
                         )}
                       >
@@ -1071,13 +1071,13 @@ export function OnboardingView({
                   className={cn(
                     "flex items-center justify-between gap-3 rounded-lg border px-3.5 py-3 text-xs transition-colors",
                     liveConnected
-                      ? "border-[#14783a]/35 bg-[#14783a]/[0.08] text-foreground dark:border-[#58cc7d]/35 dark:bg-[#58cc7d]/[0.1]"
+                      ? "border-brand/35 bg-brand/[0.08] text-foreground dark:border-brand/35 dark:bg-brand/[0.1]"
                       : "border-black/[0.08] bg-[#f4f4f3] text-muted-foreground dark:border-white/[0.08] dark:bg-[#16161a]",
                   )}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     {liveConnected ? (
-                      <Check className="size-4 shrink-0 text-[#14783a] dark:text-[#6ad690]" weight="bold" />
+                      <Check className="size-4 shrink-0 text-add" weight="bold" />
                     ) : (
                       <CircleNotch className="size-4 shrink-0 animate-spin" />
                     )}
@@ -1176,8 +1176,8 @@ export function OnboardingView({
                         </>
                       ) : (
                         <>
-                          <Check className="size-3.5 text-[#14783a] dark:text-[#6ad690]" weight="bold" />
-                          <span className="text-[#14783a] dark:text-[#6ad690]">Synced</span>
+                          <Check className="size-3.5 text-add" weight="bold" />
+                          <span className="text-add">Synced</span>
                         </>
                       )}
                     </span>

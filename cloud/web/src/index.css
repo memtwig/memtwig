@@ -81,15 +81,15 @@
   --destructive: #c4382c;
   --border: rgb(23 25 24 / 0.085);
   --input: rgb(23 25 24 / 0.12);
-  --ring: rgb(20 120 58 / 0.4);
-  --brand: #14783a;
-  --brand-dot: #2fae5d;
-  --brand-soft: rgb(47 174 93 / 0.13);
+  --ring: rgb(214 140 69 / 0.45);
+  --brand: #9c5919;
+  --brand-dot: #d68c45;
+  --brand-soft: rgb(214 140 69 / 0.14);
   --ai: #5b47cc;
   --ai-soft: rgb(91 71 204 / 0.08);
   --ai-line: rgb(91 71 204 / 0.48);
-  --add: #126b34;
-  --add-soft: rgb(47 174 93 / 0.11);
+  --add: #386347;
+  --add-soft: rgb(75 115 89 / 0.12);
   --remove: #a8342a;
   --remove-soft: rgb(196 56 44 / 0.075);
   --pending: #d48a16;
@@ -98,8 +98,8 @@
   --tree-line: #cfd3d0;
 
   --ambient:
-    radial-gradient(64% 52% at 80% -10%, rgb(47 174 93 / 0.12), transparent 70%),
-    radial-gradient(48% 44% at 10% 108%, rgb(20 120 58 / 0.06), transparent 72%);
+    radial-gradient(64% 52% at 80% -10%, rgb(214 140 69 / 0.08), transparent 70%),
+    radial-gradient(48% 44% at 10% 108%, rgb(27 38 54 / 0.04), transparent 72%);
 
   --glass-bg: rgb(255 255 255 / 0.68);
   --glass-strong: rgb(255 255 255 / 0.86);
@@ -111,19 +111,19 @@
 
 .dark {
   color-scheme: dark;
-  --background: #0a0e0c;
-  --shell: #060807;
-  --sidebar: #0d1210;
-  --surface: #101714;
-  --raised: #161f1b;
+  --background: #0e1116;
+  --shell: #090b0f;
+  --sidebar: #12161d;
+  --surface: #151a22;
+  --raised: #1b212b;
   --subtle: #a9b5af;
   --foreground: #edf1ee;
-  --card: #101714;
+  --card: #151a22;
   --card-foreground: #edf1ee;
-  --popover: #111815;
+  --popover: #151a22;
   --popover-foreground: #edf1ee;
   --primary: #edf1ee;
-  --primary-foreground: #090d0b;
+  --primary-foreground: #0b0e13;
   --secondary: rgb(255 255 255 / 0.06);
   --secondary-foreground: #edf1ee;
   --muted: rgb(255 255 255 / 0.04);
@@ -132,32 +132,32 @@
   --accent: rgb(255 255 255 / 0.07);
   --accent-foreground: #edf1ee;
   --hover: rgb(255 255 255 / 0.055);
-  --selected: rgb(88 204 125 / 0.12);
+  --selected: rgb(232 169 98 / 0.12);
   --destructive: #f0705f;
   --border: rgb(255 255 255 / 0.085);
   --input: rgb(255 255 255 / 0.12);
-  --ring: rgb(88 204 125 / 0.45);
-  --brand: #6ad690;
-  --brand-dot: #58cc7d;
-  --brand-soft: rgb(88 204 125 / 0.14);
+  --ring: rgb(232 169 98 / 0.45);
+  --brand: #e8a962;
+  --brand-dot: #e8a962;
+  --brand-soft: rgb(232 169 98 / 0.15);
   --ai: #aea2ff;
   --ai-soft: rgb(150 135 255 / 0.11);
   --ai-line: rgb(174 162 255 / 0.5);
-  --grid-dot: rgb(140 215 170 / 0.1);
-  --tree-line: #212c27;
-  --add: #86e0a4;
-  --add-soft: rgb(88 204 125 / 0.13);
+  --grid-dot: rgb(232 190 140 / 0.1);
+  --tree-line: #232a35;
+  --add: #7eb08e;
+  --add-soft: rgb(126 176 142 / 0.13);
   --remove: #f39a8c;
   --remove-soft: rgb(240 112 95 / 0.11);
   --pending: #f0b454;
   --prose: #d3dcd6;
 
   --ambient:
-    radial-gradient(66% 52% at 74% -6%, rgb(47 174 93 / 0.16), transparent 68%),
-    radial-gradient(50% 45% at 14% 96%, rgb(24 120 76 / 0.12), transparent 70%);
+    radial-gradient(66% 52% at 74% -6%, rgb(232 169 98 / 0.09), transparent 68%),
+    radial-gradient(50% 45% at 14% 96%, rgb(181 109 37 / 0.06), transparent 70%);
 
-  --glass-bg: rgb(15 24 20 / 0.68);
-  --glass-strong: rgb(14 22 19 / 0.86);
+  --glass-bg: rgb(18 22 29 / 0.68);
+  --glass-strong: rgb(18 22 29 / 0.86);
   --glass-border: rgb(185 235 205 / 0.1);
   --glass-rim: rgb(255 255 255 / 0.08);
   --glass-shadow: 0 1px 1px rgb(0 0 0 / 0.35), 0 14px 36px -10px rgb(0 0 0 / 0.55);
@@ -186,7 +186,7 @@ body {
 }
 
 ::selection {
-  background: rgb(88 204 125 / 0.28);
+  background: rgb(232 169 98 / 0.28);
 }
 
 .ambient {
@@ -509,7 +509,7 @@ body {
   background: linear-gradient(to bottom, var(--background) 0%, color-mix(in oklab, var(--background) 80%, transparent) 55%, transparent 100%);
 }
 
-/* Frosted active row highlight inspired by ref 6 + emerald tint in dark (ref 10) */
+/* Frosted active row highlight inspired by ref 6 + amber tint in dark (ref 10) */
 .nav-pill-active {
   background: linear-gradient(90deg, rgb(255 255 255 / 0.92) 0%, rgb(255 255 255 / 0.58) 100%);
   box-shadow:
@@ -518,27 +518,27 @@ body {
     0 0 0 1px rgb(23 25 24 / 0.06);
 }
 .dark .nav-pill-active {
-  background: linear-gradient(90deg, rgb(47 174 93 / 0.2) 0%, rgb(47 174 93 / 0.06) 100%);
+  background: linear-gradient(90deg, rgb(214 140 69 / 0.2) 0%, rgb(214 140 69 / 0.06) 100%);
   box-shadow:
     0 4px 16px -4px rgb(0 0 0 / 0.45),
-    inset 0 1px 0 rgb(130 235 170 / 0.16),
-    0 0 0 1px rgb(88 204 125 / 0.24);
+    inset 0 1px 0 rgb(232 169 98 / 0.18),
+    0 0 0 1px rgb(232 169 98 / 0.24);
 }
 
-/* Emerald radial atmosphere for the Graph canvas (ref 10) */
+/* Dawn amber radial atmosphere for the Graph canvas (ref 10) */
 .graph-atmosphere {
   background-color: #f3f5f3;
   background-image:
-    radial-gradient(56% 52% at 22% 50%, rgb(47 174 93 / 0.14), transparent 66%),
-    radial-gradient(50% 45% at 74% 16%, rgb(20 120 58 / 0.09), transparent 70%),
+    radial-gradient(56% 52% at 22% 50%, rgb(214 140 69 / 0.14), transparent 66%),
+    radial-gradient(50% 45% at 74% 16%, rgb(156 89 25 / 0.09), transparent 70%),
     radial-gradient(40% 38% at 54% 86%, rgb(91 71 204 / 0.05), transparent 72%);
 }
 .dark .graph-atmosphere {
-  background-color: #050907;
+  background-color: #080a0e;
   background-image:
-    radial-gradient(46% 50% at 18% 50%, rgb(42 168 100 / 0.24), transparent 64%),
-    radial-gradient(56% 46% at 72% 10%, rgb(26 126 84 / 0.28), transparent 68%),
-    radial-gradient(44% 42% at 64% 92%, rgb(47 174 93 / 0.18), transparent 70%);
+    radial-gradient(46% 50% at 18% 50%, rgb(214 140 69 / 0.22), transparent 64%),
+    radial-gradient(56% 46% at 72% 10%, rgb(156 89 25 / 0.26), transparent 68%),
+    radial-gradient(44% 42% at 64% 92%, rgb(214 140 69 / 0.18), transparent 70%);
 }
 
 @keyframes orbit-slow {
@@ -579,14 +579,14 @@ body {
   stroke-linejoin: round;
 }
 .dark .graph-label {
-  stroke: #050907;
+  stroke: #080a0e;
 }
 
-/* Fullscreen onboarding panel: emerald lava-lamp blobs in the upper ~62%, fading into deep obsidian */
+/* Fullscreen onboarding panel: dawn-amber lava-lamp blobs in the upper ~62%, fading into midnight */
 .onboarding-glow-panel {
   isolation: isolate;
-  background-color: #050606;
-  background-image: linear-gradient(180deg, #0b3320 0%, #07200f 34%, #050606 66%, #050606 100%);
+  background-color: #090b0f;
+  background-image: linear-gradient(180deg, #2a1d12 0%, #1b2636 34%, #090b0f 66%, #090b0f 100%);
 }
 
 /* Bottom obsidian veil keeps logo, heading and step cards crisp (above blobs, below grain and content) */
@@ -620,7 +620,7 @@ body {
   left: -14%;
   width: 78%;
   height: 40%;
-  background: radial-gradient(ellipse at 50% 50%, rgb(205 252 224 / 0.95) 0%, rgb(86 214 137 / 0.7) 36%, transparent 72%);
+  background: radial-gradient(ellipse at 50% 50%, rgb(250 214 160 / 0.95) 0%, rgb(232 169 98 / 0.7) 36%, transparent 72%);
   filter: blur(22px);
   animation: onboarding-lava-a 13s ease-in-out -4s infinite;
 }
@@ -630,7 +630,7 @@ body {
   right: -20%;
   width: 74%;
   height: 38%;
-  background: radial-gradient(ellipse at 50% 50%, rgb(150 244 214 / 0.9) 0%, rgb(24 181 140 / 0.62) 38%, transparent 72%);
+  background: radial-gradient(ellipse at 50% 50%, rgb(240 190 120 / 0.85) 0%, rgb(214 140 69 / 0.6) 38%, transparent 72%);
   filter: blur(24px);
   animation: onboarding-lava-b 16s ease-in-out -9s infinite;
 }
@@ -640,7 +640,7 @@ body {
   left: 4%;
   width: 66%;
   height: 34%;
-  background: radial-gradient(ellipse at 50% 50%, rgb(120 236 160 / 0.88) 0%, rgb(33 170 94 / 0.6) 40%, transparent 72%);
+  background: radial-gradient(ellipse at 50% 50%, rgb(232 169 98 / 0.88) 0%, rgb(214 140 69 / 0.6) 40%, transparent 72%);
   filter: blur(26px);
   animation: onboarding-lava-c 10.5s ease-in-out -2s infinite;
 }
@@ -650,7 +650,7 @@ body {
   left: 30%;
   width: 52%;
   height: 28%;
-  background: radial-gradient(ellipse at 50% 50%, rgb(224 255 238 / 0.85) 0%, rgb(110 232 182 / 0.55) 40%, transparent 72%);
+  background: radial-gradient(ellipse at 50% 50%, rgb(255 232 196 / 0.8) 0%, rgb(232 169 98 / 0.5) 40%, transparent 72%);
   filter: blur(20px);
   animation: onboarding-lava-d 9s ease-in-out -6s infinite;
 }
@@ -715,53 +715,53 @@ body {
 
 /* ---------- Graph surface tokens (v16) ---------- */
 :root {
-  --g-aura: rgb(47 174 93 / 0.2);
+  --g-aura: rgb(214 140 69 / 0.2);
   --g-disc-in: #ffffff;
   --g-disc-out: #eef4f0;
   --g-disc-stroke: rgb(23 25 24 / 0.07);
-  --g-ring: rgb(20 120 58 / 0.13);
+  --g-ring: rgb(156 89 25 / 0.13);
   --g-card-top: rgb(255 255 255 / 0.92);
   --g-card-bot: rgb(246 249 247 / 0.8);
   --g-card-stroke: rgb(23 25 24 / 0.08);
   --g-card-rim: rgb(255 255 255 / 1);
   --g-card-on-top: #ffffff;
   --g-card-on-bot: #f1faf4;
-  --g-card-on-stroke: rgb(47 174 93 / 0.5);
+  --g-card-on-stroke: rgb(214 140 69 / 0.5);
   --g-leaf-hover: rgb(255 255 255 / 0.6);
   --g-shadow: rgb(23 40 30 / 0.1);
-  --g-fiber: rgb(20 120 58 / 0.26);
+  --g-fiber: rgb(156 89 25 / 0.26);
   --g-edge: rgb(23 25 24 / 0.3);
-  --g-hot-a: #58cc7d;
-  --g-hot-b: #1f9150;
+  --g-hot-a: #e8a962;
+  --g-hot-b: #b56d25;
   --g-spark: #ffffff;
-  --g-bloom: rgb(47 174 93 / 0.55);
+  --g-bloom: rgb(214 140 69 / 0.55);
   --g-node: #3a403c;
   --g-inset: rgb(255 255 255 / 0.6);
 }
 .dark {
-  --g-aura: rgb(42 168 100 / 0.3);
-  --g-disc-in: rgb(20 38 29 / 0.95);
-  --g-disc-out: rgb(8 14 11 / 0.95);
+  --g-aura: rgb(214 140 69 / 0.28);
+  --g-disc-in: rgb(27 38 54 / 0.95);
+  --g-disc-out: rgb(9 11 15 / 0.95);
   --g-disc-stroke: rgb(255 255 255 / 0.07);
-  --g-ring: rgb(106 214 144 / 0.12);
-  --g-card-top: rgb(26 36 31 / 0.85);
-  --g-card-bot: rgb(12 18 15 / 0.85);
+  --g-ring: rgb(232 169 98 / 0.14);
+  --g-card-top: rgb(30 36 46 / 0.85);
+  --g-card-bot: rgb(15 18 24 / 0.85);
   --g-card-stroke: rgb(255 255 255 / 0.08);
   --g-card-rim: rgb(255 255 255 / 0.07);
-  --g-card-on-top: rgb(30 54 41 / 0.96);
-  --g-card-on-bot: rgb(13 25 19 / 0.96);
-  --g-card-on-stroke: rgb(106 214 144 / 0.5);
+  --g-card-on-top: rgb(58 42 26 / 0.96);
+  --g-card-on-bot: rgb(27 20 14 / 0.96);
+  --g-card-on-stroke: rgb(232 169 98 / 0.5);
   --g-leaf-hover: rgb(255 255 255 / 0.04);
   --g-shadow: rgb(0 0 0 / 0.55);
-  --g-fiber: rgb(106 214 144 / 0.28);
-  --g-edge: rgb(220 235 226 / 0.3);
-  --g-hot-a: #d2fbe1;
-  --g-hot-b: #58cc7d;
-  --g-spark: #e9fff1;
-  --g-bloom: rgb(120 230 160 / 0.7);
-  --g-node: #dfe7e2;
+  --g-fiber: rgb(232 169 98 / 0.28);
+  --g-edge: rgb(235 228 218 / 0.3);
+  --g-hot-a: #ffe3b8;
+  --g-hot-b: #e8a962;
+  --g-spark: #fff6e6;
+  --g-bloom: rgb(232 169 98 / 0.65);
+  --g-node: #e4e0d8;
   --g-inset: rgb(0 0 0 / 0.22);
 }
 .graph-ask {
-  background: radial-gradient(90% 130% at 50% 100%, rgb(88 204 125 / 0.16), transparent 72%);
+  background: radial-gradient(90% 130% at 50% 100%, rgb(232 169 98 / 0.16), transparent 72%);
 }

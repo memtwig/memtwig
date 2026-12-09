@@ -6,7 +6,7 @@ export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttribute
     <input
       ref={ref}
       className={cn(
-        "flex h-11 w-full rounded-xl border border-white/14 bg-[#141415] px-4 text-sm text-foreground placeholder:text-muted-foreground/70 focus-visible:border-[#58cc7d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58cc7d]/30 disabled:cursor-not-allowed disabled:opacity-50",
+        "flex h-11 w-full rounded-xl border border-white/14 bg-[#141415] px-4 text-sm text-foreground placeholder:text-muted-foreground/70 focus-visible:border-[#e8a962] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8a962]/30 disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
       {...props}

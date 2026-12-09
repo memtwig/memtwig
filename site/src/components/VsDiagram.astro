@@ -9,29 +9,29 @@ const { variant } = Astro.props;
 <div class="grid gap-4 md:grid-cols-2">
   {variant === "mem0" && (
     <>
-      <div class="rounded-[24px] border border-[#58cc7d]/30 bg-[#17211a] p-6 sm:p-7">
+      <div class="rounded-[24px] border border-[#e8a962]/30 bg-[#1b212b] p-6 sm:p-7">
         <div class="flex items-center justify-between gap-3">
           <span class="inline-flex items-center gap-2 text-lg font-medium text-white">
-            <span class="size-2 rounded-full bg-[#58cc7d]" aria-hidden="true"></span>
+            <span class="size-2 rounded-full bg-[#e8a962]" aria-hidden="true"></span>
             memtwig
           </span>
-          <span class="text-xs text-[#7ee09e]">local · git-native</span>
+          <span class="text-xs text-[#f0be82]">local · git-native</span>
         </div>
         <div class="mt-5">
           <div class="rounded-xl border border-white/10 bg-[#141415] px-4 py-3">
             <div class="text-sm font-medium text-white">Workspace</div>
             <div class="text-xs text-zinc-400">~/work/acme · automatic cwd &amp; remote routing</div>
           </div>
-          <div class="relative mx-auto h-4 w-px" aria-hidden="true" style="--c:#58cc7d"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0s"></span></span></div>
+          <div class="relative mx-auto h-4 w-px" aria-hidden="true" style="--c:#e8a962"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0s"></span></span></div>
           <div class="rounded-xl border border-white/10 bg-[#141415] px-4 py-3">
             <div class="text-sm font-medium text-white">Git Markdown Vault</div>
             <div class="text-xs text-zinc-400">Readable .md files in your repo</div>
           </div>
-          <div class="relative mx-auto h-4 w-px" aria-hidden="true" style="--c:#58cc7d"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0.7s"></span></span></div>
-          <div class="flex items-center justify-between gap-3 rounded-xl border border-[#58cc7d]/30 bg-[#141415] px-4 py-3">
+          <div class="relative mx-auto h-4 w-px" aria-hidden="true" style="--c:#e8a962"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0.7s"></span></span></div>
+          <div class="flex items-center justify-between gap-3 rounded-xl border border-[#e8a962]/30 bg-[#141415] px-4 py-3">
             <div>
               <div class="text-sm font-medium text-white">Diff Approval + Local Index</div>
-              <div class="text-xs text-[#7ee09e]">Works 100% offline · zero cloud DB</div>
+              <div class="text-xs text-[#f0be82]">Works 100% offline · zero cloud DB</div>
             </div>
             <span class="rounded-full bg-white px-3 py-1 text-xs font-medium text-[#141415]">Approve</span>
           </div>
@@ -65,13 +65,13 @@ const { variant } = Astro.props;
 
   {variant === "claude-md" && (
     <>
-      <div class="rounded-[24px] border border-[#58cc7d]/30 bg-[#17211a] p-6 sm:p-7">
+      <div class="rounded-[24px] border border-[#e8a962]/30 bg-[#1b212b] p-6 sm:p-7">
         <div class="flex items-center justify-between gap-3">
           <span class="inline-flex items-center gap-2 text-lg font-medium text-white">
-            <span class="size-2 rounded-full bg-[#58cc7d]" aria-hidden="true"></span>
+            <span class="size-2 rounded-full bg-[#e8a962]" aria-hidden="true"></span>
             memtwig
           </span>
-          <span class="text-xs text-[#7ee09e]">top-3 snippets</span>
+          <span class="text-xs text-[#f0be82]">top-3 snippets</span>
         </div>
         <div class="mt-5 space-y-2.5">
           <div class="grid grid-cols-2 gap-2.5">
@@ -81,18 +81,18 @@ const { variant } = Astro.props;
             </div>
             <div class="rounded-xl border border-white/10 bg-[#141415] px-4 py-3">
               <div class="text-sm font-medium text-white">Top-K Index</div>
-              <div class="text-xs text-[#7ee09e]">~400 chars / snippet</div>
+              <div class="text-xs text-[#f0be82]">~400 chars / snippet</div>
             </div>
           </div>
           <div class="rounded-xl border border-white/10 bg-[#141415] px-4 py-3" data-budget>
             <div class="flex items-center justify-between text-xs">
               <span class="font-medium text-white">Prompt context</span>
-              <span class="budget-count tabular-nums text-[#7ee09e]" style="--delay:0.9s">3 × ~400 chars</span>
+              <span class="budget-count tabular-nums text-[#f0be82]" style="--delay:0.9s">3 × ~400 chars</span>
             </div>
             <div class="mt-2 flex h-2 w-full gap-[3px] overflow-hidden rounded-full bg-white/10" aria-hidden="true">
-              <div class="budget-fill h-full w-[6.5%] rounded-l-full bg-[#58cc7d]" style="--delay:0.1s"></div>
-              <div class="budget-fill h-full w-[6.5%] bg-[#58cc7d]" style="--delay:0.3s"></div>
-              <div class="budget-fill h-full w-[6.5%] rounded-r-full bg-[#58cc7d]" style="--delay:0.5s"></div>
+              <div class="budget-fill h-full w-[6.5%] rounded-l-full bg-[#e8a962]" style="--delay:0.1s"></div>
+              <div class="budget-fill h-full w-[6.5%] bg-[#e8a962]" style="--delay:0.3s"></div>
+              <div class="budget-fill h-full w-[6.5%] rounded-r-full bg-[#e8a962]" style="--delay:0.5s"></div>
             </div>
           </div>
           <div class="flex flex-wrap gap-2 pt-1 text-xs text-zinc-200">
@@ -133,13 +133,13 @@ const { variant } = Astro.props;
 
   {variant === "mcp" && (
     <>
-      <div class="rounded-[24px] border border-[#58cc7d]/30 bg-[#17211a] p-6 sm:p-7">
+      <div class="rounded-[24px] border border-[#e8a962]/30 bg-[#1b212b] p-6 sm:p-7">
         <div class="flex items-center justify-between gap-3">
           <span class="inline-flex items-center gap-2 text-lg font-medium text-white">
-            <span class="size-2 rounded-full bg-[#58cc7d]" aria-hidden="true"></span>
+            <span class="size-2 rounded-full bg-[#e8a962]" aria-hidden="true"></span>
             Local stdio
           </span>
-          <span class="text-xs text-[#7ee09e]">memtwig mcp</span>
+          <span class="text-xs text-[#f0be82]">memtwig mcp</span>
         </div>
         <div class="mt-5">
           <div class="flex flex-wrap justify-center gap-2 text-xs text-zinc-200">
@@ -147,15 +147,15 @@ const { variant } = Astro.props;
             <span class="rounded-full border border-white/10 bg-[#141415] px-3 py-1">Cursor</span>
             <span class="rounded-full border border-white/10 bg-[#141415] px-3 py-1">Codex</span>
           </div>
-          <div class="relative mx-auto h-4 w-px" aria-hidden="true" style="--c:#58cc7d"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0s"></span></span></div>
+          <div class="relative mx-auto h-4 w-px" aria-hidden="true" style="--c:#e8a962"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0s"></span></span></div>
           <div class="rounded-xl border border-white/10 bg-[#141415] px-4 py-3">
             <div class="text-sm font-medium text-white">memtwig mcp</div>
             <div class="text-xs text-zinc-400">6 scoped tools · zero network calls</div>
           </div>
-          <div class="relative mx-auto h-4 w-px" aria-hidden="true" style="--c:#58cc7d"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0.7s"></span></span></div>
-          <div class="rounded-xl border border-[#58cc7d]/30 bg-[#141415] px-4 py-3">
+          <div class="relative mx-auto h-4 w-px" aria-hidden="true" style="--c:#e8a962"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0.7s"></span></span></div>
+          <div class="rounded-xl border border-[#e8a962]/30 bg-[#141415] px-4 py-3">
             <div class="text-sm font-medium text-white">Local Vaults</div>
-            <div class="text-xs text-[#7ee09e]">cwd &amp; git remote isolation</div>
+            <div class="text-xs text-[#f0be82]">cwd &amp; git remote isolation</div>
           </div>
         </div>
       </div>

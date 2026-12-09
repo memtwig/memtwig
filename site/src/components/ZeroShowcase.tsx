@@ -127,7 +127,7 @@ export function ZeroShowcase() {
               transition={{ duration: 0.3, delay: idx * 0.08 }}
               className="inline-flex items-center gap-2"
             >
-              <span className="text-[#58cc7d]" aria-hidden="true">✓</span>
+              <span className="text-[#e8a962]" aria-hidden="true">✓</span>
               <span>{label}</span>
             </motion.span>
           ))}

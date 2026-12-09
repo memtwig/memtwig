@@ -3,24 +3,24 @@
 @import "@fontsource-variable/jetbrains-mono";
 
 :root {
-  --background: #141415;
+  --background: #0e1116;
   --foreground: #f5f5f7;
-  --card: #1c1c1f;
-  --card-elevated: #232327;
+  --card: #14171d;
+  --card-elevated: #1b212b;
   --card-foreground: #f5f5f7;
   --primary: #ffffff;
   --primary-foreground: #141415;
   --secondary: #242428;
   --secondary-foreground: #f5f5f7;
-  --muted: #1a1a1d;
+  --muted: #11151c;
   --muted-foreground: #9b9ba6;
-  --accent: #2a2a30;
+  --accent: #1b2636;
   --accent-foreground: #ffffff;
   --border: rgba(255, 255, 255, 0.09);
   --input: rgba(255, 255, 255, 0.14);
-  --ring: #58cc7d;
+  --ring: #e8a962;
 
-  --field-mint: #58cc7d;
+  --field-dawn: #e8a962;
   --field-lavender: #d5a8f8;
   --field-amber: #ebb85e;
   --field-sky: #6bb5ff;
@@ -70,7 +70,7 @@
     @apply bg-background text-foreground overflow-x-clip;
   }
   ::selection {
-    background-color: rgba(88, 204, 125, 0.28);
+    background-color: rgba(232, 169, 98, 0.28);
     color: #ffffff;
   }
   a {
@@ -92,7 +92,7 @@
   font-feature-settings: "calt" 0;
   tab-size: 2;
 }
-.tok-cmd { color: #58cc7d; }
+.tok-cmd { color: #e8a962; }
 .tok-flag { color: #6bb5ff; }
 .tok-str { color: #ebb85e; }
 .tok-var { color: #d5a8f8; }
@@ -101,12 +101,12 @@
 .tok-key { color: #6bb5ff; }
 .tok-punct { color: #7a7a86; }
 .tok-sec { color: #d5a8f8; }
-.tok-head { color: #58cc7d; }
+.tok-head { color: #e8a962; }
 .tok-list { color: #d5a8f8; }
 .tok-code { color: #ebb85e; }
 .tok-url { color: #6bb5ff; text-decoration: underline; text-decoration-color: rgba(107, 181, 255, 0.35); text-underline-offset: 3px; }
 .tok-hunk { color: #6bb5ff; }
-.tok-add { color: #8be3a6; background: rgba(88, 204, 125, 0.1); display: inline-block; min-width: 100%; }
+.tok-add { color: #7eb08e; background: rgba(126, 176, 142, 0.1); display: inline-block; min-width: 100%; }
 .tok-del { color: #f4a493; background: rgba(240, 138, 122, 0.1); display: inline-block; min-width: 100%; }
 
 /* Hero twig mark: stem and branches draw in once, the bud lands last. */
@@ -158,7 +158,7 @@
   border-left-width: 1px;
 }
 .rail-on {
-  border-color: color-mix(in srgb, var(--c, #58cc7d) 42%, transparent);
+  border-color: color-mix(in srgb, var(--c, #e8a962) 42%, transparent);
 }
 .rail-off {
   border-style: dashed;
@@ -169,8 +169,8 @@
   width: 6px;
   height: 6px;
   border-radius: 9999px;
-  background: var(--c, #58cc7d);
-  box-shadow: 0 0 10px var(--c, #58cc7d);
+  background: var(--c, #e8a962);
+  box-shadow: 0 0 10px var(--c, #e8a962);
   opacity: 0;
 }
 .rail-h > .rail-dot {
@@ -413,7 +413,7 @@ details[open] > p {
 
 /* Card surface: dark glass with a thin top reflection and a quiet hover. */
 .surface {
-  background: linear-gradient(180deg, #1c1c1f 0%, #17171a 100%);
+  background: linear-gradient(180deg, #1b212b 0%, #14171d 100%);
   border: 1px solid rgba(255, 255, 255, 0.07);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 30px 60px -40px rgba(0, 0, 0, 0.8);
   transition: border-color 0.3s ease, box-shadow 0.3s ease;

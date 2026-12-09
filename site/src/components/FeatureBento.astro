@@ -18,7 +18,7 @@ const agents = ["Claude Code", "Codex", "Cursor", "Antigravity", "Hermes", "Grok
       <p class={sub}>Readable files in your own Git repo. Open them in any editor, diff them, keep them forever.</p>
     </div>
     <div class="grid gap-3 rounded-3xl border border-white/[0.06] bg-[linear-gradient(160deg,rgba(255,255,255,0.05),rgba(255,255,255,0.01))] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-      <span class="w-fit rounded-full bg-[#58cc7d]/12 px-2.5 py-0.5 text-xs font-medium text-[#8be3a6]">Plain Git</span>
+      <span class="w-fit rounded-full bg-[#e8a962]/12 px-2.5 py-0.5 text-xs font-medium text-[#f0be82]">Plain Git</span>
       {
         ["projects/api.md", "decisions/2026-11.md"].map((f) => (
           <span class="code-surface rounded-2xl bg-white/[0.03] px-4 py-3 text-sm break-all text-zinc-200">{f}</span>
@@ -48,7 +48,7 @@ const agents = ["Claude Code", "Codex", "Cursor", "Antigravity", "Hermes", "Grok
           ["client-a", "client-b"].map((c) => (
             <li class={row}>
               <span class="code-surface truncate text-zinc-200">{c}/</span>
-              <span class="shrink-0 font-medium text-[#8be3a6]">{c} vault</span>
+              <span class="shrink-0 font-medium text-[#f0be82]">{c} vault</span>
             </li>
           ))
         }
@@ -77,7 +77,7 @@ const agents = ["Claude Code", "Codex", "Cursor", "Antigravity", "Hermes", "Grok
           ["Account", "Cloud required", "Telemetry"].map((t) => (
             <div class={row}>
               <dt class="truncate text-zinc-200">{t}</dt>
-              <dd class="shrink-0 font-medium text-[#8be3a6]">None</dd>
+              <dd class="shrink-0 font-medium text-[#f0be82]">None</dd>
             </div>
           ))
         }
@@ -88,12 +88,12 @@ const agents = ["Claude Code", "Codex", "Cursor", "Antigravity", "Hermes", "Grok
   <!-- Diff approval for teams -->
   <article class:list={[card, pad, "justify-between gap-10"]}>
     <div>
-      <svg viewBox="0 0 64 72" class="mb-8 h-[72px] w-16 drop-shadow-[0_0_18px_rgba(88,204,125,0.35)]" fill="none" aria-hidden="true">
+      <svg viewBox="0 0 64 72" class="mb-8 h-[72px] w-16 drop-shadow-[0_0_18px_rgba(232,169,98,0.35)]" fill="none" aria-hidden="true">
         <defs>
           <linearGradient id="mt-shield-rim" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stop-color="#c8f5d6" />
-            <stop offset="0.45" stop-color="#58cc7d" />
-            <stop offset="1" stop-color="#2b6b40" />
+            <stop offset="0" stop-color="#f6d9b0" />
+            <stop offset="0.45" stop-color="#e8a962" />
+            <stop offset="1" stop-color="#9c5919" />
           </linearGradient>
           <linearGradient id="mt-shield-face" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stop-color="#2a2a2f" />
@@ -101,7 +101,7 @@ const agents = ["Claude Code", "Codex", "Cursor", "Antigravity", "Hermes", "Grok
           </linearGradient>
         </defs>
         <path d="M32 3 59 13v20c0 17-11.5 30-27 36C16.5 63 5 50 5 33V13L32 3Z" fill="url(#mt-shield-face)" stroke="url(#mt-shield-rim)" stroke-width="2.5" stroke-linejoin="round" />
-        <path d="M21 35.5 29 43l15-17" stroke="#58cc7d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M21 35.5 29 43l15-17" stroke="#e8a962" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
       <h3 class={h3}>Diff approval for teams</h3>
       <p class={sub}>Agents propose, people approve. Shared notes change only after review.</p>
@@ -113,7 +113,7 @@ const agents = ["Claude Code", "Codex", "Cursor", "Antigravity", "Hermes", "Grok
       </div>
       <div class={row}>
         <dt class="truncate text-zinc-200">Team vault</dt>
-        <dd class="shrink-0 font-medium text-[#8be3a6]">Diff review</dd>
+        <dd class="shrink-0 font-medium text-[#f0be82]">Diff review</dd>
       </div>
     </dl>
   </article>
@@ -133,7 +133,7 @@ const agents = ["Claude Code", "Codex", "Cursor", "Antigravity", "Hermes", "Grok
         ].map(([k, v]) => (
           <div class={row}>
             <dt class="truncate text-zinc-200">{k}</dt>
-            <dd class="shrink-0 font-medium text-[#8be3a6]">{v}</dd>
+            <dd class="shrink-0 font-medium text-[#f0be82]">{v}</dd>
           </div>
         ))
       }
@@ -151,7 +151,7 @@ const agents = ["Claude Code", "Codex", "Cursor", "Antigravity", "Hermes", "Grok
         {
           agents.map((a) => (
             <li class="inline-flex items-center gap-2.5 rounded-full border border-white/[0.08] bg-[linear-gradient(180deg,rgba(255,255,255,0.06),rgba(255,255,255,0.02))] py-2 pr-4 pl-3 text-sm font-medium text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] sm:text-base">
-              <span class="size-2 rounded-full bg-[#58cc7d] shadow-[0_0_8px_#58cc7d]" aria-hidden="true" />
+              <span class="size-2 rounded-full bg-[#e8a962] shadow-[0_0_8px_#e8a962]" aria-hidden="true" />
               {a}
             </li>
           ))
