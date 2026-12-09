@@ -176,6 +176,7 @@ func (s *CloudServer) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/notes", s.handleNotes)
 	s.mux.HandleFunc("/api/v1/note", s.handleNote)
 	s.mux.HandleFunc("/api/v1/note/move", s.handleNoteMove)
+	s.mux.HandleFunc("/api/v1/folder", s.handleFolder)
 	s.mux.HandleFunc("/api/v1/search", s.handleSearch)
 	s.mux.HandleFunc("/api/v1/graph", s.handleGraph)
 

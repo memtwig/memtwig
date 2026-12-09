@@ -279,7 +279,7 @@ export const api = {
       rawBody: credentialJSON,
     }),
 
-  notes: () => request<{ notes: NoteSummary[] }>("GET", "/api/v1/notes"),
+  notes: () => request<{ notes: NoteSummary[]; folders?: string[] | null }>("GET", "/api/v1/notes"),
   note: (path: string) => request<Note>("GET", `/api/v1/note?path=${encodeURIComponent(path)}`),
   saveNote: (path: string, content: string) => request<Note>("PUT", "/api/v1/note", { path, content }),
   moveNote: (from: string, to: string) =>
@@ -288,6 +288,9 @@ export const api = {
       "/api/v1/note/move",
       { from, to },
     ),
+  createFolder: (path: string) => request<{ status: string; path: string }>("POST", "/api/v1/folder", { path }),
+  deleteFolder: (path: string) =>
+    request<{ status: string; path: string; notes: number }>("DELETE", `/api/v1/folder?path=${encodeURIComponent(path)}`),
   deleteNote: (path: string) =>
     request<{ status: string; path: string }>("DELETE", `/api/v1/note?path=${encodeURIComponent(path)}`),
   search: (q: string, n = 20) =>

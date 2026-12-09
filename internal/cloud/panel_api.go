@@ -183,10 +183,14 @@ func (s *CloudServer) handleNotes(w http.ResponseWriter, r *http.Request) {
 	}
 
 	notesOut := make([]cloudNoteSummary, 0)
+	foldersOut := make([]string, 0)
 	err = s.tenants.WithTenant(r.Context(), t.ID, TenantOptions{ReadOnly: readOnly}, func(tc *TenantContext) error {
 		notes, wErr := vault.WalkNotes(DefaultVaultName, tc.VaultDir)
 		if wErr != nil {
 			return wErr
+		}
+		if dirs, dErr := listVaultFolders(tc.VaultDir); dErr == nil {
+			foldersOut = dirs
 		}
 		for _, n := range notes {
 			notesOut = append(notesOut, cloudNoteSummary{
@@ -211,7 +215,7 @@ func (s *CloudServer) handleNotes(w http.ResponseWriter, r *http.Request) {
 		return notesOut[i].Path < notesOut[j].Path
 	})
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"notes": notesOut})
+	writeJSON(w, http.StatusOK, map[string]any{"notes": notesOut, "folders": foldersOut})
 }
 
 // handleNote dispatches GET, PUT, and DELETE /api/v1/note.

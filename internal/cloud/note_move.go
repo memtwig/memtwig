@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"path"
@@ -21,25 +20,12 @@ import (
 // owns the folder `a/b/`, so that folder moves to `a/c/`. Markdown links and
 // wikilinks that pointed at a moved note are rewritten, as are relative links
 // inside the moved notes whose folder changed. Everything lands in one git commit.
+// Emptied folders stay, like in Obsidian: folders are first-class in the panel.
 func (s *CloudServer) handleNoteMove(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-	t, readOnly, isCookieAuth, err := s.authenticateTenant(r)
-	if err != nil {
-		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-	if isCookieAuth && s.sessions != nil && !s.sessions.CheckOrigin(r) {
-		writeJSONError(w, http.StatusForbidden, "origin_not_allowed")
-		return
-	}
-	if readOnly {
-		writeJSONError(w, http.StatusForbidden, "write_permission_required")
-		return
-	}
-
 	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
 	var req struct {
 		From string `json:"from"`
@@ -49,49 +35,18 @@ func (s *CloudServer) handleNoteMove(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid_json")
 		return
 	}
-
-	var res noteMoveResult
-	var apiErr string
-	var apiCode int
-	var usedBytes int64
-	err = s.tenants.WithTenant(r.Context(), t.ID, TenantOptions{ReadOnly: false}, func(tc *TenantContext) error {
-		var mErr error
-		res, mErr = moveNote(tc.VaultDir, req.From, req.To)
-		var me *moveError
-		if errors.As(mErr, &me) {
-			apiErr, apiCode = me.code, me.status
-			return nil
+	s.mutateVault(w, r, func(tc *TenantContext) (any, string, error) {
+		// A path without .md is a folder (Obsidian-style "Move folder to…" / rename folder).
+		move := moveNote
+		if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(req.From)), ".md") {
+			move = moveFolder
 		}
-		if mErr != nil {
-			return mErr
+		res, err := move(tc.VaultDir, req.From, req.To)
+		if err != nil {
+			return nil, "", err
 		}
-		if _, err := tc.Store.EnsureFresh(r.Context(), tc.Cfg); err != nil {
-			log.Printf("[cloud-panel] EnsureFresh after move tenant=%s: %v", t.ID, err)
-		}
-		if _, err := gitCommitAll(r.Context(), tc.GitDir, tc.VaultDir, "user: panel move "+res.From+" -> "+res.Path); err != nil {
-			log.Printf("[cloud-panel] git commit after move tenant=%s: %v", t.ID, err)
-		}
-		if sz, bErr := TenantStorageBytes(tc.RootDir); bErr == nil {
-			usedBytes = sz
-		}
-		return nil
+		return res, "move " + res.From + " -> " + res.Path, nil
 	})
-	if err != nil {
-		log.Printf("[cloud-panel] note move tenant=%s: %v", t.ID, err)
-		writeJSONError(w, http.StatusInternalServerError, "store_error")
-		return
-	}
-	if apiErr != "" {
-		writeJSONError(w, apiCode, apiErr)
-		return
-	}
-	if usedBytes > 0 {
-		_ = s.store.UpdateTenantStorageBytes(r.Context(), t.ID, usedBytes, s.now().UTC())
-	}
-	if s.workers != nil {
-		s.workers.OnTenantMutated(r.Context(), t.ID)
-	}
-	writeJSON(w, http.StatusOK, res)
 }
 
 type noteMoveResult struct {
@@ -131,72 +86,21 @@ func moveNote(vaultDir, rawFrom, rawTo string) (noteMoveResult, error) {
 		return noteMoveResult{}, &moveError{http.StatusConflict, "already_exists"}
 	}
 
-	fromDir := strings.TrimSuffix(from, path.Ext(from))
-	toDir := strings.TrimSuffix(to, path.Ext(to))
-	if strings.HasPrefix(toDir+"/", fromDir+"/") {
-		// Moving a note inside its own sub-notes folder.
-		return noteMoveResult{}, &moveError{http.StatusBadRequest, "invalid_target"}
-	}
-	fromDirAbs := filepath.Join(vaultDir, filepath.FromSlash(fromDir))
-	toDirAbs := filepath.Join(vaultDir, filepath.FromSlash(toDir))
-	hasSubtree := false
-	if st, err := os.Stat(fromDirAbs); err == nil && st.IsDir() {
-		hasSubtree = true
-		if _, err := os.Stat(toDirAbs); err == nil {
-			return noteMoveResult{}, &moveError{http.StatusConflict, "already_exists"}
-		}
-	}
-
-	// Old path -> new path for every note that moves.
+	// Folders are separate from notes (Obsidian model): a note moves alone, its namesake
+	// folder `a/b/` next to `a/b.md` stays where it is.
 	moved := map[string]string{from: to}
-	if hasSubtree {
-		err := filepath.WalkDir(fromDirAbs, func(p string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
-				return nil
-			}
-			rel, rErr := filepath.Rel(vaultDir, p)
-			if rErr != nil {
-				return nil
-			}
-			rel = filepath.ToSlash(rel)
-			moved[rel] = toDir + strings.TrimPrefix(rel, fromDir)
-			return nil
-		})
-		if err != nil {
-			return noteMoveResult{}, err
-		}
-	}
-
 	if err := os.MkdirAll(filepath.Dir(toAbs), 0o755); err != nil {
 		return noteMoveResult{}, err
 	}
 	if err := os.Rename(fromAbs, toAbs); err != nil {
 		return noteMoveResult{}, err
 	}
-	if hasSubtree {
-		if err := os.Rename(fromDirAbs, toDirAbs); err != nil {
-			// Put the note back so the vault never ends up half moved.
-			_ = os.Rename(toAbs, fromAbs)
-			return noteMoveResult{}, err
-		}
-	}
-	pruneEmptyDirs(vaultDir, filepath.Dir(fromAbs))
 
 	updated, err := rewriteLinksAfterMove(vaultDir, moved)
 	if err != nil {
 		return noteMoveResult{}, fmt.Errorf("rewrite links: %w", err)
 	}
 	return noteMoveResult{From: from, Path: to, Moved: moved, LinksUpdated: updated}, nil
-}
-
-// pruneEmptyDirs removes now-empty folders from dir up to (not including) the vault root.
-func pruneEmptyDirs(vaultDir, dir string) {
-	root := filepath.Clean(vaultDir)
-	for d := filepath.Clean(dir); d != root && strings.HasPrefix(d, root+string(filepath.Separator)); d = filepath.Dir(d) {
-		if err := os.Remove(d); err != nil {
-			return
-		}
-	}
 }
 
 // rewriteLinksAfterMove updates links across the vault after `moved` (old -> new path)

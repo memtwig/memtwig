@@ -3,303 +3,226 @@ import { slugify } from "@/lib/format";
 import type { PortalNote } from "@/lib/portal-types";
 
 /**
- * The sidebar tree mirrors the vault's folders: `a/b.md` is the parent of every note in `a/b/*.md`.
- * A folder `a/b/` without an `a/b.md` note becomes a virtual folder node.
+ * File explorer model, Obsidian style: the sidebar shows the vault's real folders and notes.
+ * Folders and notes are separate things (a note `a/b.md` and a folder `a/b/` are siblings).
  */
 
 export const PROFILE_PATH = "persona/profile.md";
-export const SPACE_ORDER = ["Work", "Personal", "AI memory"];
 
-export type TreeNode = {
-  /** Stable id: the note path (`a/b.md`) or, for a virtual folder, the folder key (`a/b/`). */
-  id: string;
-  /** Directory that holds this node's children, without trailing slash (`a/b`). */
-  dir: string;
-  note: PortalNote | null;
-  label: string;
-  children: TreeNode[];
-  /** Notes in the subtree below this node (its own note excluded). */
-  descendants: number;
+export type FolderNode = { kind: "folder"; path: string; name: string; children: TreeNode[]; noteCount: number };
+export type NoteNode = { kind: "note"; path: string; name: string; note: PortalNote };
+export type TreeNode = FolderNode | NoteNode;
+
+export type SortMode = "name-asc" | "name-desc" | "mtime-desc" | "mtime-asc";
+export const SORT_LABELS: Record<SortMode, string> = {
+  "name-asc": "Name (A to Z)",
+  "name-desc": "Name (Z to A)",
+  "mtime-desc": "Modified time (new to old)",
+  "mtime-asc": "Modified time (old to new)",
 };
 
-export type TreeSpace = { name: string; roots: TreeNode[]; total: number };
+/** Folder holding `path` ("" for the vault root). */
+export const dirOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+export const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+export const joinPath = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
-export const stemOf = (path: string) => path.replace(/\.md$/, "");
-export const dirnameOf = (path: string) => {
-  const i = path.lastIndexOf("/");
-  return i < 0 ? "" : path.slice(0, i);
-};
-export const folderKey = (dir: string) => `${dir}/`;
-export const isFolderKey = (id: string) => id.endsWith("/");
-
-export function humanizeSegment(seg: string): string {
-  const s = seg.replace(/[-_]+/g, " ").trim();
-  return s ? s.charAt(0).toUpperCase() + s.slice(1) : seg;
+/** Every folder above `path`, outermost first: `a/b/c.md` -> ["a", "a/b"]. */
+export function foldersAbove(path: string): string[] {
+  const out: string[] = [];
+  for (let d = dirOf(path); d; d = dirOf(d)) out.unshift(d);
+  return out;
 }
 
-/** Maps a vault folder to its sidebar space (Work, Personal, AI memory, or the capitalised top folder). */
+/** Human group used by the graph view ("Work", "Personal", ...). */
 export function humanFolder(raw: string): string {
   const f = raw.trim().replace(/^\/+|\/+$/g, "");
   if (!f) return "Work";
   const top = f.split("/")[0].toLowerCase();
   if (["work", "projects", "meetings", "clients", "progetti", "clienti"].includes(top)) return "Work";
-  if (top === "personal" || top === "personale" || top === "persona") return "Personal";
-  if (top === "memory" || top === "decisions" || top === "ai-memory") return "AI memory";
+  if (["personal", "personale", "persona"].includes(top)) return "Personal";
+  if (["memory", "decisions", "ai-memory"].includes(top)) return "AI memory";
   return top.charAt(0).toUpperCase() + top.slice(1);
 }
 
-/** Parent id of a note: `a/b.md` when that note exists, else the folder key `a/b/`, else undefined (vault root). */
-export function parentIdFor(path: string, existing: ReadonlySet<string>): string | undefined {
-  const dir = dirnameOf(path);
-  if (!dir) return undefined;
-  return existing.has(`${dir}.md`) ? `${dir}.md` : folderKey(dir);
-}
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
-
-function sortNodes(nodes: TreeNode[]) {
-  nodes.sort(
-    (a, b) =>
-      Number(b.id === PROFILE_PATH) - Number(a.id === PROFILE_PATH) ||
-      Number(b.children.length > 0) - Number(a.children.length > 0) ||
-      collator.compare(a.label, b.label) ||
-      a.id.localeCompare(b.id),
-  );
-  for (const n of nodes) sortNodes(n.children);
-}
-
-function countDescendants(node: TreeNode): number {
-  let total = 0;
-  for (const c of node.children) total += (c.note ? 1 : 0) + countDescendants(c);
-  node.descendants = total;
-  return total;
-}
-
-const spaceRank = (name: string) => {
-  const i = SPACE_ORDER.indexOf(name);
-  return i === -1 ? SPACE_ORDER.length : i;
-};
-
-export function buildNoteTree(notes: PortalNote[]): TreeSpace[] {
-  const byStem = new Map<string, TreeNode>();
-  const ensure = (stem: string): TreeNode => {
-    let node = byStem.get(stem);
-    if (!node) {
-      node = {
-        id: folderKey(stem),
-        dir: stem,
-        note: null,
-        label: humanizeSegment(stem.slice(stem.lastIndexOf("/") + 1)),
-        children: [],
-        descendants: 0,
-      };
-      byStem.set(stem, node);
+function sortChildren(nodes: TreeNode[], mode: SortMode) {
+  nodes.sort((a, b) => {
+    // Folders always first, like Obsidian.
+    if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;
+    if (mode.startsWith("mtime") && a.kind === "note" && b.kind === "note") {
+      const d = a.note.updatedOrder - b.note.updatedOrder;
+      if (d !== 0) return mode === "mtime-desc" ? -d : d;
     }
+    const c = collator.compare(a.name, b.name);
+    return mode === "name-desc" ? -c : c;
+  });
+  for (const n of nodes) if (n.kind === "folder") sortChildren(n.children, mode);
+}
+
+/** Builds the vault tree from the notes plus the folder list (which includes empty folders). */
+export function buildFileTree(notes: PortalNote[], folders: string[], mode: SortMode): FolderNode {
+  const root: FolderNode = { kind: "folder", path: "", name: "", children: [], noteCount: 0 };
+  const byPath = new Map<string, FolderNode>([["", root]]);
+  const folderFor = (dir: string): FolderNode => {
+    const hit = byPath.get(dir);
+    if (hit) return hit;
+    const node: FolderNode = { kind: "folder", path: dir, name: baseName(dir), children: [], noteCount: 0 };
+    byPath.set(dir, node);
+    folderFor(dirOf(dir)).children.push(node);
     return node;
   };
-
+  for (const f of folders) folderFor(f);
   for (const note of notes) {
-    const stem = stemOf(note.path);
-    const node = ensure(stem);
-    node.note = note;
-    node.id = note.path;
-    node.label = note.title || "Untitled";
-    for (let d = dirnameOf(stem); d; d = dirnameOf(d)) ensure(d);
+    const parent = folderFor(dirOf(note.path));
+    parent.children.push({ kind: "note", path: note.path, name: note.title || "Untitled", note });
+    for (let d: string | null = parent.path; d !== null; d = d ? dirOf(d) : null) byPath.get(d)!.noteCount++;
   }
+  sortChildren(root.children, mode);
+  return root;
+}
 
-  const roots: TreeNode[] = [];
-  for (const [stem, node] of byStem) {
-    const dir = dirnameOf(stem);
-    if (dir) byStem.get(dir)!.children.push(node);
-    else roots.push(node);
-  }
-
-  // The canonical profile stays pinned at the top of its space, outside its folder.
-  const profile = byStem.get(stemOf(PROFILE_PATH));
-  if (profile?.note) {
-    const parentStem = dirnameOf(stemOf(PROFILE_PATH));
-    const parent = byStem.get(parentStem);
-    if (parent) {
-      parent.children = parent.children.filter((c) => c !== profile);
-      if (!parent.note && parent.children.length === 0) {
-        const i = roots.indexOf(parent);
-        if (i !== -1) roots.splice(i, 1);
+/** Keeps only notes matching `query` and the folders leading to them. */
+export function filterTree(node: FolderNode, query: string): FolderNode {
+  const q = query.trim().toLowerCase();
+  if (!q) return node;
+  const walk = (f: FolderNode): FolderNode | null => {
+    const children: TreeNode[] = [];
+    for (const c of f.children) {
+      if (c.kind === "folder") {
+        const kept = c.name.toLowerCase().includes(q) ? c : walk(c);
+        if (kept) children.push(kept);
+      } else {
+        const n = c.note;
+        if (
+          n.title.toLowerCase().includes(q) ||
+          n.path.toLowerCase().includes(q) ||
+          (n.excerpt ?? "").toLowerCase().includes(q) ||
+          n.content.toLowerCase().includes(q)
+        ) {
+          children.push(c);
+        }
       }
     }
-    roots.push(profile);
-  }
-
-  const spaces = new Map<string, TreeNode[]>();
-  for (const root of roots) {
-    const name = root.note ? root.note.folder : humanFolder(root.dir);
-    const list = spaces.get(name) ?? [];
-    list.push(root);
-    spaces.set(name, list);
-  }
-
-  const out: TreeSpace[] = [];
-  for (const [name, list] of spaces) {
-    // A space backed by a single folder (e.g. Infra = infra/) skips the redundant folder level.
-    const others = list.filter((n) => n.id !== PROFILE_PATH);
-    let rootsOut = list;
-    if (others.length === 1 && !others[0].note) {
-      rootsOut = [...list.filter((n) => n.id === PROFILE_PATH), ...others[0].children];
-    }
-    let total = 0;
-    for (const r of rootsOut) total += (r.note ? 1 : 0) + countDescendants(r);
-    sortNodes(rootsOut);
-    out.push({ name, roots: rootsOut, total });
-  }
-  return out.sort((a, b) => spaceRank(a.name) - spaceRank(b.name) || collator.compare(a.name, b.name));
-}
-
-/** Keeps nodes that match, plus every ancestor of a match. */
-export function filterTree(spaces: TreeSpace[], matches: (node: TreeNode) => boolean): TreeSpace[] {
-  const prune = (nodes: TreeNode[]): TreeNode[] =>
-    nodes.flatMap((n) => {
-      const children = prune(n.children);
-      return matches(n) || children.length > 0 ? [{ ...n, children }] : [];
-    });
-  return spaces.map((s) => ({ ...s, roots: prune(s.roots) })).filter((s) => s.roots.length > 0);
-}
-
-export function indexTree(spaces: TreeSpace[]): Map<string, TreeNode> {
-  const map = new Map<string, TreeNode>();
-  const walk = (nodes: TreeNode[]) => {
-    for (const n of nodes) {
-      map.set(n.id, n);
-      walk(n.children);
-    }
+    return children.length || f.path === "" ? { ...f, children } : null;
   };
-  for (const s of spaces) walk(s.roots);
-  return map;
+  return walk(node) ?? { ...node, children: [] };
 }
 
-/** Ids of every ancestor node of `path` (closest last), using existing notes or folder keys. */
-export function ancestorIds(path: string, existing: ReadonlySet<string>): string[] {
-  const ids: string[] = [];
-  for (let d = dirnameOf(stemOf(path)); d; d = dirnameOf(d)) {
-    ids.unshift(existing.has(`${d}.md`) ? `${d}.md` : folderKey(d));
-  }
-  return ids;
-}
-
-/** First note (depth-first, in display order) inside a node, used when opening a virtual folder. */
-export function firstNoteIn(node: TreeNode): PortalNote | null {
+export function allFolders(node: FolderNode, out: string[] = []): string[] {
   for (const c of node.children) {
-    if (c.note) return c.note;
-    const inner = firstNoteIn(c);
-    if (inner) return inner;
+    if (c.kind === "folder") {
+      out.push(c.path);
+      allFolders(c, out);
+    }
   }
-  return null;
+  return out;
 }
 
-/** `<dir>/<slug>.md`, suffixed `-2`, `-3`… until it doesn't collide with an existing note or folder. */
-export function childPathFor(dir: string, title: string, existing: ReadonlySet<string>): string {
-  const base = slugify(title) || "untitled";
-  const prefix = dir ? `${dir}/` : "";
-  const taken = (stem: string) =>
-    existing.has(`${stem}.md`) || [...existing].some((p) => p.startsWith(`${stem}/`));
-  let stem = `${prefix}${base}`;
-  for (let i = 2; taken(stem); i++) stem = `${prefix}${base}-${i}`;
-  return `${stem}.md`;
+function taken(path: string, existing: ReadonlySet<string>) {
+  return existing.has(path);
 }
 
-/** `existing` without `path` and the notes inside its own sub-notes folder. */
-function withoutSubtree(path: string, existing: ReadonlySet<string>): Set<string> {
-  const own = `${stemOf(path)}/`;
-  return new Set([...existing].filter((p) => p !== path && !p.startsWith(own)));
+/** `<dir>/<slug>.md`, suffixed `-2`, `-3`… until it is free. */
+export function uniqueNotePath(dir: string, title: string, existing: ReadonlySet<string>): string {
+  const slug = slugify(title) || "untitled";
+  let p = joinPath(dir, `${slug}.md`);
+  for (let i = 2; taken(p, existing); i++) p = joinPath(dir, `${slug}-${i}.md`);
+  return p;
+}
+
+/** Folder path for a new folder named `name` inside `dir`, suffixed until it is free. */
+export function uniqueFolderPath(dir: string, name: string, folders: ReadonlySet<string>): string {
+  const clean = cleanFolderName(name) || "untitled";
+  let p = joinPath(dir, clean);
+  for (let i = 2; folders.has(p); i++) p = joinPath(dir, `${clean} ${i}`);
+  return p;
+}
+
+/** Folder names keep the user's spelling; only path-breaking characters go. */
+export function cleanFolderName(name: string): string {
+  return name.replace(/[/\\]/g, " ").replace(/^\.+/, "").replace(/\s+/g, " ").trim();
 }
 
 /** File path a note gets when its title changes: same folder, slug of the title. */
 export function renamePathFor(path: string, title: string, existing: ReadonlySet<string>): string {
-  const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
   const slug = slugify(title) || "untitled";
-  if (`${dir ? `${dir}/` : ""}${slug}.md` === path) return path;
-  return childPathFor(dir, title, withoutSubtree(path, existing));
+  if (joinPath(dirOf(path), `${slug}.md`) === path) return path;
+  const others = new Set([...existing].filter((p) => p !== path));
+  return uniqueNotePath(dirOf(path), title, others);
 }
 
-/** File path a note gets when it is dropped into folder `dir`, keeping its file name. */
+/** File path a note gets when moved into folder `dir`, keeping its file name. */
 export function movePathFor(path: string, dir: string, existing: ReadonlySet<string>): string {
-  const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
-  const target = `${dir ? `${dir}/` : ""}${name}.md`;
-  if (target === path) return path;
-  const others = withoutSubtree(path, existing);
-  const taken = (stem: string) => others.has(`${stem}.md`) || [...others].some((p) => p.startsWith(`${stem}/`));
-  let stem = `${dir ? `${dir}/` : ""}${name}`;
-  for (let i = 2; taken(stem); i++) stem = `${dir ? `${dir}/` : ""}${name}-${i}`;
-  return `${stem}.md`;
+  if (dirOf(path) === dir) return path;
+  const stem = baseName(path).replace(/\.md$/i, "");
+  let p = joinPath(dir, `${stem}.md`);
+  for (let i = 2; taken(p, existing); i++) p = joinPath(dir, `${stem}-${i}.md`);
+  return p;
 }
 
-const EXPANDED_KEY = "memtwig-sidebar:expanded";
-const COLLAPSED_SPACES_KEY = "memtwig-sidebar:collapsed-spaces";
+const EXPANDED_KEY = "memtwig-explorer:expanded";
+const SORT_KEY = "memtwig-explorer:sort";
 
-function readSet(key: string): Set<string> | null {
+function readJSON<T>(key: string): T | null {
   try {
     const raw = localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? new Set(parsed.filter((x): x is string => typeof x === "string")) : null;
+    return raw ? (JSON.parse(raw) as T) : null;
   } catch {
     return null;
   }
 }
-
-function writeSet(key: string, value: Set<string>) {
+function writeJSON(key: string, value: unknown) {
   try {
-    localStorage.setItem(key, JSON.stringify([...value]));
+    localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    /* storage unavailable: state stays in memory */
+    /* storage unavailable: state just won't persist */
   }
 }
 
 export type TreeState = {
   expanded: Set<string>;
-  collapsedSpaces: Set<string>;
-  /** True when nothing was stored yet, so the sidebar can pick sensible defaults. */
-  fresh: boolean;
-  toggleNode: (id: string) => void;
-  expandNodes: (ids: string[]) => void;
-  toggleSpace: (name: string) => void;
+  sort: SortMode;
+  setSort: (m: SortMode) => void;
+  toggleFolder: (path: string) => void;
+  expandFolders: (paths: string[]) => void;
+  collapseAll: () => void;
+  expandAll: (paths: string[]) => void;
+  /** Re-keys expanded folders after a folder move. */
+  renameFolderState: (from: string, to: string) => void;
 };
 
-/** Expanded nodes and collapsed spaces, persisted in localStorage and shared by every Sidebar instance. */
+/** Expanded folders and sort order, persisted in localStorage. */
 export function useTreeState(): TreeState {
-  const [stored] = React.useState(() => readSet(EXPANDED_KEY));
-  const [expanded, setExpanded] = React.useState<Set<string>>(() => stored ?? new Set());
-  const [collapsedSpaces, setCollapsedSpaces] = React.useState<Set<string>>(
-    () => readSet(COLLAPSED_SPACES_KEY) ?? new Set(),
-  );
+  const [expanded, setExpanded] = React.useState<Set<string>>(() => new Set(readJSON<string[]>(EXPANDED_KEY) ?? []));
+  const [sort, setSortState] = React.useState<SortMode>(() => readJSON<SortMode>(SORT_KEY) ?? "name-asc");
+  React.useEffect(() => writeJSON(EXPANDED_KEY, [...expanded]), [expanded]);
+  React.useEffect(() => writeJSON(SORT_KEY, sort), [sort]);
 
-  React.useEffect(() => writeSet(EXPANDED_KEY, expanded), [expanded]);
-  React.useEffect(() => writeSet(COLLAPSED_SPACES_KEY, collapsedSpaces), [collapsedSpaces]);
-
-  const toggleNode = React.useCallback((id: string) => {
+  const toggleFolder = React.useCallback((path: string) => {
     setExpanded((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
       return next;
     });
   }, []);
-
-  const expandNodes = React.useCallback((ids: string[]) => {
+  const expandFolders = React.useCallback((paths: string[]) => {
     setExpanded((prev) => {
-      if (ids.every((id) => prev.has(id))) return prev;
+      if (paths.every((p) => prev.has(p))) return prev;
       const next = new Set(prev);
-      for (const id of ids) next.add(id);
+      for (const p of paths) next.add(p);
       return next;
     });
   }, []);
-
-  const toggleSpace = React.useCallback((name: string) => {
-    setCollapsedSpaces((prev) => {
-      const next = new Set(prev);
-      if (next.has(name)) next.delete(name);
-      else next.add(name);
+  const collapseAll = React.useCallback(() => setExpanded(new Set()), []);
+  const expandAll = React.useCallback((paths: string[]) => setExpanded(new Set(paths)), []);
+  const renameFolderState = React.useCallback((from: string, to: string) => {
+    setExpanded((prev) => {
+      const next = new Set<string>();
+      for (const p of prev) next.add(p === from || p.startsWith(`${from}/`) ? to + p.slice(from.length) : p);
       return next;
     });
   }, []);
-
-  return { expanded, collapsedSpaces, fresh: stored === null, toggleNode, expandNodes, toggleSpace };
+  return { expanded, sort, setSort: setSortState, toggleFolder, expandFolders, collapseAll, expandAll, renameFolderState };
 }

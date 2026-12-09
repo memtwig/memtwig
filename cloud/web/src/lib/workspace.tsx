@@ -4,7 +4,7 @@ import { api, type Me, type NoteSummary } from "@/lib/api";
 type NotesState =
   | { status: "loading" }
   | { status: "error" }
-  | { status: "ready"; notes: NoteSummary[] };
+  | { status: "ready"; notes: NoteSummary[]; folders: string[] };
 
 type Workspace = {
   me: Me;
@@ -32,7 +32,7 @@ export function WorkspaceProvider({
   const reloadNotes = React.useCallback(async () => {
     try {
       const res = await api.notes();
-      setNotes({ status: "ready", notes: res.notes ?? [] });
+      setNotes({ status: "ready", notes: res.notes ?? [], folders: res.folders ?? [] });
     } catch {
       setNotes((prev) => (prev.status === "ready" ? prev : { status: "error" }));
     }

@@ -1,65 +1,88 @@
 import * as React from "react";
 import {
+  ArrowsDownUp,
+  ArrowsInLineVertical,
+  ArrowsOutLineVertical,
   CaretRight,
-  DotsThree,
-  FileText,
+  Copy,
+  FolderPlus,
+  FolderSimple,
   Graph,
+  LinkSimple,
   MagnifyingGlass,
   NotePencil,
   PencilSimple,
-  Plus,
   PlugsConnected,
   SidebarSimple,
   Sparkle,
-  UserCircle,
   Trash,
+  UserCircle,
   X,
 } from "@phosphor-icons/react";
-import { AgentAvatar } from "@/components/AgentAvatar";
 import { Button } from "@/components/ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { filterTree, PROFILE_PATH, type TreeNode, type TreeSpace, type TreeState } from "@/lib/note-tree";
+import {
+  allFolders,
+  dirOf,
+  filterTree,
+  SORT_LABELS,
+  type FolderNode,
+  type SortMode,
+  type TreeNode,
+  type TreeState,
+} from "@/lib/note-tree";
 import type { PortalNote } from "@/lib/portal-types";
 import type { Section } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
-/** Row geometry, shared by the rows and the reddit-style connectors so the curves land on the carets. */
-const ROW_H = 36;
-const ROW_MID = ROW_H / 2;
-/** Child list offset: puts the connector line under the parent caret's centre. */
-const LINE_X = 15;
-/** Horizontal run of the connector curve before it reaches the child row. */
-const CHILD_INSET = 10;
-/** Gap between the parent row (and its hover box) and the start of the first child's line. */
-const FIRST_GAP = 3;
-const CURVE_R = 5;
-/** Stroke width shared with the other sidebar outlines: one device pixel on high-density screens. */
-const HAIRLINE = typeof window !== "undefined" && window.devicePixelRatio >= 2 ? 0.5 : 1;
-/** Centre of a HAIRLINE stroke, so it lands on whole device pixels. */
-const H = HAIRLINE / 2;
-/** Space left between the connector tip and the child row, so it never touches a hover or active box. */
-const TIP_GAP = 3;
+const ROW_H = 32;
+const INDENT = 18;
+const PAD = 8;
+/** Width of the caret slot; notes reserve it too so names line up, like Obsidian. */
+const SLOT = 18;
 
-export type SidebarActions = {
-  onNewChild: (node: TreeNode) => void;
-  onRename: (node: TreeNode) => void;
-  onDelete: (node: TreeNode) => void;
-  /** Re-parent a note (with its sub-notes) under `target`. */
-  onMove: (path: string, target: TreeNode) => void;
-  onNewInSpace: (space: TreeSpace) => void;
+/** File explorer actions, implemented by the Shell (API calls and state). */
+export type ExplorerActions = {
+  newNote: (dir: string) => void;
+  /** Creates folder `name` inside `dir`. */
+  createFolder: (dir: string, name: string) => void;
+  renameNote: (path: string, title: string) => void;
+  renameFolder: (path: string, name: string) => void;
+  requestMove: (node: TreeNode) => void;
+  requestDelete: (node: TreeNode) => void;
+  duplicate: (path: string) => void;
+  copyLink: (path: string) => void;
+  /** Drag & drop: move a note (path ends in .md) or a folder into folder `dir` ("" = vault root). */
+  moveInto: (path: string, dir: string) => void;
 };
+
+const foldersAboveDir = (dir: string) => {
+  const out: string[] = [];
+  for (let d = dirOf(dir); d; d = dirOf(d)) out.unshift(d);
+  return out;
+};
+
+const canMoveInto = (path: string, dir: string) =>
+  path.endsWith(".md") ? dirOf(path) !== dir : dir !== path && !dir.startsWith(`${path}/`) && dirOf(path) !== dir;
 
 export function Sidebar({
   notes,
-  spaces,
+  root,
   tree,
   actions,
   activePath,
@@ -82,9 +105,9 @@ export function Sidebar({
   className,
 }: {
   notes: PortalNote[];
-  spaces: TreeSpace[];
+  root: FolderNode;
   tree: TreeState;
-  actions: SidebarActions;
+  actions: ExplorerActions;
   activePath: string | null;
   section: Section;
   query: string;
@@ -104,204 +127,233 @@ export function Sidebar({
   onCollapse?: () => void;
   className?: string;
 }) {
-  const trimmedQuery = query.trim().toLowerCase();
-  const isSearching = trimmedQuery.length > 0;
-
-  const visibleSpaces = React.useMemo(() => {
-    if (!trimmedQuery) return spaces;
-    return filterTree(spaces, (node) => {
-      const n = node.note;
-      if (!n) return node.label.toLowerCase().includes(trimmedQuery) || node.dir.toLowerCase().includes(trimmedQuery);
-      return (
-        n.title.toLowerCase().includes(trimmedQuery) ||
-        n.path.toLowerCase().includes(trimmedQuery) ||
-        (n.excerpt ?? "").toLowerCase().includes(trimmedQuery) ||
-        n.content.toLowerCase().includes(trimmedQuery)
-      );
-    });
-  }, [spaces, trimmedQuery]);
-
+  const isSearching = query.trim().length > 0;
+  const shown = React.useMemo(() => filterTree(root, query), [root, query]);
   const inContext = notes.filter((n) => n.inAiContext).length;
+  const anyExpanded = tree.expanded.size > 0;
 
-  // Drag a note onto another note or folder to nest it there.
+  const [renaming, setRenaming] = React.useState<string | null>(null);
   const [dragPath, setDragPath] = React.useState<string | null>(null);
-  const [dropId, setDropId] = React.useState<string | null>(null);
-  const canDropOn = (target: TreeNode) => {
-    if (!dragPath || readOnly) return false;
-    if (target.note && target.note.source !== "you") return false;
-    const stem = dragPath.replace(/\.md$/, "");
-    const currentDir = dragPath.includes("/") ? dragPath.slice(0, dragPath.lastIndexOf("/")) : "";
-    return target.id !== dragPath && target.dir !== stem && !target.dir.startsWith(`${stem}/`) && target.dir !== currentDir;
-  };
+  const [dropDir, setDropDir] = React.useState<string | null>(null);
 
-  function renderNode(node: TreeNode, depth: number, isFirst: boolean, isLast: boolean) {
-    const note = node.note;
-    const hasChildren = node.children.length > 0;
-    const isExpanded = hasChildren && (isSearching || tree.expanded.has(node.id));
-    const active = section === "notes" && note !== null && note.path === activePath;
-    const isAi = note !== null && note.source !== "you";
-    const canAddChild = !readOnly && !isAi;
-    const canEdit = !readOnly && note !== null;
-    const draggable = canEdit && !isAi && note !== null && note.path !== PROFILE_PATH && !isSearching;
-    const isDropTarget = dropId === node.id;
-    const label = note ? note.title || "Untitled" : node.label;
+  const editable = !readOnly;
+  const isOpen = (f: FolderNode) => isSearching || tree.expanded.has(f.path);
 
-    const lineTop = isFirst ? FIRST_GAP : 0;
-    const curveY = ROW_MID;
+  // New folder, as in Obsidian: a name field appears right away in the target folder;
+  // the folder is created once, with that name, on Enter.
+  const [creatingIn, setCreatingIn] = React.useState<string | null>(null);
+  function newFolderIn(dir: string) {
+    if (dir) tree.expandFolders([...foldersAboveDir(dir), dir]);
+    setCreatingIn(dir);
+  }
+  const newFolderRow = (dir: string, depth: number) =>
+    creatingIn === dir ? (
+      <li key="__new-folder" role="treeitem" aria-expanded={false}>
+        <div
+          className="flex items-center rounded-md pr-2 text-[0.875rem]"
+          style={{ height: ROW_H, paddingLeft: PAD + depth * INDENT }}
+        >
+          <CaretRight aria-hidden="true" weight="bold" className="shrink-0 text-faint" style={{ width: SLOT, height: 12 }} />
+          <RenameInput
+            initial=""
+            placeholder="Folder name"
+            onDone={(value) => {
+              setCreatingIn(null);
+              if (value) actions.createFolder(dir, value);
+            }}
+          />
+        </div>
+      </li>
+    ) : null;
 
-    return (
-      <li key={node.id} role="treeitem" aria-expanded={hasChildren ? isExpanded : undefined} className="relative" style={depth > 0 ? { paddingLeft: CHILD_INSET } : undefined}>
-        {depth > 0 && (
-          <>
-            {!isLast && (
+  function dragHandlers(node: TreeNode) {
+    const targetDir = node.kind === "folder" ? node.path : dirOf(node.path);
+    return {
+      draggable: editable && !isSearching && renaming !== node.path,
+      onDragStart: (e: React.DragEvent) => {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", node.path);
+        setDragPath(node.path);
+      },
+      onDragEnd: () => {
+        setDragPath(null);
+        setDropDir(null);
+      },
+      onDragOver: (e: React.DragEvent) => {
+        if (!dragPath || !canMoveInto(dragPath, targetDir)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "move";
+        if (dropDir !== targetDir) setDropDir(targetDir);
+      },
+      onDrop: (e: React.DragEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const from = dragPath;
+        setDragPath(null);
+        setDropDir(null);
+        if (from && canMoveInto(from, targetDir)) actions.moveInto(from, targetDir);
+      },
+    };
+  }
+
+  function renderNode(node: TreeNode, depth: number): React.ReactNode {
+    const left = PAD + depth * INDENT;
+    if (node.kind === "folder") {
+      const open = isOpen(node);
+      return (
+        <li
+          key={node.path}
+          role="treeitem"
+          aria-expanded={open}
+          className={cn("relative rounded-md", dropDir === node.path && "drop-target")}
+        >
+          <ContextMenu>
+            <ContextMenuTrigger asChild disabled={renaming === node.path}>
+              <div
+                {...dragHandlers(node)}
+                onClick={() => renaming !== node.path && tree.toggleFolder(node.path)}
+                className={cn(
+                  "explorer-row relative flex cursor-default items-center rounded-md pr-2 text-[0.875rem] data-[state=open]:bg-hover data-[state=open]:text-foreground text-foreground/80 select-none hover:bg-hover hover:text-foreground",
+                  dragPath === node.path && "opacity-50",
+                )}
+                style={{ height: ROW_H, paddingLeft: left }}
+              >
+                <CaretRight
+                  aria-hidden="true"
+                  weight="bold"
+                  className={cn(
+                    "shrink-0 text-faint transition-transform duration-150 motion-reduce:transition-none",
+                    open && "rotate-90",
+                  )}
+                  style={{ width: SLOT, height: 12 }}
+                />
+                {renaming === node.path ? (
+                  <RenameInput
+                    initial={node.name}
+                    onDone={(value) => {
+                      setRenaming(null);
+                      if (value && value !== node.name) actions.renameFolder(node.path, value);
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    aria-label={`${open ? "Collapse" : "Expand"} ${node.name}`}
+                    className="min-w-0 flex-1 truncate pl-1 text-left outline-none focus-visible:underline"
+                  >
+                    {node.name}
+                  </button>
+                )}
+              </div>
+            </ContextMenuTrigger>
+            {editable && (
+              <ContextMenuContent>
+                <ContextMenuItem onSelect={() => actions.newNote(node.path)}>
+                  <NotePencil /> New note
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => newFolderIn(node.path)}>
+                  <FolderPlus /> New folder
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem onSelect={() => actions.requestMove(node)}>
+                  <FolderSimple /> Move folder to…
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => setRenaming(node.path)}>
+                  <PencilSimple /> Rename…
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem variant="destructive" onSelect={() => actions.requestDelete(node)}>
+                  <Trash /> Delete
+                </ContextMenuItem>
+              </ContextMenuContent>
+            )}
+          </ContextMenu>
+          {open && (node.children.length > 0 || creatingIn === node.path) && (
+            <ul role="group" className="relative">
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute bottom-0 left-0 bg-[var(--tree-line)]"
-                style={{ top: lineTop, width: HAIRLINE }}
+                className="pointer-events-none absolute top-0 bottom-1 bg-[var(--line)]"
+                style={{ left: left + SLOT / 2, width: "var(--hairline)" }}
               />
-            )}
-            <svg
-              aria-hidden="true"
-              width={CHILD_INSET}
-              height={curveY + 1}
-              viewBox={`0 0 ${CHILD_INSET} ${curveY + 1}`}
-              fill="none"
-              className="pointer-events-none absolute top-0 left-0 overflow-visible"
-            >
-              <path
-                d={`M ${H} ${isLast ? lineTop : curveY - CURVE_R} L ${H} ${curveY - CURVE_R} Q ${H} ${curveY - H} ${CURVE_R + H} ${curveY - H} L ${CHILD_INSET - TIP_GAP} ${curveY - H}`}
-                stroke="var(--tree-line)"
-                strokeWidth={HAIRLINE}
-              />
-            </svg>
-          </>
-        )}
-
-        <div
-          draggable={draggable}
-          onDragStart={(e) => {
-            if (!note) return;
-            e.dataTransfer.effectAllowed = "move";
-            e.dataTransfer.setData("text/plain", note.path);
-            setDragPath(note.path);
-          }}
-          onDragEnd={() => {
-            setDragPath(null);
-            setDropId(null);
-          }}
-          onDragOver={(e) => {
-            if (!canDropOn(node)) return;
-            e.preventDefault();
-            e.dataTransfer.dropEffect = "move";
-            if (dropId !== node.id) setDropId(node.id);
-          }}
-          onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropId((id) => (id === node.id ? null : id));
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            const from = dragPath;
-            setDragPath(null);
-            setDropId(null);
-            if (from && canDropOn(node)) actions.onMove(from, node);
-          }}
-          className={cn(
-            "group/row relative flex items-center gap-2 rounded-md pr-1 pl-1.5 text-[0.875rem] transition-colors",
-            active ? "nav-pill-active text-foreground" : "text-foreground/85 hover:bg-hover hover:text-foreground",
-            isDropTarget && "drop-target",
-            dragPath === note?.path && "opacity-50",
+              {newFolderRow(node.path, depth + 1)}
+              {node.children.map((c) => renderNode(c, depth + 1))}
+            </ul>
           )}
-          style={{ height: ROW_H }}
-        >
-          {hasChildren ? (
-            <button
-              type="button"
-              aria-label={isExpanded ? `Collapse ${label}` : `Expand ${label}`}
-              onClick={() => tree.toggleNode(node.id)}
-              className="-mx-1 flex size-[26px] shrink-0 items-center justify-center rounded-xs text-faint transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <CaretRight
-                weight="bold"
-                className={cn(
-                  "size-4 transition-transform duration-150 motion-reduce:transition-none",
-                  isExpanded && "rotate-90",
-                )}
-              />
-            </button>
-          ) : null}
+        </li>
+      );
+    }
 
-          <button
-            type="button"
-            aria-current={active ? "page" : undefined}
-            onClick={() => {
-              if (note) onOpenNote(note.path);
-              else tree.toggleNode(node.id);
-            }}
-            className="flex h-full min-w-0 flex-1 items-center gap-2 text-left outline-none focus-visible:underline"
-          >
-            {/* Branches lead with their caret; leaves lead with their icon, so labels line up. */}
-            {hasChildren ? null : isAi ? (
-              <AgentAvatar agent={note!.source as Exclude<PortalNote["source"], "you">} size="xs" />
-            ) : (
-              <FileText aria-hidden="true" className={cn("size-[18px] shrink-0", active ? "text-foreground/70" : "text-faint")} />
-            )}
-            <span className={cn("min-w-0 flex-1 truncate", note && !note.title && "text-faint")}>{label}</span>
-            {node.id === PROFILE_PATH && label.trim().toLowerCase() !== "profile" && (
-              <span className="shrink-0 rounded-full bg-black/[0.06] px-1.5 py-px text-[0.75rem] leading-4 text-faint dark:bg-white/[0.08]">
-                Profile
-              </span>
-            )}
-            {note && !note.inAiContext && <span className="shrink-0 px-1 text-xs text-faint">Off</span>}
-          </button>
-
-          {hasChildren && (
-            <span
-              aria-label={`${node.children.length} inside`}
-              className="tabular inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-black/[0.05] px-1.5 text-[0.75rem] text-muted-foreground group-hover/row:hidden group-has-[:focus-visible]/row:hidden dark:bg-white/[0.07]"
-            >
-              {node.children.length}
-            </span>
-          )}
-
-          {(canAddChild || canEdit) && (
+    const note = node.note;
+    const active = section === "notes" && note.path === activePath;
+    return (
+      <li key={node.path} role="treeitem" aria-selected={active}>
+        <ContextMenu>
+          <ContextMenuTrigger asChild disabled={renaming === node.path}>
             <div
+              {...dragHandlers(node)}
+              onClick={() => renaming !== node.path && onOpenNote(note.path)}
               className={cn(
-                "hidden shrink-0 items-center group-hover/row:flex group-has-[:focus-visible]/row:flex has-[[data-state=open]]:flex [@media(hover:none)]:flex",
-                active && !hasChildren && "flex",
+                "explorer-row relative flex cursor-default items-center rounded-md pr-2 text-[0.875rem] data-[state=open]:bg-hover data-[state=open]:text-foreground select-none",
+                active ? "nav-pill-active text-foreground" : "text-foreground/80 hover:bg-hover hover:text-foreground",
+                dragPath === node.path && "opacity-50",
               )}
+              style={{ height: ROW_H, paddingLeft: left + SLOT }}
             >
-              <RowMenu node={node} label={label} canAddChild={canAddChild} canEdit={canEdit} actions={actions} />
-              {canAddChild && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`New sub-note in ${label}`}
-                      onClick={() => {
-                        tree.expandNodes([node.id]);
-                        actions.onNewChild(node);
-                      }}
-                      className="size-6 rounded-xs text-muted-foreground hover:bg-hover hover:text-foreground"
-                    >
-                      <Plus className="size-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">New sub-note</TooltipContent>
-                </Tooltip>
+              {renaming === node.path ? (
+                <RenameInput
+                  initial={note.title}
+                  onDone={(value) => {
+                    setRenaming(null);
+                    if (value && value !== note.title) actions.renameNote(note.path, value);
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "min-w-0 flex-1 truncate pl-1 text-left outline-none focus-visible:underline",
+                    !note.title && "text-faint",
+                  )}
+                >
+                  {note.title || "Untitled"}
+                </button>
               )}
             </div>
-          )}
-        </div>
-
-        {isExpanded && (
-          <ul role="group" className="relative flex flex-col" style={{ marginLeft: LINE_X }}>
-            {node.children.map((child, idx) => renderNode(child, depth + 1, idx === 0, idx === node.children.length - 1))}
-          </ul>
-        )}
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            {editable && (
+              <>
+                <ContextMenuItem onSelect={() => actions.requestMove(node)}>
+                  <FolderSimple /> Move file to…
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => setRenaming(node.path)}>
+                  <PencilSimple /> Rename…
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => actions.duplicate(note.path)}>
+                  <Copy /> Make a copy
+                </ContextMenuItem>
+              </>
+            )}
+            <ContextMenuItem onSelect={() => actions.copyLink(note.path)}>
+              <LinkSimple /> Copy link
+            </ContextMenuItem>
+            {editable && (
+              <>
+                <ContextMenuSeparator />
+                <ContextMenuItem variant="destructive" onSelect={() => actions.requestDelete(node)}>
+                  <Trash /> Delete
+                </ContextMenuItem>
+              </>
+            )}
+          </ContextMenuContent>
+        </ContextMenu>
       </li>
     );
   }
+
+  const toolIcon = "size-8 text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover";
 
   return (
     <aside aria-label="Workspace" className={cn("flex h-full min-h-0 flex-col", className)}>
@@ -324,23 +376,6 @@ export function Sidebar({
           </div>
         </button>
         <div className="flex items-center gap-0.5">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="New note"
-                disabled={readOnly}
-                onClick={onNewNote}
-                className="text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover"
-              >
-                <NotePencil className="size-5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              New note <span className="opacity-60">⌘N</span>
-            </TooltipContent>
-          </Tooltip>
           {onCollapse && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -437,56 +472,119 @@ export function Sidebar({
         </nav>
       </div>
 
-      <div className="scroll-thin mt-2 min-h-0 flex-1 overflow-y-auto px-2.5 pb-4">
-        {visibleSpaces.length === 0 && (
-          <p className="px-3 py-6 text-[0.875rem] text-muted-foreground">No matches</p>
-        )}
-        {visibleSpaces.map((space) => {
-          const isOpen = isSearching || !tree.collapsedSpaces.has(space.name);
-          const isAiSpace = space.name === "AI memory";
-          return (
-            <section key={space.name} aria-label={space.name} className="pt-4 first:pt-1.5">
-              <div className="flex h-8 items-center gap-1 pr-1 pl-1.5">
-                <button
-                  type="button"
-                  aria-expanded={isOpen}
-                  onClick={() => tree.toggleSpace(space.name)}
-                  className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left text-[0.8125rem] font-medium text-muted-foreground transition-colors hover:text-foreground"
+
+      {/* Explorer toolbar, as in Obsidian: new note, new folder, sort, collapse/expand all. */}
+      <div className="flex shrink-0 items-center gap-0.5 px-3 pt-2.5 pb-1">
+        {editable && (
+          <>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button variant="ghost" size="icon-sm" aria-label="New note" onClick={onNewNote} className={toolIcon}>
+                  <NotePencil className="size-[18px]" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">New note</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="New folder"
+                  onClick={() => newFolderIn(activePath ? dirOf(activePath) : "")}
+                  className={toolIcon}
                 >
-                  <span className="flex size-[18px] shrink-0 items-center justify-center text-faint">
-                    <CaretRight
-                      weight="bold"
-                      className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", isOpen && "rotate-90")}
-                    />
-                  </span>
-                  <span className="truncate">{space.name}</span>
-                  <span className="tabular ml-1 text-[0.75rem] font-normal text-faint">{space.total}</span>
-                </button>
-                {!isAiSpace && !readOnly && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={`New note in ${space.name}`}
-                        onClick={() => actions.onNewInSpace(space)}
-                        className="size-6 rounded-xs text-muted-foreground hover:bg-hover hover:text-foreground"
-                      >
-                        <Plus className="size-4" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom">New note in {space.name}</TooltipContent>
-                  </Tooltip>
-                )}
-              </div>
-              {isOpen && (
-                <ul role="tree" aria-label={space.name} className="flex flex-col">
-                  {space.roots.map((root, idx) => renderNode(root, 0, idx === 0, idx === space.roots.length - 1))}
-                </ul>
+                  <FolderPlus className="size-[18px]" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">New folder</TooltipContent>
+            </Tooltip>
+          </>
+        )}
+        <DropdownMenu>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-sm" aria-label="Change sort order" className={toolIcon}>
+                  <ArrowsDownUp className="size-[18px]" />
+                </Button>
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Change sort order</TooltipContent>
+          </Tooltip>
+          <DropdownMenuContent align="start" className="w-60">
+            <DropdownMenuRadioGroup value={tree.sort} onValueChange={(v) => tree.setSort(v as SortMode)}>
+              {(Object.keys(SORT_LABELS) as SortMode[]).map((m) => (
+                <DropdownMenuRadioItem key={m} value={m}>
+                  {SORT_LABELS[m]}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={anyExpanded ? "Collapse all" : "Expand all"}
+              onClick={() => (anyExpanded ? tree.collapseAll() : tree.expandAll(allFolders(root)))}
+              className={toolIcon}
+            >
+              {anyExpanded ? (
+                <ArrowsInLineVertical className="size-[18px]" />
+              ) : (
+                <ArrowsOutLineVertical className="size-[18px]" />
               )}
-            </section>
-          );
-        })}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{anyExpanded ? "Collapse all" : "Expand all"}</TooltipContent>
+        </Tooltip>
+      </div>
+
+      <div
+        className={cn(
+          "scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3",
+          dropDir === "" && "drop-target-root",
+        )}
+        onDragOver={(e) => {
+          if (!dragPath || !canMoveInto(dragPath, "")) return;
+          e.preventDefault();
+          if (dropDir !== "") setDropDir("");
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropDir(null);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          const from = dragPath;
+          setDragPath(null);
+          setDropDir(null);
+          if (from && canMoveInto(from, "")) actions.moveInto(from, "");
+        }}
+      >
+        {shown.children.length === 0 && creatingIn !== "" ? (
+          <p className="px-2.5 py-6 text-[0.875rem] text-muted-foreground">{isSearching ? "No matches" : "No notes yet"}</p>
+        ) : (
+          <ul role="tree" aria-label="Notes" className="flex flex-col">
+            {newFolderRow("", 0)}
+            {shown.children.map((c) => renderNode(c, 0))}
+          </ul>
+        )}
+        {/* Empty area below the tree: right-click for New note / New folder at the vault root. */}
+        <ContextMenu>
+          <ContextMenuTrigger asChild disabled={!editable}>
+            <div className="min-h-16 flex-1" />
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem onSelect={() => actions.newNote("")}>
+              <NotePencil /> New note
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => newFolderIn("")}>
+              <FolderPlus /> New folder
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
       </div>
 
       {setupProgress && onOpenOnboarding && (
@@ -515,52 +613,60 @@ export function Sidebar({
   );
 }
 
-function RowMenu({
-  node,
-  label,
-  canAddChild,
-  canEdit,
-  actions,
+/** Inline rename field, as in Obsidian: Enter or blur saves, Escape cancels. */
+function RenameInput({
+  initial,
+  placeholder,
+  onDone,
 }: {
-  node: TreeNode;
-  label: string;
-  canAddChild: boolean;
-  canEdit: boolean;
-  actions: SidebarActions;
+  initial: string;
+  placeholder?: string;
+  onDone: (value: string | null) => void;
 }) {
+  const [value, setValue] = React.useState(initial);
+  const done = React.useRef(false);
+  const ref = React.useRef<HTMLInputElement>(null);
+  const focused = React.useRef(false);
+  // Opened from a context menu: focus after the menu has closed and released its focus trap.
+  // Retry for a few ticks: menus and dialogs hand focus back asynchronously.
+  React.useEffect(() => {
+    let ticks = 0;
+    let selected = false;
+    const t = window.setInterval(() => {
+      const el = ref.current;
+      if (!el || done.current || ++ticks > 12) return window.clearInterval(t);
+      if (document.activeElement !== el) el.focus();
+      if (!selected && document.activeElement === el) {
+        el.select();
+        selected = true;
+      }
+    }, 25);
+    return () => window.clearInterval(t);
+  }, []);
+  const finish = (v: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(v === null ? null : v.trim());
+  };
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label={`Actions for ${label}`}
-          className="size-6 rounded-xs text-muted-foreground hover:bg-hover hover:text-foreground data-[state=open]:bg-hover data-[state=open]:text-foreground"
-        >
-          <DotsThree className="size-[18px]" weight="bold" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" side="right" sideOffset={6} className="w-48">
-        {canAddChild && (
-          <DropdownMenuItem onSelect={() => actions.onNewChild(node)}>
-            <Plus className="size-4" />
-            New sub-note
-          </DropdownMenuItem>
-        )}
-        {canEdit && (
-          <>
-            <DropdownMenuItem onSelect={() => actions.onRename(node)}>
-              <PencilSimple className="size-4" />
-              Rename
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onSelect={() => actions.onDelete(node)}>
-              <Trash className="size-4" />
-              Delete
-            </DropdownMenuItem>
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <input
+      ref={ref}
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") finish(value);
+        else if (e.key === "Escape") finish(null);
+      }}
+      onFocus={() => (focused.current = true)}
+      onBlur={() => {
+        // Only a real blur (after the field had focus) saves; the closing menu's blur is ignored.
+        if (focused.current) finish(value);
+      }}
+      aria-label="Name"
+      placeholder={placeholder}
+      className="hairline-field mr-1 ml-0.5 h-[26px] min-w-0 flex-1 rounded-[5px] bg-background px-1.5 text-[0.875rem] text-foreground outline-none"
+    />
   );
 }
