@@ -23,6 +23,10 @@ export type Me = {
   user: User;
   tenant: Tenant;
   passkeys_count: number;
+  /** Session is fresh enough to register a passkey (signed in within the last 15 minutes). */
+  passkey_can_register?: boolean;
+  /** No passkey yet and the session is fresh enough to add one. */
+  passkey_prompt_eligible?: boolean;
   mcp_url: string;
   is_read_only: boolean;
   subscription: {
@@ -45,6 +49,8 @@ export type NoteSummary = {
   folder: string;
   size_bytes: number;
   excerpt: string;
+  /** False for notes under `private/`; missing on older servers. */
+  in_ai_context?: boolean;
 };
 
 export type Note = {
@@ -54,6 +60,8 @@ export type Note = {
   status: string;
   updated: string;
   size_bytes: number;
+  /** False for notes under `private/`; missing on older servers. */
+  in_ai_context?: boolean;
 };
 
 export type SearchResult = {
@@ -76,6 +84,7 @@ export type GraphNode = {
   folder: string;
   status: string;
   size_bytes: number;
+  in_ai_context?: boolean;
 };
 
 export type GraphEdge = { source: string; target: string; kind: "link" | "decision" };
@@ -172,7 +181,13 @@ export type CuratorRun = {
   summary_md?: string;
   error_message?: string;
   created_at: string;
+  /** Vault files the run's commit changed. */
+  files_touched?: string[];
 };
+
+export type CuratorActiveJob = { status: "queued" | "running"; created_at: string };
+
+export type CuratorRunsResponse = { runs: CuratorRun[]; active_job?: CuratorActiveJob | null };
 
 export type Passkey = {
   id: string;
@@ -308,7 +323,7 @@ export const api = {
     return res && typeof res === "object" && "import" in res ? res.import : (res as ImportJob);
   },
   listImports: () => request<{ imports: ImportJob[] | null }>("GET", "/api/v1/imports"),
-  curatorRuns: (limit = 20) => request<{ runs: CuratorRun[] }>("GET", `/api/v1/curator/runs?limit=${limit}`),
+  curatorRuns: (limit = 20) => request<CuratorRunsResponse>("GET", `/api/v1/curator/runs?limit=${limit}`),
   curatorRun: () => request<{ status: "queued" | "already_queued" }>("POST", "/api/v1/curator/run"),
   curatorRevert: () =>
     request<{ status: string; run_id: string; reverted_by_sha: string }>("POST", "/api/v1/curator/revert"),

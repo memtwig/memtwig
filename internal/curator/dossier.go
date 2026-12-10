@@ -121,7 +121,7 @@ func SelectDossierHubs(vaultRoot string, since time.Time, n int) ([]HubCandidate
 	}
 	var all []info
 	for _, nt := range notes {
-		if vault.IsUntrustedTrust(nt.Trust) || vault.IsImportedPath(nt.RelPath) {
+		if IsPrivatePath(nt.RelPath) || vault.IsUntrustedTrust(nt.Trust) || vault.IsImportedPath(nt.RelPath) {
 			continue
 		}
 		d := since.IsZero()
@@ -193,6 +193,9 @@ func BuildHubDossierContext(vaultRoot, hubRel string, maxChars int) (currentAuto
 		maxChars = DefaultDossierCtxChars
 	}
 	hubRel = normalizeRelPath(hubRel)
+	if IsPrivatePath(hubRel) {
+		return "", "", nil, nil // private hubs never produce dossiers or evidence
+	}
 	hub, err := vault.ParseNote("", vaultRoot, hubRel)
 	if err != nil {
 		return "", "", nil, err

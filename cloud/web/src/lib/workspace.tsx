@@ -51,12 +51,17 @@ export function WorkspaceProvider({
 
   const signOut = React.useCallback(async () => {
     try {
+      sessionStorage.removeItem(`memtwig-passkey-prompt-dismissed:${me.user.id}`);
+    } catch {
+      /* storage unavailable */
+    }
+    try {
       await api.logout();
     } catch {
       /* the session may already be gone (revoke-all); signing out locally is enough */
     }
     onSignedOut();
-  }, [onSignedOut]);
+  }, [me.user.id, onSignedOut]);
 
   React.useEffect(() => {
     void reloadNotes();

@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"github.com/memtwig/memtwig/internal/vault"
 )
 
 // handleNoteMove serves POST /api/v1/note/move {"from":"a/b.md","to":"a/c.md"}.
@@ -110,7 +108,9 @@ func rewriteLinksAfterMove(vaultDir string, moved map[string]string) (int, error
 	for o, n := range moved {
 		newToOld[n] = o
 	}
-	notes, err := vault.WalkNotes(DefaultVaultName, vaultDir)
+	// Panel walk (includes top-level private/) so links inside private notes are
+	// rewritten too when a note moves into or out of private/.
+	notes, err := walkPanelNotes(vaultDir)
 	if err != nil {
 		return 0, err
 	}

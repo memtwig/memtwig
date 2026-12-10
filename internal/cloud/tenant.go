@@ -89,12 +89,13 @@ type TenantContext struct {
 }
 
 // WorkingSnapshot returns the cached get_context snapshot, rebuilding it when stale.
+// The snapshot is sanitized so no private/ path reference ever reaches get_context.
 func (tc *TenantContext) WorkingSnapshot() string {
 	if tc == nil || tc.entry == nil {
 		if tc == nil {
 			return ""
 		}
-		return mcp.BuildWorkingSnapshot(tc.VaultDir, time.Now())
+		return sanitizePrivateLines(mcp.BuildWorkingSnapshot(tc.VaultDir, time.Now()))
 	}
 	return tc.entry.cachedSnapshot(tc.now())
 }
@@ -105,7 +106,7 @@ func (tc *TenantContext) ProfileSnippet() string {
 		return ""
 	}
 	if tc.entry == nil {
-		return loadTenantProfileSnippet(tc)
+		return sanitizePrivateLines(loadTenantProfileSnippet(tc))
 	}
 	return tc.entry.cachedProfile(tc)
 }
@@ -149,7 +150,7 @@ func (e *poolEntry) cachedSnapshot(now time.Time) string {
 	if e.snapshotValid && now.Sub(e.snapshotAt) < snapshotMaxAge && !now.Before(e.snapshotAt) {
 		return e.snapshot
 	}
-	e.snapshot = mcp.BuildWorkingSnapshot(e.vaultDir, now)
+	e.snapshot = sanitizePrivateLines(mcp.BuildWorkingSnapshot(e.vaultDir, now))
 	e.snapshotAt = now
 	e.snapshotValid = true
 	return e.snapshot
@@ -159,7 +160,7 @@ func (e *poolEntry) cachedProfile(tc *TenantContext) string {
 	e.cacheMu.Lock()
 	defer e.cacheMu.Unlock()
 	if !e.profileValid {
-		e.profile = loadTenantProfileSnippet(tc)
+		e.profile = sanitizePrivateLines(loadTenantProfileSnippet(tc))
 		e.profileValid = true
 	}
 	return e.profile

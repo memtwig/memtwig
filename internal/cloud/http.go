@@ -352,21 +352,24 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 	_ = json.Unmarshal(body, &envelope)
 
 	var toolName, searchQuery string
+	var toolArgs map[string]any
 	var clientUI bool
 	switch envelope.Method {
 	case "tools/call":
 		var toolParams struct {
-			Name      string `json:"name"`
-			Arguments struct {
-				Query string `json:"query"`
-				Focus string `json:"focus"`
-			} `json:"arguments"`
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
 		}
 		if json.Unmarshal(envelope.Params, &toolParams) == nil {
 			toolName = toolParams.Name
-			searchQuery = toolParams.Arguments.Query
+			toolArgs = toolParams.Arguments
+			if q, ok := toolArgs["query"].(string); ok {
+				searchQuery = q
+			}
 			if toolName == "get_context" {
-				searchQuery = toolParams.Arguments.Focus
+				if f, ok := toolArgs["focus"].(string); ok {
+					searchQuery = f
+				}
 			}
 		}
 	case "initialize":
@@ -422,6 +425,12 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 
 	readPath := isReadOnlyMCPRequest(envelope.Method, toolName)
 	run := func(tc *TenantContext) error {
+		// Cloud private/ exclusion: refuse private targets before the MCP server
+		// sees them (no read, no write, no proposal, no forget).
+		if envelope.Method == "tools/call" && privateMCPTarget(toolName, toolArgs, tc.VaultDir) {
+			respBytes = privateToolErrorResponse(envelope.ID)
+			return nil
+		}
 		if !readPath && !p.ReadOnly && isWriteMCPTool(toolName) && h.maxTenantBytes > 0 {
 			curBytes, bErr := TenantStorageBytes(tc.RootDir)
 			if bErr != nil {
@@ -471,6 +480,12 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 		respBytes, isNotif, hErr = srv.HandleMessage(r.Context(), body)
 		if hErr != nil {
 			return hErr
+		}
+		if !isNotif && shouldFilterPrivateMCPResponse(envelope.Method, toolName) {
+			// Strip any private hits the server surfaced (search/get_context/
+			// memory_search/memory_list/memory_proposals): private notes never
+			// reach MCP clients, without altering verified public note bodies.
+			respBytes = filterPrivateMCPResponse(respBytes)
 		}
 		if !isNotif && !p.ReadOnly && isMutatingMCPTool(toolName) {
 			mutated = true

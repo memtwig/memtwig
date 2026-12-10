@@ -7,7 +7,8 @@ import { useWorkspace } from "@/lib/workspace";
 import { formatBytes, formatDay } from "@/lib/format";
 import { isSubscribed, planName, planState } from "@/lib/plan";
 import { currentPath, navigate, useLocation } from "@/lib/router";
-import { createCredential, passkeysSupported } from "@/lib/webauthn";
+import { registerPasskey } from "@/lib/passkey";
+import { passkeysSupported } from "@/lib/webauthn";
 import { Page, Section, Row, Dot } from "@/components/Page";
 import { SegmentedTabs } from "@/components/SegmentedTabs";
 import { Button } from "@/components/ui/button";
@@ -215,19 +216,13 @@ function Passkeys() {
     setProblem(null);
     setAdding(true);
     try {
-      const begin = await api.passkeyRegisterBegin();
-      const attestation = await createCredential(begin.options);
-      await api.passkeyRegisterFinish(begin.challenge_id, deviceLabel(), attestation);
-      toast.success("Passkey added");
-      await load();
-      void refreshMe();
-    } catch (err) {
-      if (err instanceof DOMException) {
-        if (err.name !== "NotAllowedError" && err.name !== "AbortError") {
-          setProblem({ code: "device", message: "This device couldn't create a passkey." });
-        }
-      } else {
-        setProblem({ code: err instanceof ApiError ? err.code : "unknown", message: errorMessage(err) });
+      const res = await registerPasskey();
+      if (res.ok) {
+        toast.success("Passkey added");
+        await load();
+        void refreshMe();
+      } else if (!res.cancelled) {
+        setProblem({ code: res.code, message: res.message });
       }
     } finally {
       setAdding(false);
@@ -333,25 +328,6 @@ function Passkeys() {
       </AlertDialog>
     </Section>
   );
-}
-
-function deviceLabel(): string {
-  const ua = navigator.userAgent;
-  const os = /iPhone/.test(ua)
-    ? "iPhone"
-    : /iPad/.test(ua)
-      ? "iPad"
-      : /Android/.test(ua)
-        ? "Android"
-        : /Mac/.test(ua)
-          ? "Mac"
-          : /Windows/.test(ua)
-            ? "Windows"
-            : /Linux/.test(ua)
-              ? "Linux"
-              : "This device";
-  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "";
-  return browser ? `${os}, ${browser}` : os;
 }
 
 function importJobSummary(j: ImportJob): string {

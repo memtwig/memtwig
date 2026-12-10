@@ -1,6 +1,7 @@
 package cloud
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -328,6 +329,9 @@ func (s *CloudServer) handleCuratorRevert(w http.ResponseWriter, r *http.Request
 }
 
 // handleCuratorRuns serves GET /api/v1/curator/runs.
+// Backwards-compatible {runs:[...]} plus, per run, "files_touched" computed from
+// the tenant git repo (no DB column needed) and a top-level "active_job"
+// (null, or {status, created_at} while a curate job is queued/running).
 func (s *CloudServer) handleCuratorRuns(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
@@ -352,5 +356,81 @@ func (s *CloudServer) handleCuratorRuns(w http.ResponseWriter, r *http.Request) 
 	if runs == nil {
 		runs = []CuratorRun{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+	filesBySHA := s.curatorRunsFilesTouched(r.Context(), t.ID, runs)
+	enriched := make([]curatorRunResponse, 0, len(runs))
+	for _, run := range runs {
+		files := filesBySHA[run.CommitSHA]
+		if files == nil {
+			files = []string{}
+		}
+		enriched = append(enriched, curatorRunResponse{
+			CuratorRun:   run,
+			FilesTouched: files,
+		})
+	}
+	var activeJob any
+	if job, ok, jErr := s.store.GetActiveJob(r.Context(), t.ID, "curate"); jErr != nil {
+		writeJSONError(w, http.StatusInternalServerError, "store_error")
+		return
+	} else if ok {
+		activeJob = map[string]any{
+			"status":     job.Status,
+			"created_at": job.CreatedAt.UTC().Format(time.RFC3339),
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": enriched, "active_job": activeJob})
+}
+
+type curatorRunResponse struct {
+	CuratorRun
+	FilesTouched []string `json:"files_touched"`
+}
+
+// curatorRunsFilesTouched resolves touched vault files for all curator runs that
+// carry a commit SHA inside a single tenant read lock. Uses `--root` and `-z` so
+// initial commits and non-ASCII paths are decoded verbatim without octal quoting.
+func (s *CloudServer) curatorRunsFilesTouched(ctx context.Context, tenantID string, runs []CuratorRun) map[string][]string {
+	outMap := make(map[string][]string)
+	var shas []string
+	seen := make(map[string]bool)
+	for _, run := range runs {
+		sha := strings.TrimSpace(run.CommitSHA)
+		if sha == "" || seen[sha] || !isValidCommitSHA(sha) {
+			continue
+		}
+		seen[sha] = true
+		shas = append(shas, sha)
+	}
+	if len(shas) == 0 || s.tenants == nil {
+		return outMap
+	}
+	_ = s.tenants.WithTenantRead(ctx, tenantID, TenantOptions{ReadOnly: true}, func(tc *TenantContext) error {
+		for _, sha := range shas {
+			out, err := runGit(ctx, tc.GitDir, tc.VaultDir, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", sha)
+			if err != nil {
+				continue
+			}
+			var files []string
+			for _, part := range strings.Split(out, "\x00") {
+				if part = strings.TrimSpace(part); part != "" {
+					files = append(files, part)
+				}
+			}
+			outMap[sha] = files
+		}
+		return nil
+	})
+	return outMap
+}
+
+func isValidCommitSHA(sha string) bool {
+	if len(sha) < 7 || len(sha) > 64 {
+		return false
+	}
+	for _, c := range sha {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
 }

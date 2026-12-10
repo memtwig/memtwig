@@ -1205,6 +1205,41 @@ func (s *PGStore) FailJob(ctx context.Context, jobID string, errMsg string, next
 	return err
 }
 
+// GetActiveJob returns the in-flight job for a tenant+kind: running wins over queued,
+// then earliest created_at (mirrors MemStore.GetActiveJob).
+func (s *PGStore) GetActiveJob(ctx context.Context, tenantID, kind string) (Job, bool, error) {
+	var j Job
+	var payload []byte
+	var dedupe, lockedBy *string
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, tenant_id, kind, payload, status, attempts, max_attempts, run_after,
+		        locked_at, locked_by, last_error, dedupe_key, created_at, updated_at
+		 FROM jobs
+		 WHERE tenant_id = $1 AND kind = $2 AND status IN ('queued', 'running')
+		 ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END, created_at ASC, id ASC
+		 LIMIT 1`,
+		tenantID, kind,
+	).Scan(
+		&j.ID, &j.TenantID, &j.Kind, &payload, &j.Status,
+		&j.Attempts, &j.MaxAttempts, &j.RunAfter, &j.LockedAt, &lockedBy,
+		&j.LastError, &dedupe, &j.CreatedAt, &j.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Job{}, false, nil
+	}
+	if err != nil {
+		return Job{}, false, err
+	}
+	j.Payload = payload
+	if lockedBy != nil {
+		j.LockedBy = *lockedBy
+	}
+	if dedupe != nil {
+		j.DedupeKey = *dedupe
+	}
+	return j, true, nil
+}
+
 func (s *PGStore) CreateCuratorRun(ctx context.Context, run CuratorRun) error {
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO curator_runs (

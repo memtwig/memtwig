@@ -9,10 +9,12 @@ import {
   FolderSimple,
   Graph,
   LinkSimple,
+  LockSimple,
   MagnifyingGlass,
   NotePencil,
   PencilSimple,
   PlugsConnected,
+  Plus,
   SidebarSimple,
   Sparkle,
   Trash,
@@ -38,10 +40,19 @@ import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   allFolders,
+  canDropOnSection,
+  canMoveInto,
   dirOf,
-  filterTree,
+  filterNodes,
+  isStructuralFolder,
+  PERSONAL_NOTES_DIR,
+  PRIVATE_DIR,
+  sectionDropDir,
+  sectionOfPath,
   SORT_LABELS,
   type FolderNode,
+  type SectionId,
+  type SectionNode,
   type SortMode,
   type TreeNode,
   type TreeState,
@@ -77,12 +88,21 @@ const foldersAboveDir = (dir: string) => {
   return out;
 };
 
-const canMoveInto = (path: string, dir: string) =>
-  path.endsWith(".md") ? dirOf(path) !== dir : dir !== path && !dir.startsWith(`${path}/`) && dirOf(path) !== dir;
+/** Drop targets are keyed so a section header never collides with a folder of the same name. */
+const sectionKey = (id: SectionId) => `section:${id}`;
+const folderKey = (path: string) => `folder:${path}`;
+const ROOT_KEY = "root";
+
+type ShownSection = Omit<SectionNode, "children"> & { children: TreeNode[] | null };
+
+const sectionFolders = (sections: SectionNode[]) =>
+  sections.flatMap((s) =>
+    s.children.filter((c): c is FolderNode => c.kind === "folder").flatMap((c) => allFolders(c)),
+  );
 
 export function Sidebar({
   notes,
-  root,
+  sections,
   tree,
   actions,
   activePath,
@@ -105,7 +125,7 @@ export function Sidebar({
   className,
 }: {
   notes: PortalNote[];
-  root: FolderNode;
+  sections: SectionNode[];
   tree: TreeState;
   actions: ExplorerActions;
   activePath: string | null;
@@ -128,13 +148,16 @@ export function Sidebar({
   className?: string;
 }) {
   const isSearching = query.trim().length > 0;
-  const shown = React.useMemo(() => filterTree(root, query), [root, query]);
-  const inContext = notes.filter((n) => n.inAiContext).length;
-  const anyExpanded = tree.expanded.size > 0;
+  const shown = React.useMemo(
+    () => sections.map((s) => ({ ...s, children: filterNodes(s.children, query) })),
+    [sections, query],
+  );
+  const visible = isSearching ? shown.filter((s) => s.children !== null) : shown;
+  const anyExpanded = tree.expanded.size > 0 || tree.sections.size > 0;
 
   const [renaming, setRenaming] = React.useState<string | null>(null);
   const [dragPath, setDragPath] = React.useState<string | null>(null);
-  const [dropDir, setDropDir] = React.useState<string | null>(null);
+  const [dropTarget, setDropTarget] = React.useState<string | null>(null);
 
   const editable = !readOnly;
   const isOpen = (f: FolderNode) => isSearching || tree.expanded.has(f.path);
@@ -143,6 +166,7 @@ export function Sidebar({
   // the folder is created once, with that name, on Enter.
   const [creatingIn, setCreatingIn] = React.useState<string | null>(null);
   function newFolderIn(dir: string) {
+    tree.expandSection(sectionOfPath(dir));
     if (dir) tree.expandFolders([...foldersAboveDir(dir), dir]);
     setCreatingIn(dir);
   }
@@ -166,33 +190,78 @@ export function Sidebar({
       </li>
     ) : null;
 
-  function dragHandlers(node: TreeNode) {
-    const targetDir = node.kind === "folder" ? node.path : dirOf(node.path);
+  /** Drag source handlers for a note or folder row. */
+  function dragSource(node: TreeNode) {
+    const canDrag = editable && !isSearching && renaming !== node.path && (node.kind === "note" || !isStructuralFolder(node.path));
     return {
-      draggable: editable && !isSearching && renaming !== node.path,
+      draggable: canDrag,
       onDragStart: (e: React.DragEvent) => {
+        if (!canDrag) return;
         e.dataTransfer.effectAllowed = "move";
         e.dataTransfer.setData("text/plain", node.path);
         setDragPath(node.path);
       },
       onDragEnd: () => {
         setDragPath(null);
-        setDropDir(null);
+        setDropTarget(null);
       },
+    };
+  }
+
+  /** Drop handlers for folder `dir` ("" = vault root). */
+  function folderDropHandlers(dir: string) {
+    const key = dir ? folderKey(dir) : ROOT_KEY;
+    return {
       onDragOver: (e: React.DragEvent) => {
-        if (!dragPath || !canMoveInto(dragPath, targetDir)) return;
+        if (!dragPath || !canMoveInto(dragPath, dir)) {
+          if (dropTarget === key) setDropTarget(null);
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         e.dataTransfer.dropEffect = "move";
-        if (dropDir !== targetDir) setDropDir(targetDir);
+        if (dropTarget !== key) setDropTarget(key);
+      },
+      onDragLeave: (e: React.DragEvent) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        if (dropTarget === key) setDropTarget(null);
       },
       onDrop: (e: React.DragEvent) => {
         e.preventDefault();
         e.stopPropagation();
         const from = dragPath;
         setDragPath(null);
-        setDropDir(null);
-        if (from && canMoveInto(from, targetDir)) actions.moveInto(from, targetDir);
+        setDropTarget(null);
+        if (from && canMoveInto(from, dir)) actions.moveInto(from, dir);
+      },
+    };
+  }
+
+  function sectionDropHandlers(id: SectionId) {
+    const dir = sectionDropDir(id);
+    const key = sectionKey(id);
+    return {
+      onDragOver: (e: React.DragEvent) => {
+        if (!dragPath || !canDropOnSection(dragPath, id)) {
+          if (dropTarget === key) setDropTarget(null);
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "move";
+        if (dropTarget !== key) setDropTarget(key);
+      },
+      onDragLeave: (e: React.DragEvent) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        if (dropTarget === key) setDropTarget(null);
+      },
+      onDrop: (e: React.DragEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const from = dragPath;
+        setDragPath(null);
+        setDropTarget(null);
+        if (from && dir !== undefined && canDropOnSection(from, id)) actions.moveInto(from, dir);
       },
     };
   }
@@ -201,17 +270,19 @@ export function Sidebar({
     const left = PAD + depth * INDENT;
     if (node.kind === "folder") {
       const open = isOpen(node);
+      const name = node.label ?? node.name;
       return (
         <li
           key={node.path}
           role="treeitem"
           aria-expanded={open}
-          className={cn("relative rounded-md", dropDir === node.path && "drop-target")}
+          className={cn("relative rounded-md", dropTarget === folderKey(node.path) && "drop-target")}
         >
           <ContextMenu>
             <ContextMenuTrigger asChild disabled={renaming === node.path}>
               <div
-                {...dragHandlers(node)}
+                {...dragSource(node)}
+                {...folderDropHandlers(node.path)}
                 onClick={() => renaming !== node.path && tree.toggleFolder(node.path)}
                 className={cn(
                   "explorer-row relative flex cursor-default items-center rounded-md pr-2 text-[0.875rem] data-[state=open]:bg-hover data-[state=open]:text-foreground text-foreground/80 select-none hover:bg-hover hover:text-foreground",
@@ -239,11 +310,14 @@ export function Sidebar({
                 ) : (
                   <button
                     type="button"
-                    aria-label={`${open ? "Collapse" : "Expand"} ${node.name}`}
+                    aria-label={`${open ? "Collapse" : "Expand"} ${name}`}
                     className="min-w-0 flex-1 truncate pl-1 text-left outline-none focus-visible:underline"
                   >
-                    {node.name}
+                    {name}
                   </button>
+                )}
+                {node.noteCount > 0 && (
+                  <span className="shrink-0 pl-2 text-xs text-faint tabular-nums">{node.noteCount}</span>
                 )}
               </div>
             </ContextMenuTrigger>
@@ -255,17 +329,21 @@ export function Sidebar({
                 <ContextMenuItem onSelect={() => newFolderIn(node.path)}>
                   <FolderPlus /> New folder
                 </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem onSelect={() => actions.requestMove(node)}>
-                  <FolderSimple /> Move folder to…
-                </ContextMenuItem>
-                <ContextMenuItem onSelect={() => setRenaming(node.path)}>
-                  <PencilSimple /> Rename…
-                </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem variant="destructive" onSelect={() => actions.requestDelete(node)}>
-                  <Trash /> Delete
-                </ContextMenuItem>
+                {!isStructuralFolder(node.path) && (
+                  <>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem onSelect={() => actions.requestMove(node)}>
+                      <FolderSimple /> Move folder to…
+                    </ContextMenuItem>
+                    <ContextMenuItem onSelect={() => setRenaming(node.path)}>
+                      <PencilSimple /> Rename…
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem variant="destructive" onSelect={() => actions.requestDelete(node)}>
+                      <Trash /> Delete
+                    </ContextMenuItem>
+                  </>
+                )}
               </ContextMenuContent>
             )}
           </ContextMenu>
@@ -286,21 +364,23 @@ export function Sidebar({
 
     const note = node.note;
     const active = section === "notes" && note.path === activePath;
+    const noteDropDir = dirOf(note.path) || PERSONAL_NOTES_DIR;
     return (
       <li key={node.path} role="treeitem" aria-selected={active}>
         <ContextMenu>
-          <ContextMenuTrigger asChild disabled={renaming === node.path}>
+          <ContextMenuTrigger asChild disabled={renaming === note.path}>
             <div
-              {...dragHandlers(node)}
-              onClick={() => renaming !== node.path && onOpenNote(note.path)}
+              {...dragSource(node)}
+              {...folderDropHandlers(noteDropDir)}
+              onClick={() => renaming !== note.path && onOpenNote(note.path)}
               className={cn(
                 "explorer-row relative flex cursor-default items-center rounded-md pr-2 text-[0.875rem] data-[state=open]:bg-hover data-[state=open]:text-foreground select-none",
                 active ? "nav-pill-active text-foreground" : "text-foreground/80 hover:bg-hover hover:text-foreground",
-                dragPath === node.path && "opacity-50",
+                dragPath === note.path && "opacity-50",
               )}
               style={{ height: ROW_H, paddingLeft: left + SLOT }}
             >
-              {renaming === node.path ? (
+              {renaming === note.path ? (
                 <RenameInput
                   initial={note.title}
                   onDone={(value) => {
@@ -328,7 +408,7 @@ export function Sidebar({
                 <ContextMenuItem onSelect={() => actions.requestMove(node)}>
                   <FolderSimple /> Move file to…
                 </ContextMenuItem>
-                <ContextMenuItem onSelect={() => setRenaming(node.path)}>
+                <ContextMenuItem onSelect={() => setRenaming(note.path)}>
                   <PencilSimple /> Rename…
                 </ContextMenuItem>
                 <ContextMenuItem onSelect={() => actions.duplicate(note.path)}>
@@ -353,7 +433,73 @@ export function Sidebar({
     );
   }
 
+  function renderSection(section: ShownSection): React.ReactNode {
+    const open = isSearching || tree.sections.has(section.id);
+    const children = section.children ?? [];
+    // Only these two sections have a physical folder behind their root.
+    const newFolderDir = section.id === "personal" ? "" : section.id === "private" ? PRIVATE_DIR : null;
+    return (
+      <li key={section.id} role="treeitem" aria-expanded={open} className="relative">
+        <div
+          {...sectionDropHandlers(section.id)}
+          className={cn(
+            "explorer-row relative flex cursor-default items-center rounded-md pr-1 text-[0.8125rem] font-medium text-muted-foreground select-none",
+            dropTarget === sectionKey(section.id) && "drop-target",
+          )}
+          style={{ height: ROW_H, paddingLeft: PAD }}
+        >
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={`${open ? "Collapse" : "Expand"} ${section.title}`}
+            onClick={() => tree.toggleSection(section.id)}
+            className="flex h-full min-w-0 flex-1 items-center rounded-md text-left outline-none hover:text-foreground focus-visible:underline"
+          >
+            <CaretRight
+              aria-hidden="true"
+              weight="bold"
+              className={cn(
+                "shrink-0 text-faint transition-transform duration-150 motion-reduce:transition-none",
+                open && "rotate-90",
+              )}
+              style={{ width: SLOT, height: 12 }}
+            />
+            {section.id === "private" && (
+              <LockSimple aria-hidden="true" className="mr-1 size-3.5 shrink-0 text-faint" />
+            )}
+            <span className="min-w-0 truncate pl-1">{section.title}</span>
+          </button>
+          <span className="shrink-0 pl-2 text-xs font-normal text-faint tabular-nums">{section.noteCount}</span>
+          {editable && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={`New note in ${section.id === "ai" ? "Inbox" : section.title}`}
+              onClick={() => actions.newNote(section.newNoteDir)}
+              className="ml-1 size-6 shrink-0 rounded-xs text-faint hover:bg-transparent hover:text-foreground"
+            >
+              <Plus className="size-3.5" />
+            </Button>
+          )}
+        </div>
+        {open && (children.length > 0 || (newFolderDir !== null && creatingIn === newFolderDir)) && (
+          <ul role="group" className="relative">
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 bottom-1 bg-[var(--line)]"
+              style={{ left: PAD + SLOT / 2, width: "var(--hairline)" }}
+            />
+            {newFolderDir !== null && newFolderRow(newFolderDir, 0)}
+            {children.map((c) => renderNode(c, 0))}
+          </ul>
+        )}
+      </li>
+    );
+  }
+
   const toolIcon = "size-8 text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover";
+  // A new folder in Personal notes is created at the vault root: `notes/` itself is never shown.
+  const toolbarFolderDir = activePath && dirOf(activePath) !== PERSONAL_NOTES_DIR ? dirOf(activePath) : "";
 
   return (
     <aside aria-label="Workspace" className={cn("flex h-full min-h-0 flex-col", className)}>
@@ -371,7 +517,7 @@ export function Sidebar({
               {userName?.trim() || userEmail?.split("@")[0] || "Workspace"}
             </p>
             <p className="tabular truncate text-[0.75rem] text-muted-foreground">
-              {readOnly ? "Read-only" : stubMode ? "Staging" : `${inContext} notes`}
+              {readOnly ? "Read-only" : stubMode ? "Staging" : `${notes.length} notes`}
             </p>
           </div>
         </button>
@@ -491,7 +637,7 @@ export function Sidebar({
                   variant="ghost"
                   size="icon-sm"
                   aria-label="New folder"
-                  onClick={() => newFolderIn(activePath ? dirOf(activePath) : "")}
+                  onClick={() => newFolderIn(toolbarFolderDir)}
                   className={toolIcon}
                 >
                   <FolderPlus className="size-[18px]" />
@@ -528,7 +674,7 @@ export function Sidebar({
               variant="ghost"
               size="icon-sm"
               aria-label={anyExpanded ? "Collapse all" : "Expand all"}
-              onClick={() => (anyExpanded ? tree.collapseAll() : tree.expandAll(allFolders(root)))}
+              onClick={() => (anyExpanded ? tree.collapseAll() : tree.expandAll(sectionFolders(sections)))}
               className={toolIcon}
             >
               {anyExpanded ? (
@@ -542,42 +688,37 @@ export function Sidebar({
         </Tooltip>
       </div>
 
-      <div
-        className={cn(
-          "scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3",
-          dropDir === "" && "drop-target-root",
-        )}
-        onDragOver={(e) => {
-          if (!dragPath || !canMoveInto(dragPath, "")) return;
-          e.preventDefault();
-          if (dropDir !== "") setDropDir("");
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropDir(null);
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          const from = dragPath;
-          setDragPath(null);
-          setDropDir(null);
-          if (from && canMoveInto(from, "")) actions.moveInto(from, "");
-        }}
-      >
-        {shown.children.length === 0 && creatingIn !== "" ? (
+      <div className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3">
+        {visible.length === 0 ? (
           <p className="px-2.5 py-6 text-[0.875rem] text-muted-foreground">{isSearching ? "No matches" : "No notes yet"}</p>
         ) : (
           <ul role="tree" aria-label="Notes" className="flex flex-col">
-            {newFolderRow("", 0)}
-            {shown.children.map((c) => renderNode(c, 0))}
+            {visible.map((s) => renderSection(s))}
           </ul>
         )}
-        {/* Empty area below the tree: right-click for New note / New folder at the vault root. */}
+        {/* Empty area below the tree: right-click for New note / New folder, drop to file a note under Personal notes. */}
         <ContextMenu>
           <ContextMenuTrigger asChild disabled={!editable}>
-            <div className="min-h-16 flex-1" />
+            <div
+              className={cn("min-h-16 flex-1 rounded-md", dropTarget === ROOT_KEY && "drop-target-root")}
+              onDragOver={(e) => {
+                if (!dragPath || !canDropOnSection(dragPath, "personal")) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                if (dropTarget !== ROOT_KEY) setDropTarget(ROOT_KEY);
+              }}
+              onDragLeave={() => setDropTarget(null)}
+              onDrop={(e) => {
+                e.preventDefault();
+                const from = dragPath;
+                setDragPath(null);
+                setDropTarget(null);
+                if (from && canDropOnSection(from, "personal")) actions.moveInto(from, PERSONAL_NOTES_DIR);
+              }}
+            />
           </ContextMenuTrigger>
           <ContextMenuContent>
-            <ContextMenuItem onSelect={() => actions.newNote("")}>
+            <ContextMenuItem onSelect={() => actions.newNote(PERSONAL_NOTES_DIR)}>
               <NotePencil /> New note
             </ContextMenuItem>
             <ContextMenuItem onSelect={() => newFolderIn("")}>
@@ -666,7 +807,7 @@ function RenameInput({
       }}
       aria-label="Name"
       placeholder={placeholder}
-      className="hairline-field mr-1 ml-0.5 h-[26px] min-w-0 flex-1 rounded-[5px] bg-background px-1.5 text-[0.875rem] text-foreground outline-none"
+      className="hairline-field mr-1 ml-0.5 h-[26px] min-w-0 flex-1 rounded-[5px] bg-background px-1.5 text-base text-foreground outline-none md:text-[0.875rem]"
     />
   );
 }

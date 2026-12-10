@@ -296,7 +296,7 @@ func (p *WorkerPool) runEmbedJob(ctx context.Context, job Job) error {
 			return fmt.Errorf("ensure fresh index: %w", err)
 		}
 		rows, err := tc.Store.DB.QueryContext(ctx,
-			`SELECT id, heading, content FROM chunks WHERE embedding IS NULL ORDER BY id ASC`)
+			`SELECT id, heading, content FROM chunks WHERE embedding IS NULL AND LOWER(rel_path) NOT LIKE 'private/%' ORDER BY id ASC`)
 		if err != nil {
 			return err
 		}
@@ -391,11 +391,18 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 	if err != nil {
 		return err
 	}
-	if tenant.Status != "active" || tenant.DirtySince == nil {
+	if tenant.Status != "active" {
 		return nil
 	}
-
+	// A manual run (POST /api/v1/curator/run) marks the tenant dirty before
+	// enqueuing, and scheduled runs only enqueue dirty tenants, but a job that
+	// lands here with no DirtySince must still execute and record a CuratorRun
+	// instead of vanishing silently.
 	startedAt := p.now().UTC()
+	dirtySince := startedAt.Add(-7 * 24 * time.Hour)
+	if tenant.DirtySince != nil {
+		dirtySince = tenant.DirtySince.Add(-time.Hour)
+	}
 	run := CuratorRun{
 		ID:        randomID("cur"),
 		TenantID:  tenant.ID,
@@ -433,7 +440,6 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 		hubs           []hubPlan
 		budget         curationBudget
 	)
-	dirtySince := tenant.DirtySince.Add(-time.Hour)
 	readErr := p.tenants.WithTenant(ctx, tenant.ID, TenantOptions{}, func(tc *TenantContext) error {
 		budget = loadCurationBudget(tc.RootDir, startedAt)
 		profileAbs := filepath.Join(tc.VaultDir, filepath.FromSlash(curator.ProfileRelPath))
@@ -456,6 +462,7 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 			if cErr != nil {
 				log.Printf("[cloud-worker] tenant=%s profile context read failed: %v", tenant.ID, cErr)
 			}
+			profileRecent = filterPrivateProfileContext(profileRecent)
 		} else if !profileLocked {
 			profileCurAuto = curator.ExtractProfileAutoSection(string(raw))
 		}
@@ -469,6 +476,7 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 			if cErr != nil {
 				log.Printf("[cloud-worker] tenant=%s conflict candidates failed: %v", tenant.ID, cErr)
 			}
+			pairs = filterPrivateCandidatePairs(pairs)
 			cands = pairs
 		}
 
@@ -477,6 +485,9 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 			log.Printf("[cloud-worker] tenant=%s hub selection failed: %v", tenant.ID, hErr)
 		}
 		for _, h := range sel {
+			if isPrivatePath(h.RelPath) {
+				continue
+			}
 			hubAbs := filepath.Join(tc.VaultDir, filepath.FromSlash(h.RelPath))
 			hraw, rErr := readRegularFileIfExists(hubAbs)
 			if rErr != nil || hraw == nil {
@@ -486,7 +497,7 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 			if bErr != nil {
 				continue
 			}
-			hubs = append(hubs, hubPlan{cand: h, baseSHA: sha256Hex(hraw), currentAuto: cur, body: body, evidence: ev})
+			hubs = append(hubs, hubPlan{cand: h, baseSHA: sha256Hex(hraw), currentAuto: cur, body: body, evidence: filterPrivateHubEvidence(ev)})
 		}
 		return nil
 	})
@@ -622,6 +633,7 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 		// 4. Deterministic lossless split of oversize notes (owner-locked notes get proposals).
 		srep, sErr := split.All(tc.VaultDir, split.AllOptions{
 			Options:     split.Options{MaxBytes: 8192},
+			Exempt:      []string{"private/**", "Private/**", "PRIVATE/**"},
 			DirectWrite: true,
 			Author:      "curator",
 		})
@@ -629,6 +641,9 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 			log.Printf("[cloud-worker] tenant=%s split failed: %v", tenant.ID, sErr)
 		} else {
 			for _, r := range srep.Split {
+				if isPrivatePath(r.Path) {
+					continue
+				}
 				stats.splitNotes = appendUnique(stats.splitNotes, r.Path)
 				stats.splitArchived += r.ArchivedLines
 			}
@@ -681,6 +696,10 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 		// 9. Commit ONLY the curator delta under a single revertible curator:-prefixed commit.
 		summary = stats.summary(report)
 		commitSHA, err = gitCommitAll(ctx, tc.GitDir, tc.VaultDir, formatCuratorCommitMsg(stats.commitMessage(report)))
+		if err == nil && commitSHA == "" {
+			// Manual/scheduled run on a clean vault: still a completed, visible run.
+			summary = fmt.Sprintf("No changes needed; vault is up to date. Indexed %d notes, %d proposals created, %d stale, %d oversize", report.IndexNotes, report.ProposalsCreated, report.StaleNotes, report.OversizeNotes)
+		}
 		return err
 	})
 
@@ -780,7 +799,7 @@ type curateStats struct {
 
 func (s curateStats) summary(r curator.CurateReport) string {
 	parts := []string{fmt.Sprintf("indexed %d notes, %d proposals created, %d stale, %d oversize",
-		r.IndexNotes, r.ProposalsCreated, r.StaleNotes, r.OversizeNotes)}
+		r.IndexNotes, r.ProposalsCreated+s.splitProposed, r.StaleNotes, r.OversizeNotes)}
 	if len(s.splitNotes) > 0 {
 		parts = append(parts, fmt.Sprintf("%d notes split", len(s.splitNotes)))
 	}
@@ -861,6 +880,52 @@ func appendUnique(list []string, v string) []string {
 		}
 	}
 	return append(list, v)
+}
+
+// filterPrivateCandidatePairs drops any pair touching a private note so its
+// excerpts can never reach the adjudication LLM (defense in depth over the
+// curator scanners, which already skip private paths).
+func filterPrivateCandidatePairs(pairs []curator.CandidatePair) []curator.CandidatePair {
+	out := pairs[:0]
+	for _, p := range pairs {
+		if isPrivatePath(p.NoteA) || isPrivatePath(p.NoteB) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func filterPrivateHubEvidence(ev []curator.HubEvidence) []curator.HubEvidence {
+	out := ev[:0]
+	for _, e := range ev {
+		if isPrivatePath(e.Source) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// filterPrivateProfileContext drops "=== <path> ===" sections of a private note
+// from BuildProfileContext output before it is sent to the profile LLM.
+func filterPrivateProfileContext(recent string) string {
+	if recent == "" || !containsPrivatePathRef(recent) {
+		return recent
+	}
+	parts := strings.SplitAfter(recent, "\n\n")
+	kept := parts[:0]
+	for _, part := range parts {
+		head := part
+		if i := strings.IndexByte(head, '\n'); i >= 0 {
+			head = head[:i]
+		}
+		if strings.HasPrefix(head, "=== ") && isPrivatePath(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(head, "=== "), "==="))) {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	return strings.Join(kept, "")
 }
 
 // noteSHAMatches reports whether the vault note still has the given SHA-256 (empty = skip).

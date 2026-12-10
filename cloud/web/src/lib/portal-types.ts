@@ -29,6 +29,8 @@ export type PortalNote = {
   updatedOrder: number;
   source: NoteSource;
   origin?: string;
+  /** False for notes under `private/`; missing on older servers. */
+  in_ai_context?: boolean;
   inAiContext: boolean;
   reads: ReadEvent[];
   links: string[];

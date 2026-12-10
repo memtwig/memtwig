@@ -207,6 +207,9 @@ func isCuratorCandidateExcluded(n vault.Note) bool {
 		return true
 	}
 	rel := normalizeRelPath(n.RelPath)
+	if IsPrivatePath(rel) {
+		return true
+	}
 	if vault.IsDecisionLog(rel) {
 		return true
 	}

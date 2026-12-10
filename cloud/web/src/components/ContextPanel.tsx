@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { AGENTS, type PortalNote } from "@/lib/portal-types";
+import { inAiContextOf } from "@/lib/notes";
 import { toChunks, toMarkdown } from "@/lib/note-utils";
 import { cn } from "@/lib/utils";
 
@@ -19,6 +20,7 @@ export function ContextPanel({
   note,
   notes,
   sync,
+  contextBusy,
   onToggleContext,
   onJumpToHeading,
   onOpenNote,
@@ -27,6 +29,8 @@ export function ContextPanel({
   note: PortalNote;
   notes: PortalNote[];
   sync: SyncState;
+  /** True while the note is being moved into or out of Private. */
+  contextBusy?: boolean;
   onToggleContext: () => void;
   onJumpToHeading: (heading: string) => void;
   onOpenNote: (path: string) => void;
@@ -40,7 +44,7 @@ export function ContextPanel({
     .map((p) => notes.find((n) => n.path === p))
     .filter((n): n is PortalNote => Boolean(n));
   const backlinks = notes.filter((n) => n.links.includes(note.path) && !note.links.includes(n.path));
-  const on = note.inAiContext;
+  const on = inAiContextOf(note);
 
   return (
     <div className={cn("flex flex-col gap-7 text-[0.8125rem]", className)}>
@@ -49,10 +53,15 @@ export function ContextPanel({
           <h2 id="ctx-title" className="text-[0.9375rem] font-medium text-foreground">
             AI context
           </h2>
-          <Switch checked={on} onCheckedChange={onToggleContext} aria-label="Include in AI context" />
+          <Switch
+            checked={on}
+            onCheckedChange={onToggleContext}
+            disabled={contextBusy}
+            aria-label="Include in AI context"
+          />
         </div>
         <p aria-live="polite" className="text-muted-foreground">
-          {!on ? "Excluded from retrieval" : sync === "saving" ? "Syncing" : "Live · synced just now"}
+          {!on ? "Private · hidden from AI" : sync === "saving" ? "Syncing" : "Live · synced just now"}
         </p>
         <dl className="grid grid-cols-3 divide-x divide-border border-y border-border py-3">
           {[

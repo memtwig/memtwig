@@ -315,6 +315,9 @@ type ControlPlaneStore interface {
 	ClaimNextJob(ctx context.Context, workerID string, kinds []string, leaseTimeout time.Duration, now time.Time) (Job, bool, error)
 	CompleteJob(ctx context.Context, jobID string, now time.Time) error
 	FailJob(ctx context.Context, jobID string, errMsg string, nextRunAfter time.Time, permanent bool, now time.Time) error
+	// GetActiveJob returns the earliest queued-or-running job of kind for a tenant
+	// (running wins over queued), or ok=false when none is in flight.
+	GetActiveJob(ctx context.Context, tenantID, kind string) (Job, bool, error)
 	CreateCuratorRun(ctx context.Context, run CuratorRun) error
 	FinishCuratorRun(ctx context.Context, run CuratorRun) error
 	GetLatestCompletedCuratorRun(ctx context.Context, tenantID string) (CuratorRun, error)

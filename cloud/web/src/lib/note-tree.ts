@@ -9,9 +9,78 @@ import type { PortalNote } from "@/lib/portal-types";
 
 export const PROFILE_PATH = "persona/profile.md";
 
-export type FolderNode = { kind: "folder"; path: string; name: string; children: TreeNode[]; noteCount: number };
+export type FolderNode = {
+  kind: "folder";
+  path: string;
+  name: string;
+  /** Display name when it differs from the real folder name (AI folders). */
+  label?: string;
+  children: TreeNode[];
+  noteCount: number;
+};
 export type NoteNode = { kind: "note"; path: string; name: string; note: PortalNote };
 export type TreeNode = FolderNode | NoteNode;
+
+/** Physical folder holding notes the AI must never read. */
+export const PRIVATE_DIR = "private";
+/** Physical folder holding the user's own root-level notes; lifted into the "Personal notes" section. */
+export const PERSONAL_NOTES_DIR = "notes";
+
+/** AI/Curator-managed top-level folders, in the order the sidebar lists them. */
+export const AI_FOLDERS: ReadonlyArray<{ path: string; label: string }> = [
+  { path: "persona", label: "Profile & Persona" },
+  { path: "projects", label: "Projects" },
+  { path: "decisions", label: "Decisions" },
+  { path: "inbox", label: "Inbox" },
+  { path: "imported", label: "Imported" },
+];
+const AI_LABELS = new Map(AI_FOLDERS.map((f) => [f.path, f.label]));
+
+export type SectionId = "personal" | "ai" | "private";
+
+export type SectionNode = {
+  id: SectionId;
+  title: string;
+  /** Folder a note dropped on the section lands in; undefined when the section is not a drop target. */
+  dropDir?: string;
+  /** Folder a note created from the section header lands in. */
+  newNoteDir: string;
+  children: TreeNode[];
+  noteCount: number;
+};
+
+const normalise = (path: string) => path.trim().replace(/^\/+/, "");
+
+/** True for the `private/` folder itself and everything under it. */
+export function isPrivatePath(path: string): boolean {
+  const p = normalise(path).toLowerCase();
+  return p === PRIVATE_DIR || p.startsWith(`${PRIVATE_DIR}/`);
+}
+
+/** True for a top-level AI/Curator folder (`persona`, `projects`, ...). */
+export function isAiFolderPath(path: string): boolean {
+  const p = normalise(path).toLowerCase();
+  return !p.includes("/") && AI_LABELS.has(p);
+}
+
+/** Folders that define a section: they stay where they are. */
+export function isStructuralFolder(path: string): boolean {
+  const p = normalise(path).toLowerCase();
+  return p === PRIVATE_DIR || p === PERSONAL_NOTES_DIR || isAiFolderPath(path);
+}
+
+/** Sidebar section a note or folder belongs to. */
+export function sectionOfPath(path: string): SectionId {
+  if (isPrivatePath(path)) return "private";
+  return AI_LABELS.has(normalise(path).split("/")[0].toLowerCase()) ? "ai" : "personal";
+}
+
+/** Folder a note or folder dropped on a section lands in; undefined when the section takes no drops. */
+export function sectionDropDir(id: SectionId): string | undefined {
+  if (id === "private") return PRIVATE_DIR;
+  if (id === "personal") return PERSONAL_NOTES_DIR;
+  return undefined;
+}
 
 export type SortMode = "name-asc" | "name-desc" | "mtime-desc" | "mtime-asc";
 export const SORT_LABELS: Record<SortMode, string> = {
@@ -82,31 +151,123 @@ export function buildFileTree(notes: PortalNote[], folders: string[], mode: Sort
   return root;
 }
 
-/** Keeps only notes matching `query` and the folders leading to them. */
-export function filterTree(node: FolderNode, query: string): FolderNode {
-  const q = query.trim().toLowerCase();
-  if (!q) return node;
-  const walk = (f: FolderNode): FolderNode | null => {
-    const children: TreeNode[] = [];
-    for (const c of f.children) {
-      if (c.kind === "folder") {
-        const kept = c.name.toLowerCase().includes(q) ? c : walk(c);
-        if (kept) children.push(kept);
+function countTreeNotes(nodes: TreeNode[]): number {
+  let total = 0;
+  for (const n of nodes) total += n.kind === "folder" ? n.noteCount : 1;
+  return total;
+}
+
+/**
+ * The sidebar's three sections: the user's own notes, AI/Curator folders and `private/`.
+ * `notes/` and `private/` are lifted into their section, so nothing nests under a redundant row.
+ * Case-variant top-level folders (e.g. `private/` and `Private/`) merge cleanly without dropping notes.
+ */
+export function buildSections(notes: PortalNote[], folders: string[], mode: SortMode): SectionNode[] {
+  const root = buildFileTree(notes, folders, mode);
+  const personal: TreeNode[] = [];
+  const aiRoots = new Map<string, FolderNode>();
+  const privateChildren: TreeNode[] = [];
+  let privateCount = 0;
+
+  for (const child of root.children) {
+    if (child.kind !== "folder") {
+      personal.push(child);
+    } else if (isPrivatePath(child.path)) {
+      privateChildren.push(...child.children);
+      privateCount += child.noteCount;
+    } else if (AI_LABELS.has(child.path.toLowerCase())) {
+      const key = child.path.toLowerCase();
+      const prev = aiRoots.get(key);
+      if (prev) {
+        aiRoots.set(key, {
+          ...prev,
+          children: [...prev.children, ...child.children],
+          noteCount: prev.noteCount + child.noteCount,
+        });
       } else {
-        const n = c.note;
-        if (
-          n.title.toLowerCase().includes(q) ||
-          n.path.toLowerCase().includes(q) ||
-          (n.excerpt ?? "").toLowerCase().includes(q) ||
-          n.content.toLowerCase().includes(q)
-        ) {
-          children.push(c);
-        }
+        aiRoots.set(key, child);
       }
+    } else if (child.path.toLowerCase() === PERSONAL_NOTES_DIR) {
+      personal.push(...child.children);
+    } else {
+      personal.push(child);
     }
-    return children.length || f.path === "" ? { ...f, children } : null;
+  }
+  sortChildren(personal, mode);
+  sortChildren(privateChildren, mode);
+
+  const aiChildren: FolderNode[] = [];
+  let aiCount = 0;
+  for (const f of AI_FOLDERS) {
+    const node = aiRoots.get(f.path);
+    if (!node) continue;
+    sortChildren(node.children, mode);
+    aiChildren.push({ ...node, label: f.label });
+    aiCount += node.noteCount;
+  }
+
+  return [
+    {
+      id: "personal",
+      title: "Personal notes",
+      dropDir: PERSONAL_NOTES_DIR,
+      newNoteDir: PERSONAL_NOTES_DIR,
+      children: personal,
+      noteCount: countTreeNotes(personal),
+    },
+    {
+      id: "ai",
+      title: "AI notes",
+      newNoteDir: "inbox",
+      children: aiChildren,
+      noteCount: aiCount,
+    },
+    {
+      id: "private",
+      title: "Private",
+      dropDir: PRIVATE_DIR,
+      newNoteDir: PRIVATE_DIR,
+      children: privateChildren,
+      noteCount: privateCount,
+    },
+  ];
+}
+
+/** Nodes matching `query` and the folders leading to them; null when nothing matches. */
+export function filterNodes(nodes: TreeNode[], query: string): TreeNode[] | null {
+  const q = query.trim().toLowerCase();
+  if (!q) return nodes;
+  const matches = (n: PortalNote) =>
+    n.title.toLowerCase().includes(q) ||
+    n.path.toLowerCase().includes(q) ||
+    (n.excerpt ?? "").toLowerCase().includes(q) ||
+    n.content.toLowerCase().includes(q);
+  const walk = (f: FolderNode): FolderNode | null => {
+    const children = f.children.map(keep).filter((c): c is TreeNode => c !== null);
+    return children.length ? { ...f, children } : null;
   };
-  return walk(node) ?? { ...node, children: [] };
+  // A folder whose own name matches stays whole; otherwise only the branch leading to a match.
+  function keep(c: TreeNode): TreeNode | null {
+    if (c.kind === "folder") return (c.label ?? c.name).toLowerCase().includes(q) ? c : walk(c);
+    return matches(c.note) ? c : null;
+  }
+  const out = nodes.map(keep).filter((c): c is TreeNode => c !== null);
+  return out.length ? out : null;
+}
+
+/** True when a note (`.md`) or folder can be moved into folder `dir`. */
+export function canMoveInto(path: string, dir: string): boolean {
+  if (path.endsWith(".md")) return dirOf(path) !== dir;
+  if (isStructuralFolder(path)) return false;
+  return dir !== path && !dir.startsWith(`${path}/`) && dirOf(path) !== dir;
+}
+
+/** True when a note or folder can be dropped on a section header. */
+export function canDropOnSection(path: string, id: SectionId): boolean {
+  const dir = sectionDropDir(id);
+  if (dir === undefined) return false;
+  if (path.endsWith(".md")) return dirOf(path) !== dir;
+  return !isStructuralFolder(path) && dirOf(path) !== dir;
 }
 
 export function allFolders(node: FolderNode, out: string[] = []): string[] {
@@ -163,6 +324,10 @@ export function movePathFor(path: string, dir: string, existing: ReadonlySet<str
 
 const EXPANDED_KEY = "memtwig-explorer:expanded";
 const SORT_KEY = "memtwig-explorer:sort";
+const SECTIONS_KEY = "memtwig-explorer:sections";
+const ALL_SECTIONS: SectionId[] = ["personal", "ai", "private"];
+/** Personal and AI notes start open; Private stays closed until a private note is opened. */
+const DEFAULT_SECTIONS: SectionId[] = ["personal", "ai"];
 
 function readJSON<T>(key: string): T | null {
   try {
@@ -182,21 +347,28 @@ function writeJSON(key: string, value: unknown) {
 
 export type TreeState = {
   expanded: Set<string>;
+  sections: Set<SectionId>;
   sort: SortMode;
   setSort: (m: SortMode) => void;
   toggleFolder: (path: string) => void;
   expandFolders: (paths: string[]) => void;
+  toggleSection: (id: SectionId) => void;
+  expandSection: (id: SectionId) => void;
   collapseAll: () => void;
   expandAll: (paths: string[]) => void;
   /** Re-keys expanded folders after a folder move. */
   renameFolderState: (from: string, to: string) => void;
 };
 
-/** Expanded folders and sort order, persisted in localStorage. */
+/** Expanded folders, open sections and sort order, persisted in localStorage. */
 export function useTreeState(): TreeState {
   const [expanded, setExpanded] = React.useState<Set<string>>(() => new Set(readJSON<string[]>(EXPANDED_KEY) ?? []));
+  const [sections, setSections] = React.useState<Set<SectionId>>(
+    () => new Set(readJSON<SectionId[]>(SECTIONS_KEY) ?? DEFAULT_SECTIONS),
+  );
   const [sort, setSortState] = React.useState<SortMode>(() => readJSON<SortMode>(SORT_KEY) ?? "name-asc");
   React.useEffect(() => writeJSON(EXPANDED_KEY, [...expanded]), [expanded]);
+  React.useEffect(() => writeJSON(SECTIONS_KEY, [...sections]), [sections]);
   React.useEffect(() => writeJSON(SORT_KEY, sort), [sort]);
 
   const toggleFolder = React.useCallback((path: string) => {
@@ -207,6 +379,17 @@ export function useTreeState(): TreeState {
       return next;
     });
   }, []);
+  const toggleSection = React.useCallback((id: SectionId) => {
+    setSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+  const expandSection = React.useCallback((id: SectionId) => {
+    setSections((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+  }, []);
   const expandFolders = React.useCallback((paths: string[]) => {
     setExpanded((prev) => {
       if (paths.every((p) => prev.has(p))) return prev;
@@ -215,8 +398,14 @@ export function useTreeState(): TreeState {
       return next;
     });
   }, []);
-  const collapseAll = React.useCallback(() => setExpanded(new Set()), []);
-  const expandAll = React.useCallback((paths: string[]) => setExpanded(new Set(paths)), []);
+  const collapseAll = React.useCallback(() => {
+    setExpanded(new Set());
+    setSections(new Set());
+  }, []);
+  const expandAll = React.useCallback((paths: string[]) => {
+    setExpanded(new Set(paths));
+    setSections(new Set(ALL_SECTIONS));
+  }, []);
   const renameFolderState = React.useCallback((from: string, to: string) => {
     setExpanded((prev) => {
       const next = new Set<string>();
@@ -224,5 +413,17 @@ export function useTreeState(): TreeState {
       return next;
     });
   }, []);
-  return { expanded, sort, setSort: setSortState, toggleFolder, expandFolders, collapseAll, expandAll, renameFolderState };
+  return {
+    expanded,
+    sections,
+    sort,
+    setSort: setSortState,
+    toggleFolder,
+    expandFolders,
+    toggleSection,
+    expandSection,
+    collapseAll,
+    expandAll,
+    renameFolderState,
+  };
 }

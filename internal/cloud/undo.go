@@ -192,6 +192,16 @@ func (s *CloudServer) handleUndo(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "undo_failed")
 		return
 	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(subject)), "curator:") {
+		if runs, rErr := s.store.ListCuratorRuns(r.Context(), t.ID, 50); rErr == nil {
+			for _, run := range runs {
+				if run.CommitSHA == fullSHA && run.RevertedBySHA == "" {
+					_ = s.store.MarkCuratorRunReverted(r.Context(), t.ID, run.ID, revertSHA)
+					break
+				}
+			}
+		}
+	}
 	s.afterUndo(r.Context(), t.ID, storage)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{

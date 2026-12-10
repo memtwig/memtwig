@@ -1,7 +1,6 @@
 import * as React from "react";
 import { toast } from "sonner";
 import {
-  ArrowUpRight,
   Check,
   CircleNotch,
   Copy,
@@ -13,11 +12,11 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { BrandMark } from "@/components/BrandMark";
-import { ServiceIcon } from "@/components/ServiceIcons";
+import { ConnectWizard } from "@/components/ConnectWizard";
+import { connectToolName, type ConnectTool } from "@/lib/connect-guides";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import type { AgentId } from "@/lib/portal-types";
 import {
   api,
   errorMessage,
@@ -26,16 +25,11 @@ import {
   type NoteSummary,
   type PasteSource,
 } from "@/lib/api";
-import {
-  APP_INSTRUCTIONS,
-  CHAT_DEFAULT_MEMORY_PROMPT,
-  DEFAULT_MEMORY_TEST_SUFFIX,
-  INSTRUCTIONS_SETTINGS_URLS,
-} from "@/lib/app-instructions";
+import { DEFAULT_MEMORY_TEST_SUFFIX } from "@/lib/app-instructions";
 import { importStatusLabel, isArchiveOrJson, useImportJob } from "@/lib/useImport";
 import { cn } from "@/lib/utils";
 
-export type OnboardingClient = "claude" | "chatgpt" | "gemini" | "cursor" | "claude-code";
+export type OnboardingClient = ConnectTool;
 
 export type OnboardingState = {
   step: 0 | 1 | 2;
@@ -75,86 +69,6 @@ const EXAMPLES = [
   "Researching a new topic, saving key takeaways from articles and papers, and drafting essays with my AI assistants.",
 ];
 
-function buildClients(mcpUrl: string): Array<{
-  id: OnboardingClient;
-  label: string;
-  agentId: AgentId;
-  value: string;
-  where: string;
-  copyLabel: string;
-  openUrl?: string;
-  openLabel?: string;
-  /** Where the paste-ready APP_INSTRUCTIONS go so the assistant uses memtwig without @-mentions. */
-  instructionsWhere: string;
-  /** Settings page opened by "Copy & open settings" (documented URLs only, see app-instructions.ts). */
-  instructionsUrl?: string;
-  /** One-time approval guidance to avoid repeated Allow prompts per host app. */
-  permissionsTip?: string;
-}> {
-  return [
-    {
-      id: "claude",
-      label: "Claude",
-      agentId: "claude",
-      value: mcpUrl,
-      where: "Customize → Connectors → Add custom connector",
-      instructionsWhere: "Settings → Your Claude → Instructions",
-      instructionsUrl: INSTRUCTIONS_SETTINGS_URLS.claude,
-      permissionsTip:
-        "Skip approval popups once: right after adding Memtwig in Customize → Connectors, open Memtwig → Tool permissions and set Read-only tools and Save to Memory to Always allow (keep Remove from Memory on Ask).",
-      copyLabel: "Copy URL",
-      openUrl: "https://claude.ai/customize/connectors",
-      openLabel: "Open Claude Connectors",
-    },
-    {
-      id: "chatgpt",
-      label: "ChatGPT",
-      agentId: "chatgpt",
-      value: mcpUrl,
-      where: "Apps → Create custom connector (or Settings → Apps & Connectors)",
-      instructionsWhere: "Settings → Personalization → Custom instructions",
-      instructionsUrl: INSTRUCTIONS_SETTINGS_URLS.chatgpt,
-      permissionsTip:
-        "Read-only memory lookups run without prompts. When ChatGPT asks to confirm Save to Memory, check “Remember for this conversation”.",
-      copyLabel: "Copy URL",
-      openUrl: "https://chatgpt.com/apps",
-      openLabel: "Open ChatGPT Apps",
-    },
-    {
-      id: "gemini",
-      label: "Gemini",
-      agentId: "gemini",
-      value: mcpUrl,
-      where: "Connected apps → Add MCP server",
-      instructionsWhere: "Settings → Personal context → Your instructions for Gemini",
-      instructionsUrl: INSTRUCTIONS_SETTINGS_URLS.gemini,
-      permissionsTip:
-        "On the first memory call, pick “Always allow” when Gemini asks for permission so future lookups stay silent.",
-      copyLabel: "Copy URL",
-      openUrl: "https://gemini.google.com/apps",
-      openLabel: "Open Gemini Apps",
-    },
-    {
-      id: "cursor",
-      label: "Cursor",
-      agentId: "claude-code",
-      value: `{"mcpServers":{"memtwig":{"url":"${mcpUrl}"}}}`,
-      where: "Settings → MCP → Add new global server",
-      instructionsWhere: "Settings → Rules → User Rules",
-      copyLabel: "Copy JSON",
-    },
-    {
-      id: "claude-code",
-      label: "Claude Code",
-      agentId: "claude-code",
-      value: `claude mcp add --transport http memtwig ${mcpUrl}`,
-      where: "Run in terminal, then authorize via /mcp",
-      instructionsWhere: "Add it to ~/.claude/CLAUDE.md",
-      copyLabel: "Copy command",
-    },
-  ];
-}
-
 export function countCompletedSetupSteps(state: OnboardingState): number {
   let n = 0;
   if (state.focus.trim().length > 0 || state.importedFiles.length > 0) n += 1;
@@ -183,7 +97,6 @@ export function OnboardingView({
   /** Called after a .zip/.json import finishes so the workspace can reload its notes. */
   onImported?: () => void;
 }) {
-  const CLIENTS = React.useMemo(() => buildClients(mcpUrl), [mcpUrl]);
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
   const [exampleIndex, setExampleIndex] = React.useState(0);
   const [syncedNote, setSyncedNote] = React.useState<{ title: string; path: string } | null>(null);
@@ -290,9 +203,9 @@ export function OnboardingView({
             (me.tenant.plan && me.tenant.plan !== "trial"),
         );
         if (cancelled || !linked) return;
-        const label = CLIENTS.find((c) => c.id === activeClientId)?.label ?? "Chat";
         onChangeRef.current({ connected: true });
-        toast.success(`${label} connected · 14-day trial active`);
+        const label = connectToolName(activeClientId);
+        toast.success(`${label.charAt(0).toUpperCase()}${label.slice(1)} connected · 14-day trial active`);
       } catch {
         /* transient; retry on next tick */
       }
@@ -303,7 +216,7 @@ export function OnboardingView({
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [stepNow, connectedNow, activeClientId, CLIENTS]);
+  }, [stepNow, connectedNow, activeClientId]);
 
   // Step 3: baseline notes, then poll for a new or changed note.
   React.useEffect(() => {
@@ -338,9 +251,8 @@ export function OnboardingView({
     };
   }, [stepNow, verifiedNow]);
 
-  const activeClient = CLIENTS.find((c) => c.id === state.client) ?? CLIENTS[0];
-  const isConsumerChat =
-    activeClient.id === "claude" || activeClient.id === "chatgpt" || activeClient.id === "gemini";
+  const activeClientName = connectToolName(state.client);
+  const isConsumerChat = state.client === "claude" || state.client === "chatgpt" || state.client === "gemini";
   const samplePrompt =
     pasteResult?.magic_prompt ||
     (magic?.top_project ? magic.prompt : "") ||
@@ -351,6 +263,12 @@ export function OnboardingView({
       ? `${samplePrompt}${DEFAULT_MEMORY_TEST_SUFFIX[promptLang]}`
       : samplePrompt;
   const liveConnected = state.connected || Boolean(magic?.connected);
+
+  React.useEffect(() => {
+    if (magic?.connected && !state.connected) {
+      onChangeRef.current({ connected: true });
+    }
+  }, [magic?.connected, state.connected]);
 
   const copyText = async (text: string, key: string, message: string) => {
     try {
@@ -402,7 +320,7 @@ export function OnboardingView({
     "h-11 w-full rounded-lg bg-[#111114] text-[0.9375rem] font-medium text-white shadow-none hover:bg-[#222228] dark:bg-white dark:text-[#09090b] dark:hover:bg-white/90";
 
   return (
-    <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-white text-foreground lg:grid lg:grid-cols-2 dark:bg-[#050507]">
+    <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-white text-foreground lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] dark:bg-[#050507]">
       {/* LEFT ATMOSPHERIC PANEL (Desktop: full-height inset rounded card; Mobile: compact top glow header) */}
       <div className="shrink-0 p-3 pb-0 lg:h-full lg:p-4">
         <aside
@@ -556,7 +474,12 @@ export function OnboardingView({
         </div>
 
         {/* Centered action canvas */}
-        <div className="mx-auto flex w-full max-w-[420px] flex-1 flex-col justify-start lg:justify-center">
+        <div
+          className={cn(
+            "mx-auto flex w-full flex-1 flex-col justify-start lg:justify-center",
+            state.step === 1 ? "max-w-[640px]" : "max-w-[420px]",
+          )}
+        >
           <div key={state.step} className="stage-enter w-full">
             {/* STEP 1: CONTEXT */}
             {state.step === 0 && (
@@ -935,189 +858,31 @@ export function OnboardingView({
                   <h1 className="text-[1.625rem] leading-[1.2] font-medium tracking-[-0.022em] text-foreground sm:text-[1.75rem]">
                     Connect Your Chat
                   </h1>
-                  <p className="mt-2 text-[0.875rem] text-muted-foreground">
-                    Pick your AI client and paste your personal endpoint.
-                  </p>
                 </div>
 
-                {/* 2x2 client selector matching ref 2 outlined buttons */}
-                <div className="grid grid-cols-2 gap-2.5">
-                  {CLIENTS.map((c) => {
-                    const selected = state.client === c.id;
-                    return (
-                      <Button
-                        key={c.id}
-                        type="button"
-                        variant="ghost"
-                        aria-pressed={selected}
-                        onClick={() => onChange({ client: c.id })}
-                        className={cn(
-                          "h-11 justify-start gap-2.5 rounded-lg border px-3.5 text-[0.875rem] font-normal transition-colors",
-                          selected
-                            ? "border-brand/60 bg-brand/[0.08] font-medium text-foreground hover:bg-brand/[0.1] dark:border-brand/50 dark:bg-brand/[0.12] dark:text-white dark:hover:bg-brand/[0.16]"
-                            : "border-input bg-transparent text-muted-foreground hover:bg-black/[0.03] hover:text-foreground dark:text-white/75 dark:hover:bg-white/[0.05] dark:hover:text-white",
-                        )}
-                      >
-                        <ServiceIcon id={c.id} className="size-4 shrink-0" />
-                        <span className="truncate">{c.label}</span>
-                      </Button>
-                    );
-                  })}
-                </div>
-
-                {/* Endpoint field + copy */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[0.8125rem] font-medium text-foreground/90">
-                      {activeClient.id === "claude-code" ? "CLI Command" : activeClient.id === "cursor" ? "MCP Config" : "MCP Server URL"}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void copyText(activeClient.value, "endpoint", `${activeClient.copyLabel} done`)}
-                      className="h-7 gap-1.5 rounded-md px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
-                    >
-                      {copiedKey === "endpoint" ? <Check className="size-3.5 text-brand" /> : <Copy className="size-3.5" />}
-                      <span>{copiedKey === "endpoint" ? "Copied" : activeClient.copyLabel}</span>
-                    </Button>
-                  </div>
-                  <code className="block overflow-x-auto rounded-lg border border-border bg-[#f4f4f3] px-3.5 py-3 font-mono text-[0.8125rem] text-foreground dark:bg-[#16161a]">
-                    {activeClient.value}
-                  </code>
-                  <p className="text-xs text-muted-foreground">{activeClient.where}</p>
-                  {activeClient.openUrl && (
-                    <a
-                      href={activeClient.openUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
-                    >
-                      <span>{activeClient.openLabel ?? "Open"}</span>
-                      <ArrowUpRight className="size-3.5" />
-                    </a>
-                  )}
-                  {activeClient.permissionsTip && (
-                    <p className="rounded-md border border-border px-3 py-2 text-xs leading-relaxed text-foreground/85">
-                      {activeClient.permissionsTip}
-                    </p>
-                  )}
-                </div>
-
-                {/* Paste-once custom instructions: memtwig becomes the default memory, no @-mentions */}
-                <div className="space-y-2">
-                  <span className="block text-xs font-medium text-foreground">Make it automatic</span>
-                  <p className="text-xs text-muted-foreground">
-                    Paste once into {activeClient.label}&apos;s instructions so it loads, searches and saves memory in memtwig on its own, without you tagging it in every chat.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => {
-                        const url = activeClient.instructionsUrl;
-                        void copyText(
-                          APP_INSTRUCTIONS,
-                          "instructions",
-                          url ? `Copied. Paste it in ${activeClient.instructionsWhere}` : "Instructions copied",
-                        ).finally(() => {
-                          if (url) window.open(url, "_blank", "noopener,noreferrer");
-                        });
-                      }}
-                      className="h-9 w-full gap-1.5 rounded-md text-[0.8125rem] sm:w-auto"
-                    >
-                      {copiedKey === "instructions" ? <Check className="size-4 text-brand" /> : <Copy className="size-4" />}
-                      <span>
-                        {copiedKey === "instructions"
-                          ? "Copied"
-                          : activeClient.instructionsUrl
-                            ? `Copy & open ${activeClient.label} settings`
-                            : "Copy instructions"}
-                      </span>
-                      {activeClient.instructionsUrl && <ArrowUpRight className="size-3.5" />}
-                    </Button>
-                    {isConsumerChat && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() =>
-                          void copyText(
-                            CHAT_DEFAULT_MEMORY_PROMPT,
-                            "chat-rule",
-                            `Copied. Paste it in a ${activeClient.label} chat`,
-                          )
-                        }
-                        className="h-9 w-full gap-1.5 rounded-md text-[0.8125rem] font-normal text-muted-foreground hover:text-foreground sm:w-auto"
-                      >
-                        {copiedKey === "chat-rule" ? <Check className="size-4 text-brand" /> : <Copy className="size-4" />}
-                        <span>{copiedKey === "chat-rule" ? "Copied" : "Or copy chat prompt"}</span>
-                      </Button>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Paste it in {activeClient.instructionsWhere}
-                    {isConsumerChat ? ", or send the chat prompt directly so your assistant saves the rule itself." : "."}
-                  </p>
-                  <details className="text-xs text-muted-foreground">
-                    <summary className="cursor-pointer select-none hover:text-foreground">See the text</summary>
-                    <pre className="mt-2 max-h-44 overflow-auto rounded-lg border border-border bg-[#f4f4f3] px-3.5 py-3 font-mono text-[0.75rem] leading-relaxed whitespace-pre-wrap text-foreground dark:bg-[#16161a]">
-                      {APP_INSTRUCTIONS}
-                    </pre>
-                  </details>
-                </div>
-
-                {/* Live OAuth status card */}
-                <div
-                  className={cn(
-                    "flex items-center justify-between gap-3 rounded-lg border px-3.5 py-3 text-xs transition-colors",
-                    liveConnected
-                      ? "border-brand/35 bg-brand/[0.08] text-foreground dark:border-brand/35 dark:bg-brand/[0.1]"
-                      : "border-border bg-[#f4f4f3] text-muted-foreground dark:bg-[#16161a]",
-                  )}
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    {liveConnected ? (
-                      <Check className="size-4 shrink-0 text-add" weight="bold" />
-                    ) : (
-                      <CircleNotch className="size-4 shrink-0 animate-spin" />
-                    )}
-                    <div className="min-w-0">
-                      <p className="truncate font-medium text-foreground">
-                        {liveConnected ? `${activeClient.label} connected` : `Waiting for ${activeClient.label}`}
-                      </p>
-                      <p className="tabular text-muted-foreground">
-                        {liveConnected ? "14-day cardless trial active" : "14-day trial starts on first link"}
-                      </p>
-                    </div>
-                  </div>
-                  {!liveConnected && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void refreshMagic()}
-                      className="h-7 shrink-0 rounded-md px-2.5 text-xs font-normal text-foreground hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-                    >
-                      Check
-                    </Button>
-                  )}
-                </div>
+                <ConnectWizard
+                  key={state.client}
+                  tool={state.client}
+                  onToolChange={(client) => onChange({ client })}
+                  mcpUrl={mcpUrl}
+                  connected={liveConnected}
+                  onCheck={refreshMagic}
+                />
 
                 <div className="space-y-4 pt-1">
                   <Button type="button" onClick={() => onChange({ step: 2 })} className={primaryCtaClass}>
                     {liveConnected ? "Continue" : "Continue anyway"}
                   </Button>
-                  <p className="text-center text-xs text-muted-foreground">
-                    Need to edit your note?{" "}
+                  <div className="text-center">
                     <Button
                       type="button"
                       variant="link"
-                      onClick={() => onChange({ step: 0 })}
+                      onClick={onSkip}
                       className="h-auto p-0 text-xs font-medium text-foreground"
                     >
-                      Back to context
+                      Skip for now
                     </Button>
-                  </p>
+                  </div>
                 </div>
               </div>
             )}
@@ -1130,7 +895,7 @@ export function OnboardingView({
                     Test Live Memory
                   </h1>
                   <p className="mt-2 text-[0.875rem] text-muted-foreground">
-                    Send this prompt in {activeClient.label} and see the first edit arrive.
+                    Send this prompt in {activeClientName} and see the first edit arrive.
                   </p>
                 </div>
 
@@ -1159,7 +924,7 @@ export function OnboardingView({
                         onChange={(e) => setIncludeDefaultRule(e.target.checked)}
                         className="size-3.5 rounded accent-foreground"
                       />
-                      <span>Also ask {activeClient.label} to make Memtwig my default memory</span>
+                      <span>Also ask {activeClientName} to make Memtwig my default memory</span>
                     </label>
                   )}
                 </div>
@@ -1193,7 +958,7 @@ export function OnboardingView({
                     <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
                       {verifyPhase === "done"
                         ? "Your chat is synced with your workspace."
-                        : `Waiting for ${activeClient.label} to read or write a note…`}
+                        : `Waiting for ${activeClientName} to read or write a note…`}
                     </p>
                   )}
                 </div>

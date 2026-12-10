@@ -20,20 +20,26 @@ import { api, errorMessage, type Graph, type NoteSummary } from "@/lib/api";
 import { formatDay } from "@/lib/format";
 import {
   baseName,
-  buildFileTree,
+  buildSections,
   cleanFolderName,
   dirOf,
   foldersAbove,
   humanFolder,
+  isPrivatePath,
+  isStructuralFolder,
   joinPath,
   movePathFor,
+  PERSONAL_NOTES_DIR,
+  PRIVATE_DIR,
   PROFILE_PATH,
   renamePathFor,
+  sectionOfPath,
   uniqueFolderPath,
   uniqueNotePath,
   useTreeState,
   type TreeNode,
 } from "@/lib/note-tree";
+import { inAiContextOf } from "@/lib/notes";
 import { applyProposal, parseStoredMarkdown, replaceMarkdownTitle, toMarkdown } from "@/lib/note-utils";
 import { AGENTS, MEETING_TEMPLATE_HTML, type PortalNote } from "@/lib/portal-types";
 import { navigate, useLocation, type Section } from "@/lib/router";
@@ -51,6 +57,7 @@ import {
   OnboardingView,
   type OnboardingState,
 } from "@/components/OnboardingView";
+import { PasskeyPromptModal } from "@/components/PasskeyPromptModal";
 import { Sidebar } from "@/components/Sidebar";
 import { ConnectView, CuratorView } from "@/components/WorkspaceViews";
 import { AccountPage } from "@/views/AccountPage";
@@ -107,7 +114,6 @@ type LoadedNoteData = {
   content: string;
   metaHeader: string;
   loaded: boolean;
-  inAiContext?: boolean;
 };
 
 type ShellUI = { setImmersive: (v: boolean) => void };
@@ -115,7 +121,7 @@ const ShellCtx = React.createContext<ShellUI>({ setImmersive: () => {} });
 export const useShellUI = () => React.useContext(ShellCtx);
 
 export function Shell() {
-  const { me, readOnly, notes: notesState, reloadNotes } = useWorkspace();
+  const { me, readOnly, notes: notesState, reloadNotes, refreshMe } = useWorkspace();
   const loc = useLocation();
   const section: Section = loc.section;
   const { theme, toggle: toggleTheme } = useTheme();
@@ -164,6 +170,7 @@ export function Shell() {
     notes: number;
   } | null>(null);
   const [moveTarget, setMoveTarget] = React.useState<TreeNode | null>(null);
+  const [contextBusy, setContextBusy] = React.useState(false);
   const treeState = useTreeState();
   const [lifted, setLifted] = React.useState(false);
 
@@ -174,6 +181,8 @@ export function Shell() {
   const saveTimers = React.useRef<Record<string, number>>({});
   const focusTitleNext = React.useRef(false);
   const autoOpenedOnboarding = React.useRef(false);
+  /** Folder a note moved to Private came from, so toggling it back restores it there. */
+  const restoreDirs = React.useRef<Record<string, string>>({});
 
   // Sync URL ?note= param into activePath
   React.useEffect(() => {
@@ -220,6 +229,12 @@ export function Shell() {
     return [...set].sort((a, b) => a.localeCompare(b));
   }, [rawFolders, pathSet]);
   const folderSet = React.useMemo(() => new Set(folders), [folders]);
+  // "Move to…" always offers `private/`, even before the first private note exists.
+  const moveFolders = React.useMemo(() => {
+    const set = new Set(folders);
+    set.add(PRIVATE_DIR);
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [folders]);
 
   const portalNotes: PortalNote[] = React.useMemo(() => {
     return rawSummaries.map((s) => {
@@ -234,8 +249,9 @@ export function Shell() {
         title: cached ? cached.title : s.title || s.path.replace(/\.md$/, ""),
         updatedLabel: s.updated ? formatDay(s.updated) : "",
         updatedOrder: Number.isFinite(ts) ? ts : 0,
-        source: folder === "AI memory" ? "claude" : "you",
-        inAiContext: cached?.inAiContext ?? s.status !== "chiuso",
+        source: sectionOfPath(s.path) === "ai" ? "claude" : "you",
+        in_ai_context: s.in_ai_context,
+        inAiContext: inAiContextOf(s),
         reads: [],
         links: linksByPath.get(s.path) ?? [],
         content: cached ? cached.content : "",
@@ -246,16 +262,18 @@ export function Shell() {
     });
   }, [rawSummaries, loadedMap, linksByPath, pathSet]);
 
-  const fileTree = React.useMemo(
-    () => buildFileTree(portalNotes, folders, treeState.sort),
+  const sections = React.useMemo(
+    () => buildSections(portalNotes, folders, treeState.sort),
     [portalNotes, folders, treeState.sort],
   );
 
-  // Reveal the open note: expand every folder above it.
-  const { expandFolders } = treeState;
+  // Reveal the open note: open its section and every folder above it.
+  const { expandFolders, expandSection } = treeState;
   React.useEffect(() => {
-    if (activePath) expandFolders(foldersAbove(activePath));
-  }, [activePath, expandFolders]);
+    if (!activePath) return;
+    expandSection(sectionOfPath(activePath));
+    expandFolders(foldersAbove(activePath));
+  }, [activePath, expandFolders, expandSection]);
 
   // Pick first note when vault loads and nothing is selected
   React.useEffect(() => {
@@ -291,7 +309,6 @@ export function Shell() {
             content: parsed.html,
             metaHeader: parsed.metaHeader,
             loaded: true,
-            inAiContext: prev[note.path]?.inAiContext,
           },
         }));
       })
@@ -340,7 +357,6 @@ export function Shell() {
           content: html,
           metaHeader,
           loaded: true,
-          inAiContext: prev[path]?.inAiContext,
         },
       }));
       scheduleSave(path, nextTitle, html, metaHeader);
@@ -361,7 +377,6 @@ export function Shell() {
           content: html,
           metaHeader,
           loaded: true,
-          inAiContext: prev[path]?.inAiContext,
         },
       }));
       scheduleSave(path, title, html, metaHeader);
@@ -389,8 +404,12 @@ export function Shell() {
         return;
       }
       const meeting = template === "meeting";
-      // Like Obsidian with "same folder as current file": new notes land next to the open note.
-      const dir = meeting ? "meetings" : (dirOverride ?? (activePath ? dirOf(activePath) : ""));
+      // Like Obsidian with "same folder as current file", but never inherit imported/ or decisions/.
+      const activeDir = activePath ? dirOf(activePath) : "";
+      const activeTop = activeDir.split("/")[0]?.toLowerCase();
+      const fallbackDir =
+        activeDir && activeTop !== "imported" && activeTop !== "decisions" ? activeDir : PERSONAL_NOTES_DIR;
+      const dir = meeting ? "meetings" : (dirOverride ?? fallbackDir);
       const title = meeting ? "Meeting notes" : "Untitled";
       const path = uniqueNotePath(dir, title, pathSet);
       const html = meeting ? MEETING_TEMPLATE_HTML : "";
@@ -398,9 +417,10 @@ export function Shell() {
         await api.saveNote(path, toMarkdown(title, html));
         setLoadedMap((prev) => ({
           ...prev,
-          [path]: { title: meeting ? title : "", content: html, metaHeader: "", loaded: true, inAiContext: true },
+          [path]: { title: meeting ? title : "", content: html, metaHeader: "", loaded: true },
         }));
         await reloadNotes();
+        expandSection(sectionOfPath(path));
         expandFolders(foldersAbove(path));
         focusTitleNext.current = true;
         openNote(path);
@@ -408,7 +428,7 @@ export function Shell() {
         toast.error(errorMessage(err));
       }
     },
-    [readOnly, activePath, pathSet, reloadNotes, openNote, expandFolders],
+    [readOnly, activePath, pathSet, reloadNotes, openNote, expandFolders, expandSection],
   );
 
   React.useEffect(() => {
@@ -445,6 +465,10 @@ export function Shell() {
     await reloadNotes();
     if (isFolder) treeState.renameFolderState(from, res.path);
     expandFolders(foldersAbove(isFolder ? joinPath(res.path, "x") : res.path).filter((d) => d !== res.path));
+    expandSection(sectionOfPath(res.path));
+    restoreDirs.current = Object.fromEntries(
+      Object.entries(restoreDirs.current).map(([path, dir]) => [moved[path] ?? path, dir]),
+    );
     const nextActive = activePath ? moved[activePath] : undefined;
     if (nextActive) openNote(nextActive);
     setLoadedMap((prev) => {
@@ -542,7 +566,7 @@ export function Shell() {
     try {
       await movePath(path, to);
       if (dir) expandFolders([...foldersAbove(joinPath(dir, "x"))]);
-      toast(`Moved to ${dir || "/"}`);
+      toast(`Moved to ${dir === PRIVATE_DIR ? "Private" : dir === PERSONAL_NOTES_DIR ? "Personal notes" : dir || "/"}`);
     } catch (err) {
       toast.error(errorMessage(err));
     }
@@ -602,21 +626,28 @@ export function Shell() {
     toast.success(`Changes from ${AGENTS[note.proposal.agent].name} applied`);
   }
 
-  function toggleContext(path: string) {
-    const target = portalNotes.find((x) => x.path === path);
-    if (!target) return;
-    const next = !target.inAiContext;
-    setLoadedMap((prev) => ({
-      ...prev,
-      [path]: {
-        title: prev[path]?.title ?? target.title,
-        content: prev[path]?.content ?? target.content,
-        metaHeader: prev[path]?.metaHeader ?? target.metaHeader ?? "",
-        loaded: prev[path]?.loaded ?? Boolean(target.loaded),
-        inAiContext: next,
-      },
-    }));
-    toast(next ? "Included in AI context" : "Hidden from AI context");
+  /**
+   * Hiding a note from the AI is a real move into `private/`; showing it again moves it back to
+   * the folder it came from (or `notes/`).
+   */
+  async function toggleContext(path: string) {
+    if (readOnly || contextBusy || path === PROFILE_PATH) return;
+    const hiding = !isPrivatePath(path);
+    const to = hiding
+      ? movePathFor(path, PRIVATE_DIR, pathSet)
+      : movePathFor(path, restoreDirs.current[path] ?? PERSONAL_NOTES_DIR, pathSet);
+    if (to === path) return;
+    setContextBusy(true);
+    try {
+      if (hiding) restoreDirs.current[to] = dirOf(path) || PERSONAL_NOTES_DIR;
+      else delete restoreDirs.current[path];
+      await movePath(path, to);
+      toast.success(hiding ? "Moved to Private" : "Shared with AI");
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setContextBusy(false);
+    }
   }
 
   function toggleRail() {
@@ -680,6 +711,7 @@ export function Shell() {
     }
     setOnboarding((prev) => ({ ...prev, completed: true }));
     setOnboardingOpen(false);
+    void refreshMe();
   }
 
   async function completeOnboarding() {
@@ -734,7 +766,7 @@ export function Shell() {
 
   const sidebarProps = {
     notes: portalNotes,
-    root: fileTree,
+    sections,
     tree: treeState,
     actions: {
       newNote: (dir: string) => {
@@ -784,7 +816,8 @@ export function Shell() {
       note={note}
       notes={portalNotes}
       sync={sync[note.path] ?? "synced"}
-      onToggleContext={() => toggleContext(note.path)}
+      contextBusy={contextBusy}
+      onToggleContext={() => void toggleContext(note.path)}
       onJumpToHeading={(h) => {
         setContextSheet(false);
         editorRef.current?.scrollToHeading(h);
@@ -905,6 +938,7 @@ export function Shell() {
                                 title="Show in sidebar"
                                 onClick={() => {
                                   setSidebarOpen(true);
+                                  expandSection(sectionOfPath(dir));
                                   expandFolders(foldersAbove(joinPath(dir, "x")));
                                 }}
                                 className="flex h-8 max-w-[12rem] items-center truncate rounded-md px-2 transition-colors hover:bg-hover hover:text-foreground"
@@ -977,7 +1011,7 @@ export function Shell() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" sideOffset={8} className="w-52">
-                            {!readOnly && note.source === "you" && (
+                            {!readOnly && (
                               <>
                                 <DropdownMenuItem
                                   onSelect={() => requestAnimationFrame(() => titleRef.current?.select())}
@@ -1000,10 +1034,15 @@ export function Shell() {
                                 <DropdownMenuSeparator />
                               </>
                             )}
-                            <DropdownMenuItem onSelect={() => toggleContext(note.path)}>
-                              {note.inAiContext ? <EyeSlash className="size-4" /> : <Eye className="size-4" />}
-                              {note.inAiContext ? "Hide from AI context" : "Include in AI context"}
-                            </DropdownMenuItem>
+                            {!readOnly && (
+                              <DropdownMenuItem
+                                disabled={contextBusy}
+                                onSelect={() => void toggleContext(note.path)}
+                              >
+                                {note.inAiContext ? <EyeSlash className="size-4" /> : <Eye className="size-4" />}
+                                {note.inAiContext ? "Move to Private" : "Move out of Private"}
+                              </DropdownMenuItem>
+                            )}
                             <DropdownMenuItem
                               onSelect={() => {
                                 navigator.clipboard
@@ -1163,9 +1202,10 @@ export function Shell() {
         <MoveDialog
           open={moveTarget !== null}
           label={moveTarget ? (moveTarget.kind === "note" ? moveTarget.note.title || "Untitled" : moveTarget.name) : ""}
-          folders={folders}
+          folders={moveFolders}
           exclude={(f) => {
             if (!moveTarget) return true;
+            if (moveTarget.kind === "folder" && isStructuralFolder(moveTarget.path)) return true;
             if (f === dirOf(moveTarget.path)) return true;
             return moveTarget.kind === "folder" && (f === moveTarget.path || f.startsWith(`${moveTarget.path}/`));
           }}
@@ -1199,6 +1239,9 @@ export function Shell() {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+
+        {/* Onboarding is a blocking full-screen flow: wait until notes load and onboarding is closed. */}
+        {notesState.status === "ready" && !onboardingOpen && <PasskeyPromptModal />}
       </div>
     </ShellCtx.Provider>
   );

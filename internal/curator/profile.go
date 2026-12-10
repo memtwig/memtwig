@@ -224,6 +224,9 @@ func BuildProfileContext(vaultRoot string, since time.Time, maxChars int) (curre
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
+		if IsPrivatePath(rel) {
+			return nil
+		}
 		if rel == "index.md" || rel == "README.md" || rel == ProfileRelPath || rel == ProfileFallbackRelPath {
 			return nil
 		}

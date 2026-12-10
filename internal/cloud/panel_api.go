@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -43,13 +44,20 @@ func (s *CloudServer) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
-	u, t, readOnly, err := s.authenticateUserAndTenant(r)
+	u, t, readOnly, sess, err := s.authenticateUserAndTenantSession(r)
 	if err != nil {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
 
 	creds, _ := s.store.ListWebAuthnCredentialsByUser(r.Context(), u.ID)
+
+	// 1-tap passkey prompt eligibility: only a fresh cookie session may register
+	// (same bound as passkey registration, PasskeyRegisterMaxSessionAge); OAuth
+	// Bearer callers have no cookie session (sess == nil) and never qualify.
+	passkeyCanRegister := s.passkeys != nil && sess != nil && !sess.CreatedAt.IsZero() &&
+		s.now().UTC().Sub(sess.CreatedAt) <= PasskeyRegisterMaxSessionAge
+	passkeyPromptEligible := passkeyCanRegister && len(creds) == 0
 
 	mcpURL := ""
 	if s.oauth != nil {
@@ -89,12 +97,14 @@ func (s *CloudServer) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user":           u,
-		"tenant":         t,
-		"passkeys_count": len(creds),
-		"mcp_url":        mcpURL,
-		"is_read_only":   readOnly,
-		"subscription":   subPayload,
+		"user":                    u,
+		"tenant":                  t,
+		"passkeys_count":          len(creds),
+		"passkey_can_register":    passkeyCanRegister,
+		"passkey_prompt_eligible": passkeyPromptEligible,
+		"mcp_url":                 mcpURL,
+		"is_read_only":            readOnly,
+		"subscription":            subPayload,
 		"storage": map[string]int64{
 			"used_bytes": usedBytes,
 			"max_bytes":  maxBytes,
@@ -106,27 +116,35 @@ func (s *CloudServer) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *CloudServer) authenticateUserAndTenant(r *http.Request) (User, Tenant, bool, error) {
+	u, t, readOnly, _, err := s.authenticateUserAndTenantSession(r)
+	return u, t, readOnly, err
+}
+
+// authenticateUserAndTenantSession additionally returns the cookie WebSession
+// (nil for OAuth Bearer auth) so callers can apply session-age rules.
+func (s *CloudServer) authenticateUserAndTenantSession(r *http.Request) (User, Tenant, bool, *WebSession, error) {
 	if s.sessions != nil {
-		if u, t, _, err := s.sessions.AuthenticateRequest(r); err == nil {
-			return u, t, t.IsReadOnly(), nil
+		if u, t, sess, err := s.sessions.AuthenticateRequest(r); err == nil {
+			sessCopy := sess
+			return u, t, t.IsReadOnly(), &sessCopy, nil
 		}
 	}
 	if strings.HasPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ") {
 		p, err := s.oauth.Authenticate(r)
 		if err != nil {
-			return User{}, Tenant{}, true, err
+			return User{}, Tenant{}, true, nil, err
 		}
 		u, err := s.store.GetUserByID(r.Context(), p.UserID)
 		if err != nil {
-			return User{}, Tenant{}, true, err
+			return User{}, Tenant{}, true, nil, err
 		}
 		t, err := s.store.GetTenantByID(r.Context(), p.TenantID)
 		if err != nil {
-			return User{}, Tenant{}, true, err
+			return User{}, Tenant{}, true, nil, err
 		}
-		return u, t, p.ReadOnly || t.IsReadOnly(), nil
+		return u, t, p.ReadOnly || t.IsReadOnly(), nil, nil
 	}
-	return User{}, Tenant{}, true, ErrUnauthorized
+	return User{}, Tenant{}, true, nil, ErrUnauthorized
 }
 
 func (s *CloudServer) effectiveActiveStubs(billingStub bool) []string {
@@ -152,22 +170,24 @@ func (s *CloudServer) effectiveActiveStubs(billingStub bool) []string {
 }
 
 type cloudNoteSummary struct {
-	Path      string `json:"path"`
-	Title     string `json:"title"`
-	Status    string `json:"status"`
-	Updated   string `json:"updated"`
-	Folder    string `json:"folder"`
-	SizeBytes int64  `json:"size_bytes"`
-	Excerpt   string `json:"excerpt"`
+	Path        string `json:"path"`
+	Title       string `json:"title"`
+	Status      string `json:"status"`
+	Updated     string `json:"updated"`
+	Folder      string `json:"folder"`
+	SizeBytes   int64  `json:"size_bytes"`
+	Excerpt     string `json:"excerpt"`
+	InAIContext bool   `json:"in_ai_context"`
 }
 
 type cloudNoteDetail struct {
-	Path      string `json:"path"`
-	Title     string `json:"title"`
-	Content   string `json:"content"`
-	Status    string `json:"status"`
-	Updated   string `json:"updated"`
-	SizeBytes int64  `json:"size_bytes"`
+	Path        string `json:"path"`
+	Title       string `json:"title"`
+	Content     string `json:"content"`
+	Status      string `json:"status"`
+	Updated     string `json:"updated"`
+	SizeBytes   int64  `json:"size_bytes"`
+	InAIContext bool   `json:"in_ai_context"`
 }
 
 // handleNotes serves GET /api/v1/notes for the authenticated tenant.
@@ -185,7 +205,7 @@ func (s *CloudServer) handleNotes(w http.ResponseWriter, r *http.Request) {
 	notesOut := make([]cloudNoteSummary, 0)
 	foldersOut := make([]string, 0)
 	err = s.tenants.WithTenant(r.Context(), t.ID, TenantOptions{ReadOnly: readOnly}, func(tc *TenantContext) error {
-		notes, wErr := vault.WalkNotes(DefaultVaultName, tc.VaultDir)
+		notes, wErr := walkPanelNotes(tc.VaultDir)
 		if wErr != nil {
 			return wErr
 		}
@@ -194,13 +214,14 @@ func (s *CloudServer) handleNotes(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, n := range notes {
 			notesOut = append(notesOut, cloudNoteSummary{
-				Path:      n.RelPath,
-				Title:     n.Title,
-				Status:    n.Status,
-				Updated:   n.Updated,
-				Folder:    noteFolder(n.RelPath),
-				SizeBytes: n.SizeBytes,
-				Excerpt:   noteExcerpt(n.Body, 160),
+				Path:        n.RelPath,
+				Title:       n.Title,
+				Status:      n.Status,
+				Updated:     n.Updated,
+				Folder:      noteFolder(n.RelPath),
+				SizeBytes:   n.SizeBytes,
+				Excerpt:     noteExcerpt(n.Body, 160),
+				InAIContext: !isPrivatePath(n.RelPath),
 			})
 		}
 		return nil
@@ -257,12 +278,13 @@ func (s *CloudServer) handleNoteGet(w http.ResponseWriter, r *http.Request) {
 			return rErr
 		}
 		detail = cloudNoteDetail{
-			Path:      n.RelPath,
-			Title:     n.Title,
-			Content:   n.Raw,
-			Status:    n.Status,
-			Updated:   n.Updated,
-			SizeBytes: n.SizeBytes,
+			Path:        n.RelPath,
+			Title:       n.Title,
+			Content:     n.Raw,
+			Status:      n.Status,
+			Updated:     n.Updated,
+			SizeBytes:   n.SizeBytes,
+			InAIContext: !isPrivatePath(n.RelPath),
 		}
 		return nil
 	})
@@ -360,12 +382,13 @@ func (s *CloudServer) handleNotePut(w http.ResponseWriter, r *http.Request) {
 			return rErr
 		}
 		detail = cloudNoteDetail{
-			Path:      n.RelPath,
-			Title:     n.Title,
-			Content:   n.Raw,
-			Status:    n.Status,
-			Updated:   n.Updated,
-			SizeBytes: n.SizeBytes,
+			Path:        n.RelPath,
+			Title:       n.Title,
+			Content:     n.Raw,
+			Status:      n.Status,
+			Updated:     n.Updated,
+			SizeBytes:   n.SizeBytes,
+			InAIContext: !isPrivatePath(n.RelPath),
 		}
 		return nil
 	})
@@ -528,6 +551,12 @@ func (s *CloudServer) handleSearch(w http.ResponseWriter, r *http.Request) {
 			QueryVector: queryVec,
 			NoVectors:   queryEmbedFailed || (queryEmb.Provider != "" && queryEmb.Provider != "none" && len(queryVec) == 0),
 		})
+		if qErr == nil {
+			// The shared index deliberately excludes top-level private/ notes
+			// (hidden from AI/MCP), but the owner's own Studio search must still
+			// find them: supplement with a direct filesystem scan of private notes.
+			results = appendPrivatePanelSearchResults(tc.VaultDir, q, results, limit)
+		}
 		return qErr
 	})
 	if err != nil {
@@ -563,13 +592,14 @@ func embedPanelQuery(ctx context.Context, tenantID string, cfg config.Embeddings
 }
 
 type cloudGraphNode struct {
-	ID        string `json:"id"`
-	Kind      string `json:"kind"` // note
-	Label     string `json:"label"`
-	Path      string `json:"path"`
-	Folder    string `json:"folder"`
-	Status    string `json:"status,omitempty"`
-	SizeBytes int64  `json:"size_bytes,omitempty"`
+	ID          string `json:"id"`
+	Kind        string `json:"kind"` // note
+	Label       string `json:"label"`
+	Path        string `json:"path"`
+	Folder      string `json:"folder"`
+	Status      string `json:"status,omitempty"`
+	SizeBytes   int64  `json:"size_bytes,omitempty"`
+	InAIContext bool   `json:"in_ai_context"`
 }
 
 type cloudGraphEdge struct {
@@ -606,7 +636,7 @@ func (s *CloudServer) handleGraph(w http.ResponseWriter, r *http.Request) {
 	}
 
 	err = s.tenants.WithTenant(r.Context(), t.ID, TenantOptions{ReadOnly: readOnly}, func(tc *TenantContext) error {
-		notes, wErr := vault.WalkNotes(DefaultVaultName, tc.VaultDir)
+		notes, wErr := walkPanelNotes(tc.VaultDir)
 		if wErr != nil {
 			return wErr
 		}
@@ -627,13 +657,14 @@ func (s *CloudServer) handleGraph(w http.ResponseWriter, r *http.Request) {
 				folder = "root"
 			}
 			nodes = append(nodes, cloudGraphNode{
-				ID:        nid,
-				Kind:      "note",
-				Label:     label,
-				Path:      n.RelPath,
-				Folder:    folder,
-				Status:    n.Status,
-				SizeBytes: n.SizeBytes,
+				ID:          nid,
+				Kind:        "note",
+				Label:       label,
+				Path:        n.RelPath,
+				Folder:      folder,
+				Status:      n.Status,
+				SizeBytes:   n.SizeBytes,
+				InAIContext: !isPrivatePath(n.RelPath),
 			})
 		}
 
@@ -733,6 +764,13 @@ func (s *CloudServer) handleCuratorRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Mark dirty BEFORE enqueueing: a manual run on a clean tenant must still
+	// execute runCurateJob and record a visible CuratorRun (never a silent no-op).
+	if err := s.store.MarkTenantDirty(r.Context(), t.ID, s.now().UTC()); err != nil {
+		log.Printf("[cloud-panel] curator run mark dirty tenant=%s: %v", t.ID, err)
+		writeJSONError(w, http.StatusInternalServerError, "store_error")
+		return
+	}
 	enqueued, err := s.workers.EnqueueCurateJob(r.Context(), t.ID)
 	if err != nil {
 		log.Printf("[cloud-panel] curator run enqueue tenant=%s: %v", t.ID, err)
@@ -744,6 +782,115 @@ func (s *CloudServer) handleCuratorRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "already_queued"})
+}
+
+// walkPanelNotes lists the vault notes the owner's Studio may see: like
+// vault.WalkNotes, but top-level private/ notes are included (the Studio is
+// the user's own surface; private notes are hidden from AI/MCP/curator, not
+// from their owner). Nested private/archive dirs keep the WalkNotes behavior.
+func walkPanelNotes(vaultDir string) ([]vault.Note, error) {
+	var notes []vault.Note
+	err := filepath.WalkDir(vaultDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			switch name {
+			case ".git", ".curator", "archive", "archivio", "bin", "node_modules":
+				return filepath.SkipDir
+			case "private":
+				if rel, rErr := filepath.Rel(vaultDir, p); rErr != nil || strings.Contains(filepath.ToSlash(rel), "/") {
+					return filepath.SkipDir // nested private dirs stay hidden, as before
+				}
+			}
+			return nil
+		}
+		if !strings.HasSuffix(strings.ToLower(name), ".md") {
+			return nil
+		}
+		rel, rErr := filepath.Rel(vaultDir, p)
+		if rErr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == "index.md" || rel == "README.md" {
+			return nil
+		}
+		note, pErr := vault.ParseNote(DefaultVaultName, vaultDir, rel)
+		if pErr != nil {
+			return nil
+		}
+		notes = append(notes, note)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(notes, func(i, j int) bool { return notes[i].RelPath < notes[j].RelPath })
+	return notes, nil
+}
+
+// appendPrivatePanelSearchResults supplements index hits with matches from
+// private notes, which the shared index intentionally never contains. Case-
+// variant private notes may already be indexed, so paths are de-duplicated.
+func appendPrivatePanelSearchResults(vaultDir, query string, results []search.Result, limit int) []search.Result {
+	terms := panelQueryTerms(query)
+	if len(terms) == 0 {
+		return results
+	}
+	seen := make(map[string]bool, len(results))
+	for _, r := range results {
+		seen[filepath.ToSlash(r.Path)] = true
+	}
+	notes, err := walkPanelNotes(vaultDir)
+	if err != nil {
+		return results
+	}
+	for _, n := range notes {
+		if !isPrivatePath(n.RelPath) || seen[n.RelPath] {
+			continue
+		}
+		body := n.Body
+		if strings.TrimSpace(body) == "" {
+			body = n.Raw
+		}
+		haystack := strings.ToLower(n.RelPath + "\n" + n.Title + "\n" + body)
+		matched := false
+		for _, term := range terms {
+			if strings.Contains(haystack, term) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		results = append(results, search.Result{
+			Vault:     DefaultVaultName,
+			Path:      n.RelPath,
+			Title:     n.Title,
+			Snippet:   noteExcerpt(body, 200),
+			Status:    n.Status,
+			UpdatedAt: n.Updated,
+		})
+		seen[n.RelPath] = true
+	}
+	if limit > 0 && len(results) > limit {
+		results = results[:limit]
+	}
+	return results
+}
+
+func panelQueryTerms(query string) []string {
+	var terms []string
+	for _, f := range strings.Fields(strings.ToLower(query)) {
+		t := strings.Trim(f, "\"'`()[]{}<>.,;:!?*")
+		if len([]rune(t)) >= 3 {
+			terms = append(terms, t)
+		}
+	}
+	return terms
 }
 
 // validateCloudNotePath enforces strict path validation for tenant vault notes:

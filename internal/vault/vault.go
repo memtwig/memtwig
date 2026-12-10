@@ -220,7 +220,7 @@ func WalkNotes(vaultName, root string) ([]Note, error) {
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if name == ".git" || name == ".curator" || name == "private" || name == "archive" || name == "archivio" || name == "bin" || name == "node_modules" {
+			if name == ".git" || name == ".curator" || strings.EqualFold(name, "private") || name == "archive" || name == "archivio" || name == "bin" || name == "node_modules" {
 				return filepath.SkipDir
 			}
 			return nil

@@ -969,6 +969,38 @@ func (s *MemStore) FailJob(_ context.Context, jobID string, errMsg string, nextR
 	return nil
 }
 
+// GetActiveJob mirrors the PG ordering: a running job wins over a queued twin,
+// then the earliest created_at.
+func (s *MemStore) GetActiveJob(_ context.Context, tenantID, kind string) (Job, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best *Job
+	for _, j := range s.jobs {
+		if j.TenantID != tenantID || j.Kind != kind || (j.Status != "queued" && j.Status != "running") {
+			continue
+		}
+		cand := j
+		if best == nil || activeJobLess(cand, *best) {
+			best = &cand
+		}
+	}
+	if best == nil {
+		return Job{}, false, nil
+	}
+	return *best, true, nil
+}
+
+func activeJobLess(a, b Job) bool {
+	ar, br := a.Status == "running", b.Status == "running"
+	if ar != br {
+		return ar
+	}
+	if !a.CreatedAt.Equal(b.CreatedAt) {
+		return a.CreatedAt.Before(b.CreatedAt)
+	}
+	return a.ID < b.ID
+}
+
 func (s *MemStore) hasQueuedTwinLocked(j Job) bool {
 	for id, o := range s.jobs {
 		if id != j.ID && o.DedupeKey == j.DedupeKey && o.Status == "queued" {

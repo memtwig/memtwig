@@ -311,6 +311,9 @@ func CurateWithOptions(vaultName, vaultRoot string, opts CurateOptions) (CurateR
 	cutoff := now.AddDate(0, 0, -staleDays).Format("2006-01-02")
 
 	for _, n := range notes {
+		if IsPrivatePath(n.RelPath) {
+			continue // private notes never enter curator proposals or the index count
+		}
 		noteByPath[n.RelPath] = n
 		if int(n.SizeBytes) > maxNoteBytes && !split.IsExempt(n.RelPath, opts.OversizeExempt) {
 			// No proposal: memtwig split --all-oversize fixes these without losing text.
@@ -377,7 +380,7 @@ func CurateWithOptions(vaultName, vaultRoot string, opts CurateOptions) (CurateR
 			rep.IndexNotes = n
 		}
 	} else {
-		rep.IndexNotes = len(notes)
+		rep.IndexNotes = len(noteByPath)
 	}
 
 	if open, err := proposal.List(vaultRoot, false); err == nil {

@@ -1,4 +1,10 @@
 import type { NoteSummary } from "@/lib/api";
+import { isPrivatePath } from "@/lib/note-tree";
+
+/** Whether the AI may read a note: the server's flag when present, otherwise "not under private/". */
+export function inAiContextOf(note: { path: string; in_ai_context?: boolean }): boolean {
+  return note.in_ai_context ?? !isPrivatePath(note.path);
+}
 
 export const META_LINE_RE = /^(status|stato|updated|aggiornat[oa]|valid_from|valido\s+dal|owner|proprietario|tags?)\s*:/i;
 

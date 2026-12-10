@@ -1274,7 +1274,7 @@ func buildLinkIndex(root string, wanted map[string]bool) linkIndex {
 			return nil
 		}
 		if d.IsDir() {
-			if p != root && strings.HasPrefix(d.Name(), ".") {
+			if p != root && (strings.HasPrefix(d.Name(), ".") || strings.EqualFold(d.Name(), "private")) {
 				return filepath.SkipDir
 			}
 			return nil

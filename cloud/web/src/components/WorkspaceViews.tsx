@@ -1,18 +1,21 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { ArrowCounterClockwise, ArrowUpRight, Copy } from "@phosphor-icons/react";
-import { api, errorMessage, type CuratorRun, type HistoryEntry } from "@/lib/api";
+import {
+  CaretDown,
+  CircleNotch,
+} from "@phosphor-icons/react";
+import {
+  api,
+  errorMessage,
+  type CuratorActiveJob,
+  type CuratorRun,
+  type HistoryEntry,
+} from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace";
-import {
-  APP_INSTRUCTIONS,
-  CHAT_DEFAULT_MEMORY_PROMPT,
-  INSTRUCTIONS_SETTINGS_URLS,
-} from "@/lib/app-instructions";
-import { ServiceIcon } from "@/components/ServiceIcons";
-import type { OnboardingClient } from "@/components/OnboardingView";
+import { ConnectWizard } from "@/components/ConnectWizard";
+import type { ConnectTool } from "@/lib/connect-guides";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   AlertDialog,
@@ -42,6 +45,196 @@ export { GraphView } from "@/components/GraphView";
 
 /* ---------------------------------------------------------------- Curator */
 
+const POLL_MS = 2500;
+
+const isRunBusy = (run: CuratorRun) => run.status === "running" || run.status === "queued";
+
+function runStatus(run: CuratorRun): "running" | "completed" | "failed" | "reverted" {
+  if (run.reverted_by_sha || run.status === "reverted") return "reverted";
+  if (run.status === "failed") return "failed";
+  if (isRunBusy(run)) return "running";
+  return "completed";
+}
+
+const STATUS_LABEL = { running: "Running", completed: "Completed", failed: "Failed", reverted: "Reverted" } as const;
+
+/**
+ * Extracts per-run metrics from stored counters + summary text.
+ * While running, counters are still zero so we omit misleading 0s.
+ */
+function runMetrics(run: CuratorRun): Array<[string, number | null]> {
+  if (isRunBusy(run)) return [];
+  const summary = run.summary_md ?? "";
+  const pick = (re: RegExp) => {
+    const hit = re.exec(summary);
+    return hit ? Number(hit[1]) : null;
+  };
+  const proposals = Math.max(run.proposals_opened ?? 0, pick(/(\d+)\s+proposals?\s+created/i) ?? 0);
+  return [
+    ["Indexed", pick(/indexed\s+(\d+)/i) ?? run.notes_touched],
+    ["Proposals", proposals],
+    ["Stale", pick(/(\d+)\s+stale\b/i)],
+    ["Oversize", pick(/(\d+)\s+oversize/i)],
+  ];
+}
+
+/** Summary text as readable lines: bullet runs become lists, everything else stays a paragraph. */
+function SummaryLines({ text }: { text: string }) {
+  const blocks = React.useMemo(() => {
+    const out: Array<{ type: "p"; text: string } | { type: "ul"; items: string[] }> = [];
+    for (const raw of text.split("\n")) {
+      const line = raw.trim();
+      if (!line) continue;
+      const bullet = /^[-*]\s+(.*)$/.exec(line);
+      const last = out[out.length - 1];
+      if (bullet) {
+        if (last?.type === "ul") last.items.push(bullet[1]);
+        else out.push({ type: "ul", items: [bullet[1]] });
+      } else {
+        out.push({ type: "p", text: line.replace(/^#+\s*/, "") });
+      }
+    }
+    return out;
+  }, [text]);
+
+  return (
+    <div className="flex flex-col gap-1.5 text-[0.8125rem] leading-relaxed text-muted-foreground">
+      {blocks.map((b) =>
+        b.type === "p" ? (
+          <p key={b.text}>{b.text}</p>
+        ) : (
+          <ul key={b.items[0]} className="list-disc space-y-1 pl-4">
+            {b.items.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        ),
+      )}
+    </div>
+  );
+}
+
+/** One run: status, counts and, once expanded, the files it touched, its summary and the revert action. */
+function CuratorRunRow({
+  run,
+  open,
+  onToggle,
+  canRevert,
+  reverting,
+  onRevert,
+  notePaths,
+  onOpenNote,
+}: {
+  run: CuratorRun;
+  open: boolean;
+  onToggle: () => void;
+  canRevert: boolean;
+  reverting: boolean;
+  onRevert: () => void;
+  notePaths: Set<string>;
+  onOpenNote: (path: string) => void;
+}) {
+  const status = runStatus(run);
+  const panelId = `curator-run-${run.id}`;
+  const metrics = runMetrics(run).filter((m): m is [string, number] => m[1] !== null);
+  const files = run.files_touched ?? [];
+
+  return (
+    <li>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={onToggle}
+        className="flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors hover:bg-hover"
+      >
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-[0.875rem] text-foreground tabular-nums">
+              {formatDateTime(run.started_at || run.created_at)}
+            </span>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 text-xs",
+                status === "failed"
+                  ? "text-destructive"
+                  : status === "reverted"
+                    ? "text-faint"
+                    : "text-muted-foreground",
+              )}
+            >
+              {status === "running" && <CircleNotch aria-hidden="true" className="size-3.5 animate-spin" />}
+              {STATUS_LABEL[status]}
+            </span>
+          </span>
+          {metrics.length > 0 && (
+            <span className="flex flex-wrap gap-x-4 gap-y-1 text-[0.8125rem] tabular-nums">
+              {metrics.map(([label, value]) => (
+                <span key={label} className="flex gap-1.5">
+                  <span className="text-faint">{label}</span>
+                  <span className="text-foreground">{value}</span>
+                </span>
+              ))}
+            </span>
+          )}
+        </span>
+        <CaretDown
+          aria-hidden="true"
+          className={cn(
+            "mt-0.5 size-4 shrink-0 text-faint transition-transform duration-150 motion-reduce:transition-none",
+            open && "rotate-180",
+          )}
+        />
+      </button>
+      {open && (
+        <div id={panelId} className="flex flex-col gap-4 px-4 pt-1 pb-4">
+          {files.length > 0 && (
+            <div className="flex flex-col gap-1">
+              <h3 className="text-xs text-faint">Files touched</h3>
+              <ul className="scroll-thin flex max-h-64 flex-col overflow-y-auto">
+                {files.map((file) =>
+                  notePaths.has(file) ? (
+                    <li key={file}>
+                      <button
+                        type="button"
+                        onClick={() => onOpenNote(file)}
+                        className="flex h-7 w-full items-center rounded-md px-2 text-left text-[0.8125rem] text-foreground/85 transition-colors hover:bg-hover hover:text-foreground"
+                      >
+                        <span className="truncate">{file}</span>
+                      </button>
+                    </li>
+                  ) : (
+                    <li key={file} className="flex h-7 items-center px-2 text-[0.8125rem] text-faint">
+                      <span className="truncate">{file}</span>
+                    </li>
+                  ),
+                )}
+              </ul>
+            </div>
+          )}
+          {run.summary_md && <SummaryLines text={run.summary_md} />}
+          {run.error_message && (
+            <p className="text-[0.8125rem] leading-relaxed text-destructive">{run.error_message}</p>
+          )}
+          {canRevert && (
+            <div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onRevert}
+                disabled={reverting}
+                className="h-8 rounded-md px-3 text-xs"
+              >
+                Revert run
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
 export function CuratorView({
   notes,
   onOpenNote,
@@ -51,51 +244,122 @@ export function CuratorView({
 }) {
   const { readOnly, reloadNotes } = useWorkspace();
   const [runs, setRuns] = React.useState<CuratorRun[] | null>(null);
+  const [activeJob, setActiveJob] = React.useState<CuratorActiveJob | null>(null);
   const [failed, setFailed] = React.useState(false);
-  const [running, setRunning] = React.useState(false);
+  const [queued, setQueued] = React.useState(false);
+  const [queueing, setQueueing] = React.useState(false);
+  const [openIds, setOpenIds] = React.useState<Set<string>>(() => new Set());
   const [confirmRevert, setConfirmRevert] = React.useState(false);
   const [reverting, setReverting] = React.useState(false);
   const [history, setHistory] = React.useState<HistoryEntry[] | null>(null);
   const [undoTarget, setUndoTarget] = React.useState<HistoryEntry | null>(null);
   const [undoing, setUndoing] = React.useState(false);
-
-  const loadHistory = React.useCallback(async () => {
-    try {
-      const res = await api.history(30);
-      setHistory(res.commits ?? []);
-    } catch {
-      setHistory([]);
-    }
-  }, []);
+  const baselineRunId = React.useRef<string | null>(null);
+  const sawActive = React.useRef(false);
+  const requestedAt = React.useRef(0);
 
   const load = React.useCallback(async () => {
     try {
       const res = await api.curatorRuns(20);
       setRuns(res.runs ?? []);
+      setActiveJob(res.active_job ?? null);
       setFailed(false);
+      return res;
     } catch {
       setFailed(true);
+      return null;
     }
-    void loadHistory();
-  }, [loadHistory]);
+  }, []);
+
+  const reloadHistory = React.useCallback(async () => {
+    try {
+      const commits = await api.history(30);
+      setHistory(commits.commits ?? []);
+    } catch {
+      setHistory((prev) => prev ?? []);
+    }
+  }, []);
 
   React.useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    void (async () => {
+      const res = await load();
+      if (cancelled || !res) return;
+      await reloadHistory();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [load, reloadHistory]);
 
-  const latestUndoable = runs?.find((r) => r.status === "completed" && !r.reverted_by_sha);
+  const ordered = React.useMemo(
+    () =>
+      (runs ?? []).slice().sort((a, b) => {
+        const at = Date.parse(a.started_at || a.created_at) || 0;
+        const bt = Date.parse(b.started_at || b.created_at) || 0;
+        return bt - at;
+      }),
+    [runs],
+  );
+  const busy = queued || activeJob !== null || ordered.some(isRunBusy);
+  const latestRevertable = ordered.find((r) => runStatus(r) === "completed" && Boolean(r.commit_sha));
   const pending = notes.filter((n) => n.proposal);
+  const notePaths = React.useMemo(() => new Set(notes.map((n) => n.path)), [notes]);
+
+  // Live polling: every 2.5s while a run is queued or running, then refresh notes + change history.
+  React.useEffect(() => {
+    if (!busy) return;
+    let cancelled = false;
+    let finished = false;
+    const tick = async () => {
+      const res = await load();
+      if (cancelled || !res || finished) return;
+      const list = res.runs ?? [];
+      if (res.active_job || list.some(isRunBusy)) {
+        sawActive.current = true;
+        return;
+      }
+      if (requestedAt.current) {
+        const newestId = list[0]?.id ?? null;
+        const newRunAppeared = newestId !== null && newestId !== baselineRunId.current;
+        const elapsed = Date.now() - requestedAt.current;
+        // Stop immediately when a new run ID arrived or an observed active job cleared;
+        // otherwise keep a short grace window (10s) for fast worker pickup without hanging on clock skew.
+        if (!newRunAppeared && !sawActive.current && elapsed < 10_000) return;
+        requestedAt.current = 0;
+        sawActive.current = false;
+        setQueued(false);
+      }
+      finished = true;
+      const newest = list[0];
+      if (newest) setOpenIds((prev) => new Set(prev).add(newest.id));
+      void reloadNotes();
+      void reloadHistory();
+    };
+    const id = window.setInterval(() => void tick(), POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [busy, load, reloadNotes, reloadHistory]);
 
   async function runNow() {
-    setRunning(true);
+    setQueueing(true);
     try {
+      baselineRunId.current = ordered[0]?.id ?? null;
+      sawActive.current = false;
       const res = await api.curatorRun();
       toast.success(res.status === "already_queued" ? "Curator already queued" : "Curator run queued");
-      await load();
+      requestedAt.current = Date.now();
+      setQueued(true);
+      const next = await load();
+      if (next?.active_job || (next?.runs ?? []).some(isRunBusy)) {
+        sawActive.current = true;
+      }
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
-      setRunning(false);
+      setQueueing(false);
     }
   }
 
@@ -105,7 +369,7 @@ export function CuratorView({
       await api.undo(entry.sha);
       toast.success("Change undone");
       setUndoTarget(null);
-      await Promise.all([load(), reloadNotes()]);
+      await Promise.all([load(), reloadNotes(), reloadHistory()]);
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -117,9 +381,9 @@ export function CuratorView({
     setReverting(true);
     try {
       await api.curatorRevert();
-      toast.success("Latest curator run undone");
+      toast.success("Curator run reverted");
       setConfirmRevert(false);
-      await Promise.all([load(), reloadNotes()]);
+      await Promise.all([load(), reloadNotes(), reloadHistory()]);
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -127,37 +391,45 @@ export function CuratorView({
     }
   }
 
+  function toggleRun(id: string) {
+    setOpenIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  const runButton = (
+    <Button
+      onClick={() => void runNow()}
+      disabled={busy || queueing || readOnly}
+      className="h-9 rounded-md px-4 text-[0.8125rem]"
+    >
+      Run curator now
+    </Button>
+  );
+
   return (
     <div className="mx-auto flex w-full max-w-[760px] flex-col gap-12 px-6 pt-24 pb-24 md:px-12 md:pt-28">
-      <PageHeader title="Curator">
-        <div className="flex items-center gap-2">
-          {latestUndoable && !readOnly && (
-            <Button
-              variant="ghost"
-              onClick={() => setConfirmRevert(true)}
-              disabled={reverting}
-              className="h-9 gap-1.5 rounded-md px-3 text-[0.8125rem] text-muted-foreground hover:bg-hover hover:text-foreground"
-            >
-              <ArrowCounterClockwise className="size-4" />
-              Undo latest
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            onClick={() => void runNow()}
-            disabled={running || readOnly}
-            className="h-9 min-w-[96px] rounded-md px-4 text-[0.8125rem]"
-          >
-            {running ? "Queueing…" : "Run now"}
-          </Button>
+      <PageHeader title="Curator">{runButton}</PageHeader>
+
+      {busy && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-2.5 rounded-lg border border-border px-3.5 py-3 text-[0.8125rem] text-muted-foreground"
+        >
+          <CircleNotch className="size-4 shrink-0 animate-spin" />
+          <span>{activeJob?.status === "queued" ? "Curator run queued" : "Curator run in progress"}</span>
         </div>
-      </PageHeader>
+      )}
 
       {pending.length > 0 && (
         <section aria-labelledby="cur-pending" className="flex flex-col gap-3">
           <h2 id="cur-pending" className="text-[0.9375rem] font-medium text-foreground">
             Waiting for review
-            <span className="tabular ml-2 text-muted-foreground">{pending.length}</span>
+            <span className="ml-2 text-muted-foreground tabular-nums">{pending.length}</span>
           </h2>
           <ul className="glass flex flex-col divide-y divide-border overflow-hidden rounded-xl">
             {pending.map((n) => (
@@ -190,43 +462,22 @@ export function CuratorView({
         )}
         {failed && <p className="text-sm text-muted-foreground">Couldn't load curator history.</p>}
         {runs && runs.length === 0 && (
-          <p className="text-[0.875rem] text-muted-foreground">
-            No runs yet. The curator organizes your notes on schedule or when you run it manually.
-          </p>
+          <p className="text-[0.875rem] text-muted-foreground">No curator runs yet.</p>
         )}
-        {runs && runs.length > 0 && (
-          <ol className="flex flex-col">
-            {runs.map((r, i) => (
-              <li
-                key={r.id}
-                className={cn(
-                  "grid grid-cols-1 gap-x-6 gap-y-2 border-border py-4 sm:grid-cols-[150px_1fr]",
-                  i > 0 && "border-t",
-                )}
-              >
-                <div>
-                  <p className="text-[0.875rem] text-foreground">{formatDateTime(r.started_at || r.created_at)}</p>
-                  <p className="mt-0.5 text-xs capitalize text-faint">{r.status}</p>
-                </div>
-                <div className="flex flex-col gap-2">
-                  <dl className="tabular flex flex-wrap gap-x-5 gap-y-1 text-[0.8125rem]">
-                    <div className="flex gap-1.5">
-                      <dt className="text-faint">Notes touched</dt>
-                      <dd className="text-foreground">{r.notes_touched}</dd>
-                    </div>
-                    <div className="flex gap-1.5">
-                      <dt className="text-faint">Proposals</dt>
-                      <dd className="text-foreground">{r.proposals_opened}</dd>
-                    </div>
-                  </dl>
-                  {r.summary_md && (
-                    <p className="text-[0.8125rem] whitespace-pre-wrap text-muted-foreground">{r.summary_md}</p>
-                  )}
-                  {r.error_message && (
-                    <p className="text-[0.8125rem] text-destructive">{r.error_message}</p>
-                  )}
-                </div>
-              </li>
+        {ordered.length > 0 && (
+          <ol className="glass flex flex-col divide-y divide-border overflow-hidden rounded-xl">
+            {ordered.map((run) => (
+              <CuratorRunRow
+                key={run.id}
+                run={run}
+                open={openIds.has(run.id)}
+                onToggle={() => toggleRun(run.id)}
+                canRevert={!readOnly && latestRevertable?.id === run.id}
+                reverting={reverting}
+                onRevert={() => setConfirmRevert(true)}
+                notePaths={notePaths}
+                onOpenNote={onOpenNote}
+              />
             ))}
           </ol>
         )}
@@ -257,7 +508,7 @@ export function CuratorView({
                 )}
               >
                 <div className="col-span-2 sm:col-span-1">
-                  <p className="text-[0.8125rem] text-foreground">{formatDateTime(h.date)}</p>
+                  <p className="text-[0.8125rem] text-foreground tabular-nums">{formatDateTime(h.date)}</p>
                   <p className="mt-0.5 font-mono text-[0.6875rem] text-faint">
                     {h.kind} · {h.short}
                   </p>
@@ -279,9 +530,8 @@ export function CuratorView({
                     size="sm"
                     disabled={readOnly || undoing}
                     onClick={() => setUndoTarget(h)}
-                    className="h-7 gap-1.5 rounded-md px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+                    className="h-7 rounded-md px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
                   >
-                    <ArrowCounterClockwise className="size-3.5" />
                     Undo
                   </Button>
                 )}
@@ -317,9 +567,9 @@ export function CuratorView({
       <AlertDialog open={confirmRevert} onOpenChange={(o) => !reverting && setConfirmRevert(o)}>
         <AlertDialogContent className="sm:max-w-md">
           <AlertDialogHeader>
-            <AlertDialogTitle className="font-medium">Undo latest curator run?</AlertDialogTitle>
+            <AlertDialogTitle className="font-medium">Revert this run?</AlertDialogTitle>
             <AlertDialogDescription>
-              Reverts the notes modified by the most recent completed run.
+              Reverts the notes modified by this curator run. Your own later edits stay untouched.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -331,7 +581,7 @@ export function CuratorView({
                 void revertLatest();
               }}
             >
-              {reverting ? "Undoing…" : "Undo run"}
+              {reverting ? "Reverting…" : "Revert run"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -342,62 +592,6 @@ export function CuratorView({
 
 /* ---------------------------------------------------------------- Connect */
 
-type ClientGuide = {
-  id: OnboardingClient;
-  name: string;
-  channel: string;
-  steps: string;
-  copyValue: (url: string) => string;
-  copyLabel: string;
-  openUrl?: string;
-};
-
-const CLIENT_GUIDES: ClientGuide[] = [
-  {
-    id: "claude",
-    name: "Claude",
-    channel: "Web & desktop",
-    steps: "Customize → Connectors → Add custom connector · set Read-only & Save to Memory to Always allow",
-    copyValue: (u) => u,
-    copyLabel: "Copy URL",
-    openUrl: "https://claude.ai/customize/connectors",
-  },
-  {
-    id: "chatgpt",
-    name: "ChatGPT",
-    channel: "Web & desktop",
-    steps: "Apps → Create custom connector · read-only runs silently; remember choice on first save",
-    copyValue: (u) => u,
-    copyLabel: "Copy URL",
-    openUrl: "https://chatgpt.com/apps",
-  },
-  {
-    id: "gemini",
-    name: "Gemini",
-    channel: "Web",
-    steps: "Connected apps → Add MCP server · pick Always allow on first memory call",
-    copyValue: (u) => u,
-    copyLabel: "Copy URL",
-    openUrl: "https://gemini.google.com/apps",
-  },
-  {
-    id: "cursor",
-    name: "Cursor",
-    channel: "IDE",
-    steps: "Settings → MCP → Add new global server",
-    copyValue: (u) => `{"mcpServers":{"memtwig":{"url":"${u}"}}}`,
-    copyLabel: "Copy JSON",
-  },
-  {
-    id: "claude-code",
-    name: "Claude Code",
-    channel: "CLI",
-    steps: "Run in terminal, then authorize via /mcp",
-    copyValue: (u) => `claude mcp add --transport http memtwig ${u}`,
-    copyLabel: "Copy command",
-  },
-];
-
 export function ConnectView({
   notes,
   onOpenOnboarding,
@@ -405,20 +599,19 @@ export function ConnectView({
   notes: PortalNote[];
   onOpenOnboarding?: () => void;
 }) {
-  const { me } = useWorkspace();
+  const { me, refreshMe } = useWorkspace();
   const endpoint = me.mcp_url || `${window.location.origin}/mcp`;
   const inContext = notes.filter((n) => n.inAiContext).length;
-
-  const copy = (value: string, label: string) => {
-    navigator.clipboard?.writeText(value).catch(() => {});
-    toast.success(`${label} copied`);
-  };
+  const [tool, setTool] = React.useState<ConnectTool>("claude");
+  const connected = Boolean(
+    me.tenant.trial_ends_at || me.tenant.trial_started_at || (me.tenant.plan && me.tenant.plan !== "trial"),
+  );
 
   return (
     <div className="mx-auto flex w-full max-w-[760px] flex-col gap-12 px-6 pt-24 pb-24 md:px-12 md:pt-28">
       <PageHeader title="Connect">
         <div className="flex items-center gap-3">
-          <p className="tabular text-[0.8125rem] text-muted-foreground">
+          <p className="text-[0.8125rem] text-muted-foreground tabular-nums">
             {inContext} of {notes.length} notes shared
           </p>
           {onOpenOnboarding && (
@@ -429,139 +622,14 @@ export function ConnectView({
         </div>
       </PageHeader>
 
-      <section aria-labelledby="mcp-endpoint" className="flex flex-col gap-2.5">
-        <h2 id="mcp-endpoint" className="text-[0.9375rem] font-medium text-foreground">
-          MCP endpoint
-        </h2>
-        <div className="flex gap-2">
-          <Input
-            readOnly
-            value={endpoint}
-            aria-label="MCP endpoint URL"
-            onFocus={(e) => e.currentTarget.select()}
-            className="h-10 flex-1 rounded-md bg-card/70 text-[0.875rem] dark:bg-white/[0.04]"
-          />
-          <Button
-            variant="outline"
-            onClick={() => copy(endpoint, "Endpoint")}
-            className="h-10 gap-1.5 rounded-md px-4 text-[0.8125rem]"
-          >
-            <Copy className="size-4" />
-            Copy
-          </Button>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Works with Claude, ChatGPT, Gemini web, Cursor, and any MCP client supporting OAuth 2.1 + PKCE.
-        </p>
-      </section>
-
-      <section aria-labelledby="clients" className="flex flex-col gap-3">
-        <h2 id="clients" className="text-[0.9375rem] font-medium text-foreground">
-          Supported clients
-        </h2>
-        <ul className="glass flex flex-col divide-y divide-border overflow-hidden rounded-xl">
-          {CLIENT_GUIDES.map((c) => (
-            <li key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5">
-              <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-secondary text-foreground ring-1 ring-border ring-inset">
-                <ServiceIcon id={c.id} className="size-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-[0.875rem] text-foreground">
-                  {c.name} <span className="text-xs text-faint">· {c.channel}</span>
-                </p>
-                <p className="truncate text-xs text-muted-foreground">{c.steps}</p>
-              </div>
-              {c.openUrl && (
-                <a
-                  href={c.openUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={`Open ${c.name} connector settings`}
-                  className="inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-[0.8125rem] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground dark:hover:bg-hover"
-                >
-                  Open
-                  <ArrowUpRight className="size-3.5" />
-                </a>
-              )}
-              <Button
-                variant="ghost"
-                onClick={() => copy(c.copyValue(endpoint), c.name)}
-                className="h-8 rounded-md px-3 text-[0.8125rem] font-normal text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover"
-              >
-                {c.copyLabel}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section aria-labelledby="app-instructions" className="flex flex-col gap-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="app-instructions" className="text-[0.9375rem] font-medium text-foreground">
-            Make it automatic
-          </h2>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="ghost"
-              onClick={() => copy(CHAT_DEFAULT_MEMORY_PROMPT, "Chat prompt")}
-              className="h-9 gap-1.5 rounded-md px-3 text-[0.8125rem] font-normal text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover"
-            >
-              <Copy className="size-4" />
-              Copy chat prompt
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => copy(APP_INSTRUCTIONS, "Instructions")}
-              className="h-9 gap-1.5 rounded-md px-3.5 text-[0.8125rem]"
-            >
-              <Copy className="size-4" />
-              Copy instructions
-            </Button>
-          </div>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Paste once into your AI app&apos;s custom instructions so it loads, searches and saves memory in memtwig on its own, without tagging it in every chat — or send the chat prompt directly so your assistant saves the rule in its own memory.
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {(
-            [
-              {
-                label: "Copy & open Claude settings",
-                url: INSTRUCTIONS_SETTINGS_URLS.claude,
-                hint: "Settings → Your Claude → Instructions",
-              },
-              {
-                label: "Copy & open ChatGPT settings",
-                url: INSTRUCTIONS_SETTINGS_URLS.chatgpt,
-                hint: "Settings → Personalization → Custom instructions",
-              },
-              {
-                label: "Copy & open Gemini settings",
-                url: INSTRUCTIONS_SETTINGS_URLS.gemini,
-                hint: "Settings → Personal context → Your instructions for Gemini",
-              },
-            ] as const
-          ).map((item) => (
-            <Button
-              key={item.url}
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                navigator.clipboard?.writeText(APP_INSTRUCTIONS).catch(() => {});
-                toast.success(`Copied. Paste it in ${item.hint}`);
-                window.open(item.url, "_blank", "noopener,noreferrer");
-              }}
-              className="h-8 gap-1.5 rounded-md px-3 text-xs font-normal"
-            >
-              <span>{item.label}</span>
-              <ArrowUpRight className="size-3.5" />
-            </Button>
-          ))}
-        </div>
-        <pre className="glass overflow-x-auto rounded-xl px-4 py-3.5 font-mono text-[0.75rem] leading-relaxed whitespace-pre-wrap text-foreground">
-          {APP_INSTRUCTIONS}
-        </pre>
-      </section>
+      <ConnectWizard
+        key={tool}
+        tool={tool}
+        onToolChange={setTool}
+        mcpUrl={endpoint}
+        connected={connected}
+        onCheck={refreshMe}
+      />
     </div>
   );
 }
