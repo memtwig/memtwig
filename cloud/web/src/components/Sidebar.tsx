@@ -1,22 +1,25 @@
 import * as React from "react";
 import {
-  ArrowsDownUp,
   ArrowsInLineVertical,
   ArrowsOutLineVertical,
-  CaretRight,
   ClockCountdown,
   Copy,
+  Folder,
+  FolderOpen,
   FolderPlus,
   FolderSimple,
+  FolderSimpleLock,
+  FolderSimpleStar,
+  FolderSimpleUser,
   Graph,
   LinkSimple,
-  LockSimple,
   MagnifyingGlass,
   NotePencil,
   PencilSimple,
   PlugsConnected,
   Plus,
   SidebarSimple,
+  SlidersHorizontal,
   Sparkle,
   Trash,
   UserCircle,
@@ -33,8 +36,11 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -62,11 +68,18 @@ import type { PortalNote } from "@/lib/portal-types";
 import type { Section } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
-const ROW_H = 32;
-const INDENT = 18;
+const ROW_H = 34;
+const SECTION_H = 40;
+const INDENT = 20;
 const PAD = 8;
 /** Width of the caret slot; notes reserve it too so names line up, like Obsidian. */
-const SLOT = 18;
+const SLOT = 20;
+
+const SECTION_ICONS = {
+  personal: FolderSimpleUser,
+  ai: FolderSimpleStar,
+  private: FolderSimpleLock,
+} as const;
 
 /** File explorer actions, implemented by the Shell (API calls and state). */
 export type ExplorerActions = {
@@ -94,7 +107,9 @@ const sectionKey = (id: SectionId) => `section:${id}`;
 const folderKey = (path: string) => `folder:${path}`;
 const ROOT_KEY = "root";
 
-type ShownSection = Omit<SectionNode, "children"> & { children: TreeNode[] | null };
+type ShownSection = Omit<SectionNode, "children"> & {
+  children: TreeNode[] | null;
+};
 
 const sectionFolders = (sections: SectionNode[]) =>
   sections.flatMap((s) =>
@@ -178,7 +193,6 @@ export function Sidebar({
           className="flex items-center rounded-md pr-2 text-[0.875rem]"
           style={{ height: ROW_H, paddingLeft: PAD + depth * INDENT }}
         >
-          <CaretRight aria-hidden="true" weight="bold" className="shrink-0 text-faint" style={{ width: SLOT, height: 12 }} />
           <RenameInput
             initial=""
             placeholder="Folder name"
@@ -286,20 +300,20 @@ export function Sidebar({
                 {...folderDropHandlers(node.path)}
                 onClick={() => renaming !== node.path && tree.toggleFolder(node.path)}
                 className={cn(
-                  "explorer-row relative flex cursor-default items-center rounded-md pr-2 text-[0.875rem] data-[state=open]:bg-hover data-[state=open]:text-foreground text-foreground/80 select-none hover:bg-hover hover:text-foreground",
+                  "group/row explorer-row relative flex cursor-default items-center rounded-md pr-2 text-[0.875rem] data-[state=open]:bg-hover data-[state=open]:text-foreground text-foreground/80 select-none hover:bg-hover hover:text-foreground",
                   dragPath === node.path && "opacity-50",
                 )}
                 style={{ height: ROW_H, paddingLeft: left }}
               >
-                <CaretRight
-                  aria-hidden="true"
-                  weight="bold"
-                  className={cn(
-                    "shrink-0 text-faint transition-transform duration-150 motion-reduce:transition-none",
-                    open && "rotate-90",
-                  )}
-                  style={{ width: SLOT, height: 12 }}
-                />
+                {open ? (
+                  <FolderOpen
+                    aria-hidden="true"
+                    weight="duotone"
+                    className="size-[18px] shrink-0 text-muted-foreground"
+                  />
+                ) : (
+                  <Folder aria-hidden="true" weight="duotone" className="size-[18px] shrink-0 text-muted-foreground" />
+                )}
                 {renaming === node.path ? (
                   <RenameInput
                     initial={node.name}
@@ -312,13 +326,28 @@ export function Sidebar({
                   <button
                     type="button"
                     aria-label={`${open ? "Collapse" : "Expand"} ${name}`}
-                    className="min-w-0 flex-1 truncate pl-1 text-left outline-none focus-visible:underline"
+                    className="min-w-0 flex-1 truncate pl-2 text-left outline-none focus-visible:underline"
                   >
                     {name}
                   </button>
                 )}
                 {node.noteCount > 0 && (
                   <span className="shrink-0 pl-2 text-xs text-faint tabular-nums">{node.noteCount}</span>
+                )}
+                {editable && renaming !== node.path && (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`New note in ${name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      tree.expandFolders([node.path]);
+                      actions.newNote(node.path);
+                    }}
+                    className="-mr-1 ml-1 size-7 shrink-0 rounded-sm text-faint hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+                  >
+                    <Plus className="size-4" />
+                  </Button>
                 )}
               </div>
             </ContextMenuTrigger>
@@ -375,7 +404,7 @@ export function Sidebar({
               {...folderDropHandlers(noteDropDir)}
               onClick={() => renaming !== note.path && onOpenNote(note.path)}
               className={cn(
-                "explorer-row relative flex cursor-default items-center rounded-md pr-2 text-[0.875rem] data-[state=open]:bg-hover data-[state=open]:text-foreground select-none",
+                "group/row explorer-row relative flex cursor-default items-center rounded-md pr-2 text-[0.875rem] data-[state=open]:bg-hover data-[state=open]:text-foreground select-none",
                 active ? "nav-pill-active text-foreground" : "text-foreground/80 hover:bg-hover hover:text-foreground",
                 dragPath === note.path && "opacity-50",
               )}
@@ -439,15 +468,16 @@ export function Sidebar({
     const children = section.children ?? [];
     // Only these two sections have a physical folder behind their root.
     const newFolderDir = section.id === "personal" ? "" : section.id === "private" ? PRIVATE_DIR : null;
+    const SectionIcon = SECTION_ICONS[section.id];
     return (
-      <li key={section.id} role="treeitem" aria-expanded={open} className="relative">
+      <li key={section.id} role="treeitem" aria-expanded={open} className="relative mt-1 first:mt-0">
         <div
           {...sectionDropHandlers(section.id)}
           className={cn(
-            "explorer-row relative flex cursor-default items-center rounded-md pr-1 text-[0.8125rem] font-medium text-muted-foreground select-none",
+            "group/row explorer-row relative flex cursor-default items-center rounded-md pr-1 text-[0.9375rem] font-medium text-foreground/90 select-none hover:bg-hover",
             dropTarget === sectionKey(section.id) && "drop-target",
           )}
-          style={{ height: ROW_H, paddingLeft: PAD }}
+          style={{ height: SECTION_H, paddingLeft: PAD }}
         >
           <button
             type="button"
@@ -456,40 +486,30 @@ export function Sidebar({
             onClick={() => tree.toggleSection(section.id)}
             className="flex h-full min-w-0 flex-1 items-center rounded-md text-left outline-none hover:text-foreground focus-visible:underline"
           >
-            <CaretRight
+            <SectionIcon
               aria-hidden="true"
-              weight="bold"
-              className={cn(
-                "shrink-0 text-faint transition-transform duration-150 motion-reduce:transition-none",
-                open && "rotate-90",
-              )}
-              style={{ width: SLOT, height: 12 }}
+              weight={open ? "fill" : "duotone"}
+              className="size-5 shrink-0 text-muted-foreground"
             />
-            {section.id === "private" && (
-              <LockSimple aria-hidden="true" className="mr-1 size-3.5 shrink-0 text-faint" />
-            )}
-            <span className="min-w-0 truncate pl-1">{section.title}</span>
+            <span className="min-w-0 truncate pl-2">{section.title}</span>
           </button>
-          <span className="shrink-0 pl-2 text-xs font-normal text-faint tabular-nums">{section.noteCount}</span>
+          <span className="shrink-0 pl-2 text-[0.8125rem] font-normal text-faint tabular-nums">
+            {section.noteCount}
+          </span>
           {editable && (
             <Button
               variant="ghost"
               size="icon-xs"
               aria-label={`New note in ${section.id === "ai" ? "Inbox" : section.title}`}
               onClick={() => actions.newNote(section.newNoteDir)}
-              className="ml-1 size-6 shrink-0 rounded-xs text-faint hover:bg-transparent hover:text-foreground"
+              className="ml-1 size-7 shrink-0 rounded-sm text-faint hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
             >
-              <Plus className="size-3.5" />
+              <Plus className="size-[18px]" />
             </Button>
           )}
         </div>
         {open && (children.length > 0 || (newFolderDir !== null && creatingIn === newFolderDir)) && (
           <ul role="group" className="relative">
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 bottom-1 bg-[var(--line)]"
-              style={{ left: PAD + SLOT / 2, width: "var(--hairline)" }}
-            />
             {newFolderDir !== null && newFolderRow(newFolderDir, 0)}
             {children.map((c) => renderNode(c, 0))}
           </ul>
@@ -498,7 +518,6 @@ export function Sidebar({
     );
   }
 
-  const toolIcon = "size-8 text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover";
   // A new folder in Personal notes is created at the vault root: `notes/` itself is never shown.
   const toolbarFolderDir = activePath && dirOf(activePath) !== PERSONAL_NOTES_DIR ? dirOf(activePath) : "";
 
@@ -546,49 +565,85 @@ export function Sidebar({
 
       {/* Recessed search bar + mobile section shortcuts */}
       <div className="flex shrink-0 flex-col gap-1.5 px-3 pt-1">
-        <div className="relative">
-          <MagnifyingGlass
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-3 size-[17px] -translate-y-1/2 text-faint"
-          />
-          <Input
-            ref={searchRef}
-            type="search"
-            value={query}
-            onFocus={() => onSearchOpenChange(true)}
-            onChange={(e) => {
-              onQuery(e.target.value);
-              if (section !== "notes") onSection("notes");
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                onQuery("");
-                onSearchOpenChange(false);
-                e.currentTarget.blur();
-              }
-            }}
-            placeholder="Search"
-            aria-label="Search notes"
-            className="hairline-field h-9 rounded-md border-0 bg-black/[0.03] pr-9 pl-9 text-[0.875rem] shadow-none placeholder:text-faint focus-visible:bg-background md:text-[0.875rem] dark:bg-white/[0.035] dark:focus-visible:bg-white/[0.06] [&::-webkit-search-cancel-button]:hidden"
-          />
-          {isSearching || searchOpen ? (
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Clear search"
-              onClick={() => {
-                onQuery("");
-                onSearchOpenChange(false);
+        <div className="flex items-center gap-1.5">
+          <div className="relative min-w-0 flex-1">
+            <MagnifyingGlass
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-3 size-[17px] -translate-y-1/2 text-faint"
+            />
+            <Input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onFocus={() => onSearchOpenChange(true)}
+              onChange={(e) => {
+                onQuery(e.target.value);
+                if (section !== "notes") onSection("notes");
               }}
-              className="absolute top-1/2 right-1.5 size-6 -translate-y-1/2 rounded-xs text-faint hover:bg-transparent hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </Button>
-          ) : (
-            <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[0.75rem] text-faint">
-              ⌘K
-            </span>
-          )}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  onQuery("");
+                  onSearchOpenChange(false);
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="Search"
+              aria-label="Search notes"
+              className="hairline-field h-9 rounded-md border-0 bg-black/[0.03] pr-9 pl-9 text-[0.875rem] shadow-none placeholder:text-faint focus-visible:bg-background md:text-[0.875rem] dark:bg-white/[0.035] dark:focus-visible:bg-white/[0.06] [&::-webkit-search-cancel-button]:hidden"
+            />
+            {isSearching || searchOpen ? (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Clear search"
+                onClick={() => {
+                  onQuery("");
+                  onSearchOpenChange(false);
+                }}
+                className="absolute top-1/2 right-1.5 size-6 -translate-y-1/2 rounded-xs text-faint hover:bg-transparent hover:text-foreground"
+              >
+                <X className="size-4" />
+              </Button>
+            ) : (
+              <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[0.75rem] text-faint">
+                ⌘K
+              </span>
+            )}
+          </div>
+          <DropdownMenu>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="View options"
+                    className="hairline-field size-9 shrink-0 rounded-md bg-black/[0.03] text-muted-foreground hover:bg-hover hover:text-foreground dark:bg-white/[0.035] dark:hover:bg-hover"
+                  >
+                    <SlidersHorizontal className="size-[18px]" />
+                  </Button>
+                </DropdownMenuTrigger>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">View options</TooltipContent>
+            </Tooltip>
+            <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuLabel className="text-xs font-normal text-faint">Sort by</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={tree.sort} onValueChange={(v) => tree.setSort(v as SortMode)}>
+                {(Object.keys(SORT_LABELS) as SortMode[]).map((m) => (
+                  <DropdownMenuRadioItem key={m} value={m}>
+                    {SORT_LABELS[m]}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => (anyExpanded ? tree.collapseAll() : tree.expandAll(sectionFolders(sections)))}
+              >
+                {anyExpanded ? <ArrowsInLineVertical /> : <ArrowsOutLineVertical />}
+                {anyExpanded ? "Collapse all" : "Expand all"}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
         {/* Mobile-only section links (desktop uses the floating dark AppRail) */}
@@ -621,76 +676,7 @@ export function Sidebar({
       </div>
 
 
-      {/* Explorer toolbar, as in Obsidian: new note, new folder, sort, collapse/expand all. */}
-      <div className="flex shrink-0 items-center gap-0.5 px-3 pt-2.5 pb-1">
-        {editable && (
-          <>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label="New note" onClick={onNewNote} className={toolIcon}>
-                  <NotePencil className="size-[18px]" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">New note</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="New folder"
-                  onClick={() => newFolderIn(toolbarFolderDir)}
-                  className={toolIcon}
-                >
-                  <FolderPlus className="size-[18px]" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">New folder</TooltipContent>
-            </Tooltip>
-          </>
-        )}
-        <DropdownMenu>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label="Change sort order" className={toolIcon}>
-                  <ArrowsDownUp className="size-[18px]" />
-                </Button>
-              </DropdownMenuTrigger>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">Change sort order</TooltipContent>
-          </Tooltip>
-          <DropdownMenuContent align="start" className="w-60">
-            <DropdownMenuRadioGroup value={tree.sort} onValueChange={(v) => tree.setSort(v as SortMode)}>
-              {(Object.keys(SORT_LABELS) as SortMode[]).map((m) => (
-                <DropdownMenuRadioItem key={m} value={m}>
-                  {SORT_LABELS[m]}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={anyExpanded ? "Collapse all" : "Expand all"}
-              onClick={() => (anyExpanded ? tree.collapseAll() : tree.expandAll(sectionFolders(sections)))}
-              className={toolIcon}
-            >
-              {anyExpanded ? (
-                <ArrowsInLineVertical className="size-[18px]" />
-              ) : (
-                <ArrowsOutLineVertical className="size-[18px]" />
-              )}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">{anyExpanded ? "Collapse all" : "Expand all"}</TooltipContent>
-        </Tooltip>
-      </div>
-
-      <div className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3">
+      <div className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pt-2 pb-3">
         {visible.length === 0 ? (
           <p className="px-2.5 py-6 text-[0.875rem] text-muted-foreground">{isSearching ? "No matches" : "No notes yet"}</p>
         ) : (
@@ -730,6 +716,27 @@ export function Sidebar({
         </ContextMenu>
       </div>
 
+      {editable && (
+        <div className="flex shrink-0 items-center gap-1.5 border-t border-[var(--line)] px-3 py-2.5">
+          <Button
+            variant="secondary"
+            onClick={onNewNote}
+            className="h-9 flex-1 justify-center gap-2 rounded-md text-[0.875rem] font-medium"
+          >
+            <NotePencil className="size-[18px]" />
+            New note
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={() => newFolderIn(toolbarFolderDir)}
+            className="hairline-field h-9 gap-2 rounded-md px-3 text-[0.875rem] font-medium text-muted-foreground hover:bg-hover hover:text-foreground"
+          >
+            <FolderPlus className="size-[18px]" />
+            Folder
+          </Button>
+        </div>
+      )}
+
       {setupProgress && onOpenOnboarding && (
         <div className="shrink-0 px-3 pb-3">
           <Button
@@ -746,7 +753,9 @@ export function Sidebar({
             <div aria-hidden="true" className="h-1 w-full overflow-hidden rounded-full bg-secondary">
               <div
                 className="h-full origin-left rounded-full bg-brand transition-transform duration-300"
-                style={{ transform: `scaleX(${Math.max(0.15, setupProgress.done / setupProgress.total)})` }}
+                style={{
+                  transform: `scaleX(${Math.max(0.15, setupProgress.done / setupProgress.total)})`,
+                }}
               />
             </div>
           </Button>

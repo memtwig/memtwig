@@ -297,7 +297,7 @@ function Passkeys() {
                   className="size-10 shrink-0 text-muted-foreground hover:text-[#f4a493] md:size-9"
                   onClick={() => setToDelete(p)}
                 >
-                  <Trash className="size-[18px]" />
+                  <Trash className="size-5" />
                 </Button>
               </Row>
             </li>

@@ -77,7 +77,7 @@ function StepPanel({
             <Button variant="outline" asChild className="mt-4 h-9 gap-1.5">
               <a href={guide.openUrl} target="_blank" rel="noopener noreferrer">
                 {guide.openLabel}
-                <ArrowUpRight className="size-3.5" />
+                <ArrowUpRight className="size-4" />
               </a>
             </Button>
           )}
@@ -133,7 +133,7 @@ function StepPanel({
               <Button variant="outline" asChild className="h-9 gap-1.5">
                 <a href={guide.instructionsUrl} target="_blank" rel="noopener noreferrer">
                   Open {guide.name} settings
-                  <ArrowUpRight className="size-3.5" />
+                  <ArrowUpRight className="size-4" />
                 </a>
               </Button>
             )}
@@ -265,7 +265,7 @@ export function ConnectWizard({
                   : "border-input text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover",
               )}
             >
-              <ServiceIcon id={g.id} className="size-4 shrink-0" />
+              <ServiceIcon id={g.id} className="size-[18px] shrink-0" />
               <span>{g.name}</span>
             </Button>
           );
@@ -304,7 +304,7 @@ export function ConnectWizard({
                           : "border border-border text-faint",
                     )}
                   >
-                    {stepsDone[i] && !active ? <Check className="size-3.5" weight="bold" /> : i + 1}
+                    {stepsDone[i] && !active ? <Check className="size-4" weight="bold" /> : i + 1}
                   </span>
                   <span className="min-w-0">{title}</span>
                 </button>

@@ -79,7 +79,7 @@ export function MoveDialog({
                   i === cursor && "bg-hover text-foreground",
                 )}
               >
-                <Folder className="size-4 shrink-0 text-faint" />
+                <Folder className="size-[18px] shrink-0 text-faint" />
                 <span className="truncate">{f || "/"}</span>
               </button>
             </li>

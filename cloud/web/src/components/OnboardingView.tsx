@@ -348,7 +348,7 @@ export function OnboardingView({
                 onClick={onToggleTheme}
                 className="size-8 rounded-md text-white/80 hover:bg-white/10 hover:text-white"
               >
-                {theme === "dark" ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
+                {theme === "dark" ? <Sun className="size-5" /> : <Moon className="size-5" />}
               </Button>
               <Button
                 type="button"
@@ -437,7 +437,7 @@ export function OnboardingView({
                             : "bg-white/[0.14] text-white/80",
                       )}
                     >
-                      {done && !active ? <Check className="size-3.5" weight="bold" /> : s.index + 1}
+                      {done && !active ? <Check className="size-4" weight="bold" /> : s.index + 1}
                     </span>
                     <span className="truncate">{s.label}</span>
                   </Button>
@@ -460,7 +460,7 @@ export function OnboardingView({
             onClick={onToggleTheme}
             className="size-8 rounded-md text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover"
           >
-            {theme === "dark" ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
+            {theme === "dark" ? <Sun className="size-5" /> : <Moon className="size-5" />}
           </Button>
           <Button
             type="button"
@@ -539,7 +539,7 @@ export function OnboardingView({
                           onClick={() => extractPrompt && void copyText(extractPrompt, "extract", "Prompt copied")}
                           className="h-7 gap-1.5 rounded-md px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
                         >
-                          {copiedKey === "extract" ? <Check className="size-3.5 text-brand" /> : <Copy className="size-3.5" />}
+                          {copiedKey === "extract" ? <Check className="size-4 text-brand" /> : <Copy className="size-4" />}
                           <span>{copiedKey === "extract" ? "Copied" : "Copy prompt"}</span>
                         </Button>
                       </div>
@@ -598,7 +598,7 @@ export function OnboardingView({
                       onClick={() => void buildSecondBrain()}
                       className={cn(primaryCtaClass, "gap-2")}
                     >
-                      {pasting ? <CircleNotch className="size-4 animate-spin" /> : <Sparkle className="size-4" />}
+                      {pasting ? <CircleNotch className="size-[18px] animate-spin" /> : <Sparkle className="size-[18px]" />}
                       {pasting ? "Building…" : "Build my Second Brain"}
                     </Button>
 
@@ -609,7 +609,7 @@ export function OnboardingView({
                         className="stage-enter space-y-3 rounded-lg border border-brand/35 bg-brand/[0.06] p-4 dark:border-brand/35 dark:bg-brand/[0.08]"
                       >
                         <div className="flex items-center gap-2 text-[0.8125rem] font-medium text-foreground">
-                          <Check className="size-4 text-add" weight="bold" />
+                          <Check className="size-[18px] text-add" weight="bold" />
                           <span>
                             {pasteResult.profile_locked
                               ? "Profile is locked, kept as is"
@@ -627,7 +627,7 @@ export function OnboardingView({
                                 key={p.path}
                                 className="inline-flex items-center gap-1.5 rounded-[4px] border border-border bg-white px-2 py-0.5 text-xs text-foreground dark:bg-[#0e0e11]"
                               >
-                                <FileText className="size-3.5 text-muted-foreground" />
+                                <FileText className="size-4 text-muted-foreground" />
                                 <span className="max-w-[160px] truncate">{p.name}</span>
                               </span>
                             ))}
@@ -682,7 +682,7 @@ export function OnboardingView({
                     onClick={() => fileInputRef.current?.click()}
                     className={cn(tileBtnClass, "gap-2")}
                   >
-                    <UploadSimple className="size-4" />
+                    <UploadSimple className="size-[18px]" />
                     <span>Import notes</span>
                   </Button>
                   <Button
@@ -691,7 +691,7 @@ export function OnboardingView({
                     onClick={cycleExample}
                     className={cn(tileBtnClass, "gap-2")}
                   >
-                    <Sparkle className="size-4" />
+                    <Sparkle className="size-[18px]" />
                     <span>Use example</span>
                   </Button>
                 </div>
@@ -704,13 +704,13 @@ export function OnboardingView({
                   >
                     <div className="flex items-center gap-2">
                       {importJob.state.phase === "preview" ? (
-                        <Check className="size-3.5 shrink-0 text-add" />
+                        <Check className="size-4 shrink-0 text-add" />
                       ) : importJob.busy ? (
-                        <CircleNotch className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+                        <CircleNotch className="size-4 shrink-0 animate-spin text-muted-foreground" />
                       ) : importJob.state.phase === "done" ? (
-                        <Check className="size-3.5 shrink-0 text-foreground" />
+                        <Check className="size-4 shrink-0 text-foreground" />
                       ) : (
-                        <X className="size-3.5 shrink-0 text-destructive" />
+                        <X className="size-4 shrink-0 text-destructive" />
                       )}
                       <span className="min-w-0 flex-1 truncate text-foreground">
                         {importStatusLabel(importJob.state)}
@@ -746,7 +746,7 @@ export function OnboardingView({
                           key={p.path}
                           className="inline-flex items-center gap-1.5 rounded-[4px] border border-border bg-white px-2 py-0.5 text-xs text-foreground dark:bg-[#0e0e11]"
                         >
-                          <FileText className="size-3.5 text-muted-foreground" />
+                          <FileText className="size-4 text-muted-foreground" />
                           <span className="max-w-[160px] truncate">{p.name}</span>
                         </span>
                       ))}
@@ -803,7 +803,7 @@ export function OnboardingView({
                           key={`${f.name}-${idx}`}
                           className="inline-flex items-center gap-1.5 rounded-md border border-border bg-[#f4f4f3] px-2.5 py-1 text-xs text-foreground dark:bg-[#16161a]"
                         >
-                          <FileText className="size-3.5 text-muted-foreground" />
+                          <FileText className="size-4 text-muted-foreground" />
                           <span className="max-w-[150px] truncate">{f.name}</span>
                           <Button
                             type="button"
@@ -910,7 +910,7 @@ export function OnboardingView({
                       onClick={() => void copyText(effectiveSamplePrompt, "prompt", "Prompt copied")}
                       className="h-8 gap-1.5 rounded-md border-black/10 bg-white px-3 text-xs font-normal text-foreground hover:bg-black/[0.03] dark:border-white/12 dark:bg-[#0e0e11] dark:hover:bg-white/[0.06]"
                     >
-                      {copiedKey === "prompt" ? <Check className="size-3.5 text-brand" /> : <Copy className="size-3.5" />}
+                      {copiedKey === "prompt" ? <Check className="size-4 text-brand" /> : <Copy className="size-4" />}
                       <span>
                         {copiedKey === "prompt" ? "Copied" : samplePrompt.startsWith("What am I") ? "Copy prompt" : "Copy Magic Test Prompt"}
                       </span>
@@ -936,12 +936,12 @@ export function OnboardingView({
                     <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                       {verifyPhase !== "done" ? (
                         <>
-                          <CircleNotch className="size-3.5 animate-spin" />
+                          <CircleNotch className="size-4 animate-spin" />
                           <span>Listening</span>
                         </>
                       ) : (
                         <>
-                          <Check className="size-3.5 text-add" weight="bold" />
+                          <Check className="size-4 text-add" weight="bold" />
                           <span className="text-add">Synced</span>
                         </>
                       )}
@@ -1000,7 +1000,7 @@ function MagicPromptCard({ prompt, copied, onCopy }: { prompt: string; copied: b
           onClick={onCopy}
           className="h-7 gap-1.5 rounded-md border-black/10 bg-white px-2.5 text-xs font-normal text-foreground hover:bg-black/[0.03] dark:border-white/12 dark:bg-[#0e0e11] dark:hover:bg-white/[0.06]"
         >
-          {copied ? <Check className="size-3.5 text-brand" /> : <Copy className="size-3.5" />}
+          {copied ? <Check className="size-4 text-brand" /> : <Copy className="size-4" />}
           <span>{copied ? "Copied" : "Copy Magic Test Prompt"}</span>
         </Button>
       </div>

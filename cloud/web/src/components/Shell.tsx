@@ -39,7 +39,7 @@ import {
   useTreeState,
   type TreeNode,
 } from "@/lib/note-tree";
-import { inAiContextOf } from "@/lib/notes";
+import { inAiContextOf, resolveNoteRef } from "@/lib/notes";
 import { applyProposal, parseStoredMarkdown, replaceMarkdownTitle, toMarkdown } from "@/lib/note-utils";
 import { AGENTS, MEETING_TEMPLATE_HTML, type PortalNote } from "@/lib/portal-types";
 import { navigate, useLocation, type Section } from "@/lib/router";
@@ -237,6 +237,14 @@ export function Shell() {
     return [...set].sort((a, b) => a.localeCompare(b));
   }, [folders]);
 
+  const linkTargets = React.useMemo(
+    () =>
+      rawSummaries.map((s) => ({
+        path: s.path,
+        title: s.title || s.path.split("/").pop()!.replace(/\.md$/i, ""),
+      })),
+    [rawSummaries],
+  );
   const portalNotes: PortalNote[] = React.useMemo(() => {
     return rawSummaries.map((s) => {
       const cached = loadedMap[s.path];
@@ -418,7 +426,12 @@ export function Shell() {
         await api.saveNote(path, toMarkdown(title, html));
         setLoadedMap((prev) => ({
           ...prev,
-          [path]: { title: meeting ? title : "", content: html, metaHeader: "", loaded: true },
+          [path]: {
+            title: meeting ? title : "",
+            content: html,
+            metaHeader: "",
+            loaded: true,
+          },
         }));
         await reloadNotes();
         expandSection(sectionOfPath(path));
@@ -594,9 +607,19 @@ export function Shell() {
 
   function requestDelete(node: TreeNode) {
     if (node.kind === "folder") {
-      setDeleteTarget({ kind: "folder", path: node.path, title: node.name, notes: node.noteCount });
+      setDeleteTarget({
+        kind: "folder",
+        path: node.path,
+        title: node.name,
+        notes: node.noteCount,
+      });
     } else {
-      setDeleteTarget({ kind: "note", path: node.path, title: node.note.title || "Untitled", notes: 0 });
+      setDeleteTarget({
+        kind: "note",
+        path: node.path,
+        title: node.note.title || "Untitled",
+        notes: 0,
+      });
     }
   }
 
@@ -906,7 +929,7 @@ export function Shell() {
                       onClick={() => setNavSheet(true)}
                       className={cn(iconBtn, "size-10 rounded-lg md:hidden")}
                     >
-                      <List className="size-[18px]" />
+                      <List className="size-5" />
                     </Button>
                     {!sidebarOpen && (
                       <Tooltip>
@@ -918,7 +941,7 @@ export function Shell() {
                             onClick={() => setSidebarOpen(true)}
                             className={cn(iconBtn, "hidden size-10 rounded-lg md:inline-flex")}
                           >
-                            <SidebarSimple className="size-[18px]" />
+                            <SidebarSimple className="size-5" />
                           </Button>
                         </TooltipTrigger>
                         <TooltipContent side="bottom">
@@ -999,7 +1022,7 @@ export function Shell() {
                             onClick={toggleTheme}
                             className={cn(iconBtn, "md:hidden")}
                           >
-                            {theme === "dark" ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
+                            {theme === "dark" ? <Sun className="size-5" /> : <Moon className="size-5" />}
                           </Button>
                         </TooltipTrigger>
                         <TooltipContent side="bottom">{theme === "dark" ? "Light theme" : "Dark theme"}</TooltipContent>
@@ -1017,19 +1040,24 @@ export function Shell() {
                                 <DropdownMenuItem
                                   onSelect={() => requestAnimationFrame(() => titleRef.current?.select())}
                                 >
-                                  <PencilSimple className="size-4" />
+                                  <PencilSimple className="size-[18px]" />
                                   Rename…
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                   onSelect={() =>
-                                    setMoveTarget({ kind: "note", path: note.path, name: note.title, note })
+                                    setMoveTarget({
+                                      kind: "note",
+                                      path: note.path,
+                                      name: note.title,
+                                      note,
+                                    })
                                   }
                                 >
-                                  <FolderSimple className="size-4" />
+                                  <FolderSimple className="size-[18px]" />
                                   Move file to…
                                 </DropdownMenuItem>
                                 <DropdownMenuItem onSelect={() => void duplicateNote(note.path)}>
-                                  <Copy className="size-4" />
+                                  <Copy className="size-[18px]" />
                                   Make a copy
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
@@ -1040,7 +1068,11 @@ export function Shell() {
                                 disabled={contextBusy}
                                 onSelect={() => void toggleContext(note.path)}
                               >
-                                {note.inAiContext ? <EyeSlash className="size-4" /> : <Eye className="size-4" />}
+                                {note.inAiContext ? (
+                                  <EyeSlash className="size-[18px]" />
+                                ) : (
+                                  <Eye className="size-[18px]" />
+                                )}
                                 {note.inAiContext ? "Move to Private" : "Move out of Private"}
                               </DropdownMenuItem>
                             )}
@@ -1052,7 +1084,7 @@ export function Shell() {
                                 toast.success("Markdown copied");
                               }}
                             >
-                              <MarkdownLogo className="size-4" />
+                              <MarkdownLogo className="size-[18px]" />
                               Copy as Markdown
                             </DropdownMenuItem>
                             <DropdownMenuItem
@@ -1061,14 +1093,14 @@ export function Shell() {
                                 toast.success("Link copied");
                               }}
                             >
-                              <LinkSimple className="size-4" />
+                              <LinkSimple className="size-[18px]" />
                               Copy link
                             </DropdownMenuItem>
                             {!readOnly && (
                               <>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem variant="destructive" onSelect={() => requestDelete({ kind: "note", path: note.path, name: note.title, note })}>
-                                  <Trash className="size-4" />
+                                  <Trash className="size-[18px]" />
                                   Delete
                                 </DropdownMenuItem>
                               </>
@@ -1124,7 +1156,7 @@ export function Shell() {
                           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                             {!readOnly && (
                               <Button onClick={() => void newNote("blank")} className="gap-1.5">
-                                <NotePencil className="size-4" />
+                                <NotePencil className="size-[18px]" />
                                 New note
                               </Button>
                             )}
@@ -1150,6 +1182,12 @@ export function Shell() {
                         onAccept={acceptProposal}
                         onDismiss={() => {}}
                         onTitleCommit={(title) => commitTitle(note.path, title)}
+                        linkTargets={linkTargets}
+                        onOpenLink={(ref) => {
+                          const hit = resolveNoteRef(ref, rawSummaries, note.path);
+                          if (hit) openNote(hit);
+                          else toast.error(`No note found for “${ref}”`);
+                        }}
                       />
                     )}
                     {section === "episodes" && <EpisodesView />}

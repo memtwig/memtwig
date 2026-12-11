@@ -1,6 +1,6 @@
 import * as React from "react";
 import { AgentAvatar, YouAvatar } from "@/components/AgentAvatar";
-import { NoteEditor, type NoteEditorHandle } from "@/components/NoteEditor";
+import { NoteEditor, type LinkTarget, type NoteEditorHandle } from "@/components/NoteEditor";
 import type { SyncState } from "@/components/ContextPanel";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -20,6 +20,8 @@ export function NotePage({
   onAccept,
   onDismiss,
   onTitleCommit,
+  linkTargets,
+  onOpenLink,
 }: {
   note: PortalNote;
   sync: SyncState;
@@ -34,6 +36,8 @@ export function NotePage({
   onDismiss: () => void;
   /** Title field left: the Shell renames the file after the title. */
   onTitleCommit?: (title: string) => void;
+  linkTargets?: LinkTarget[];
+  onOpenLink?: (ref: string) => void;
 }) {
   const isAi = note.source !== "you";
   const words = React.useMemo(() => wordCount(note.content), [note.content]);
@@ -102,7 +106,7 @@ export function NotePage({
         {loading ? (
           <p className="text-sm text-muted-foreground">Loading note…</p>
         ) : (
-          <NoteEditor key={`${note.path}:${note.loaded ? "1" : "0"}`} ref={setEditor} content={note.content} editable={!readOnly} onChange={onContent} />
+          <NoteEditor key={`${note.path}:${note.loaded ? "1" : "0"}`} ref={setEditor} content={note.content} editable={!readOnly} onChange={onContent} linkTargets={linkTargets} onOpenLink={onOpenLink} />
         )}
       </div>
 

@@ -612,13 +612,13 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
           </Button>
           <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border sm:mx-1" />
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Zoom out" onClick={() => zoomBy(1 / 1.18)} className={iconBtn}>
-            <Minus className="size-3.5" />
+            <Minus className="size-4" />
           </Button>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Zoom in" onClick={() => zoomBy(1.18)} className={iconBtn}>
-            <Plus className="size-3.5" />
+            <Plus className="size-4" />
           </Button>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Fit to screen" onClick={() => setUser({ x: 0, y: 0, zoom: 1 })} className={iconBtn}>
-            <CornersOut className="size-3.5" />
+            <CornersOut className="size-4" />
           </Button>
         </div>
 
@@ -939,8 +939,8 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
                         <>
                           <circle r={r} fill={`url(#${id("card")})`} style={{ stroke: "var(--g-card-stroke)" }} strokeWidth={1} filter={`url(#${id("lift")})`} />
                           <foreignObject x={-7} y={-7} width={14} height={14}>
-                            <div className="flex size-3.5 items-center justify-center text-foreground">
-                              <ServiceIcon id={n.agent!} className="size-3.5" />
+                            <div className="flex size-4 items-center justify-center text-foreground">
+                              <ServiceIcon id={n.agent!} className="size-4" />
                             </div>
                           </foreignObject>
                         </>
@@ -1098,7 +1098,7 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
                 ))}
                 <div className="rounded-[10px] border border-border bg-[var(--g-inset)] px-3 py-2.5">
                   <p className="flex items-center gap-1.5 text-lg font-medium text-foreground">
-                    {selectedNote.source !== "you" && <ServiceIcon id={selectedNote.source} className="size-4" />}
+                    {selectedNote.source !== "you" && <ServiceIcon id={selectedNote.source} className="size-[18px]" />}
                     <span className="truncate">{selectedNote.source === "you" ? "You" : AGENTS[selectedNote.source].name}</span>
                   </p>
                   <p className="text-xs text-muted-foreground">Author</p>
@@ -1109,7 +1109,7 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
                 <div className="space-y-2 pt-1">
                   {selectedNote.reads.slice(0, 3).map((r, i) => (
                     <div key={i} className="flex items-center gap-2.5 text-xs">
-                      <ServiceIcon id={r.agent} className="size-3.5 shrink-0" />
+                      <ServiceIcon id={r.agent} className="size-4 shrink-0" />
                       <span className="min-w-0 flex-1 truncate text-foreground/85">{r.query ?? `${AGENTS[r.agent].name} read it`}</span>
                       <span className="tabular shrink-0 text-muted-foreground">{r.when}</span>
                     </div>
@@ -1148,7 +1148,7 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
                   className="h-8 border-0 bg-transparent px-1 text-[0.8125rem] shadow-none focus-visible:ring-0 dark:bg-transparent"
                 />
                 <Button type="submit" size="icon-xs" aria-label="Ask" className="size-7 shrink-0 rounded-md">
-                  <PaperPlaneTilt className="size-3.5" weight="fill" />
+                  <PaperPlaneTilt className="size-4" weight="fill" />
                 </Button>
               </div>
             </form>

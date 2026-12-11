@@ -798,3 +798,15 @@ body {
   background: radial-gradient(90% 130% at 50% 100%, rgb(232 169 98 / 0.16), transparent 72%);
 }
 
+
+.note-editor .tiptap a[href^="wiki:"],
+.note-editor .tiptap a[href$=".md"] {
+  color: var(--color-brand, currentColor);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in oklab, currentColor 35%, transparent);
+  cursor: pointer;
+}
+.note-editor .tiptap a[href^="wiki:"]:hover,
+.note-editor .tiptap a[href$=".md"]:hover {
+  border-bottom-color: currentColor;
+}

@@ -17,6 +17,18 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 
 const escAttr = (s: string) => esc(s).replace(/"/g, "&quot;");
 
+/** Wikilinks live in the editor as `<a href="wiki:<target>">` and round-trip to `[[target|label]]`. */
+export const WIKI_PREFIX = "wiki:";
+export const wikiHref = (target: string) => WIKI_PREFIX + encodeURIComponent(target);
+export function wikiTargetFromHref(href: string): string {
+  const raw = href.slice(WIKI_PREFIX.length);
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 /** `[YYYY-MM-DD · source] text` or `[YYYY-MM-DD HH:MM · source] text` (the memtwig dated-bullet convention). */
 const DATED_RE = /^\[(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s*·\s*([^\]]+)\]\s*(.*)$/;
 
@@ -52,7 +64,10 @@ function sessionItems(card: Element, render: (el: Element) => string): string[] 
 function blockLines(el: Element): { text: string; ai: boolean }[] {
   if (isSession(el)) {
     const ai = !isHumanSource(el.getAttribute("data-source") ?? "");
-    return sessionItems(el, (child) => child.textContent ?? "").map((text) => ({ text, ai }));
+    return sessionItems(el, (child) => child.textContent ?? "").map((text) => ({
+      text,
+      ai,
+    }));
   }
   const tag = el.tagName.toLowerCase();
   if (tag === "ul" || tag === "ol") {
@@ -62,7 +77,10 @@ function blockLines(el: Element): { text: string; ai: boolean }[] {
         const text = clean(li.textContent);
         if (!text) return null;
         const prefix = task ? (li.getAttribute("data-checked") === "true" ? "[x] " : "[ ] ") : "";
-        return { text: prefix + text, ai: li.getAttribute("data-author") === "ai" };
+        return {
+          text: prefix + text,
+          ai: li.getAttribute("data-author") === "ai",
+        };
       })
       .filter((x): x is { text: string; ai: boolean } => x !== null);
   }
@@ -74,7 +92,12 @@ function blockLines(el: Element): { text: string; ai: boolean }[] {
 export function toChunks(title: string, html: string): Chunk[] {
   const body = parse(html);
   const chunks: Chunk[] = [];
-  let current: Chunk = { heading: title || "Untitled", lines: [], ai: false, tokens: 0 };
+  let current: Chunk = {
+    heading: title || "Untitled",
+    lines: [],
+    ai: false,
+    tokens: 0,
+  };
   let aiLines = 0;
   const flush = () => {
     if (current.lines.length) {
@@ -86,7 +109,12 @@ export function toChunks(title: string, html: string): Chunk[] {
   for (const el of Array.from(body.children)) {
     if (el.tagName === "H2") {
       flush();
-      current = { heading: clean(el.textContent) || "Untitled section", lines: [], ai: false, tokens: 0 };
+      current = {
+        heading: clean(el.textContent) || "Untitled section",
+        lines: [],
+        ai: false,
+        tokens: 0,
+      };
       aiLines = 0;
       continue;
     }
@@ -116,6 +144,10 @@ function inline(node: Node): string {
       return `\`${inner}\``;
     case "A": {
       const href = node.getAttribute("href");
+      if (href?.startsWith(WIKI_PREFIX)) {
+        const target = wikiTargetFromHref(href);
+        return inner && inner !== target ? `[[${target}|${inner}]]` : `[[${target}]]`;
+      }
       return href ? `[${inner}](${href})` : inner;
     }
     default:
@@ -186,6 +218,11 @@ function inlineMdToHtml(s: string): string {
   out = out.replace(/(^|[\s(])_([^_]+)_(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>");
   out = out.replace(/~~([^~]+)~~/g, "<s>$1</s>");
   out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>');
+  out = out.replace(/\[([^\]]+)\]\(([^)\s:]+\.md(?:#[^)\s]*)?)\)/g, '<a href="$2">$1</a>');
+  out = out.replace(/\[\[([^\]|\n]+?)(?:\|([^\]\n]+))?\]\]/g, (_m, target: string, label?: string) => {
+    const t = target.trim();
+    return `<a href="${escAttr(wikiHref(t))}">${(label ?? t).trim()}</a>`;
+  });
   return out;
 }
 
@@ -309,7 +346,12 @@ export function markdownBodyToHtml(md: string): string {
     if (/^[-*]\s+/.test(trimmed)) {
       // Split the run into segments: consecutive bullets sharing the same `[date · source]` become one
       // agent session card; unattributed bullets stay a regular list between cards.
-      type Segment = { key: string | null; date: string; source: string; items: string[] };
+      type Segment = {
+        key: string | null;
+        date: string;
+        source: string;
+        items: string[];
+      };
       const segments: Segment[] = [];
       while (i < lines.length && /^[-*]\s+/.test(lines[i].trim()) && !/^[-*]\s+\[[ xX]\]\s+/.test(lines[i].trim())) {
         const text = lines[i].trim().replace(/^[-*]\s+/, "");
@@ -318,7 +360,13 @@ export function markdownBodyToHtml(md: string): string {
         const item = `<li><p>${inlineMdToHtml(dated ? dated[3] : text)}</p></li>`;
         const last = segments[segments.length - 1];
         if (last && last.key === key) last.items.push(item);
-        else segments.push({ key, date: dated?.[1] ?? "", source: dated?.[2].trim() ?? "", items: [item] });
+        else
+          segments.push({
+            key,
+            date: dated?.[1] ?? "",
+            source: dated?.[2].trim() ?? "",
+            items: [item],
+          });
         i++;
       }
       // A blank line between this run and a previous bullet block is remembered on the card so

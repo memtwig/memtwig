@@ -163,7 +163,7 @@ function CuratorRunRow({
                     : "text-muted-foreground",
               )}
             >
-              {status === "running" && <CircleNotch aria-hidden="true" className="size-3.5 animate-spin" />}
+              {status === "running" && <CircleNotch aria-hidden="true" className="size-4 animate-spin" />}
               {STATUS_LABEL[status]}
             </span>
           </span>
@@ -420,7 +420,7 @@ export function CuratorView({
           aria-live="polite"
           className="flex items-center gap-2.5 rounded-lg border border-border px-3.5 py-3 text-[0.8125rem] text-muted-foreground"
         >
-          <CircleNotch className="size-4 shrink-0 animate-spin" />
+          <CircleNotch className="size-[18px] shrink-0 animate-spin" />
           <span>{activeJob?.status === "queued" ? "Curator run queued" : "Curator run in progress"}</span>
         </div>
       )}
