@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/memtwig/memtwig/internal/mcp"
 	"github.com/memtwig/memtwig/internal/proposal"
 )
 
@@ -143,17 +144,21 @@ func proposalTargetsPrivate(vaultDir, id string) bool {
 }
 
 // privateToolErrorResponse builds a JSON-RPC tools/call error result.
-func privateToolErrorResponse(id json.RawMessage) []byte {
+func privateToolErrorResponse(id json.RawMessage, protocolVersion string) []byte {
 	if len(id) == 0 {
 		id = json.RawMessage("null")
+	}
+	result := map[string]any{
+		"content": []map[string]string{{"type": "text", "text": privateToolErrorText}},
+		"isError": true,
+	}
+	if protocolVersion == mcp.ProtocolVersion20260728 {
+		result["resultType"] = mcp.ResultTypeComplete
 	}
 	resp := map[string]any{
 		"jsonrpc": "2.0",
 		"id":      id,
-		"result": map[string]any{
-			"content": []map[string]string{{"type": "text", "text": privateToolErrorText}},
-			"isError": true,
-		},
+		"result":  result,
 	}
 	b, _ := json.Marshal(resp)
 	return b

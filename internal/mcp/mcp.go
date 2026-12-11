@@ -241,6 +241,7 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 }
 
 func (s *Server) handle(ctx context.Context, req rpcRequest) rpcResponse {
+	s.noteMetaProtocolVersion(req.Params)
 	if out, ok := s.handleSurface(ctx, req); ok {
 		s.decorateResponse(req.Method, &out)
 		return out

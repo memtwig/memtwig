@@ -297,11 +297,44 @@ func TestResultTypeCompleteOnlyFor20260728(t *testing.T) {
 	if out := callTool(t, s, "fetch", map[string]any{"id": "notes/a.md"}); out.ResultType != "complete" {
 		t.Fatalf("2026-07-28 must tag resultType: %+v", out)
 	}
+	// resultType is required on every 2026-07-28 result, not only tools/call:
+	// strict clients reject tools/list without it.
+	for _, method := range []string{"tools/list", "resources/list", "prompts/list", "server/discover", "ping"} {
+		r := rpc(t, s, method, map[string]any{})
+		var res struct {
+			ResultType string `json:"resultType"`
+		}
+		if err := json.Unmarshal(r.Result, &res); err != nil || res.ResultType != "complete" {
+			t.Fatalf("2026-07-28 %s must carry resultType=complete: %s", method, r.Result)
+		}
+	}
+	if r := rpc(t, s, "resources/read", map[string]any{"uri": ProfileResourceURI}); !strings.Contains(string(r.Result), `"resultType":"complete"`) {
+		t.Fatalf("2026-07-28 resources/read must carry resultType: %s", r.Result)
+	}
+	// Local stdio profile (the pi/t3 codemode path) must tag lists too.
+	local := &Server{Cfg: config.Default(), Version: "test"}
+	rpc(t, local, "initialize", map[string]any{"protocolVersion": "2026-07-28"})
+	if r := rpc(t, local, "tools/list", map[string]any{}); !strings.Contains(string(r.Result), `"resultType":"complete"`) {
+		t.Fatalf("local 2026-07-28 tools/list must carry resultType: %s", r.Result)
+	}
+	// Discover-first flow: version arrives per-request in _meta, no initialize.
+	fresh, _ := newCloudServer(t, false)
+	meta := map[string]any{"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}
+	if r := rpc(t, fresh, "server/discover", meta); !strings.Contains(string(r.Result), `"resultType":"complete"`) {
+		t.Fatalf("discover with _meta 2026-07-28 must carry resultType: %s", r.Result)
+	}
+	if r := rpc(t, fresh, "tools/list", meta); !strings.Contains(string(r.Result), `"resultType":"complete"`) {
+		t.Fatalf("tools/list with _meta 2026-07-28 must carry resultType: %s", r.Result)
+	}
+
 	s2, root2 := newCloudServer(t, false)
 	writeVaultFile(t, root2, "notes/a.md", "# A\nalpha body\n")
 	rpc(t, s2, "initialize", map[string]any{"protocolVersion": "2025-06-18"})
 	if out := callTool(t, s2, "fetch", map[string]any{"id": "notes/a.md"}); out.ResultType != "" {
 		t.Fatalf("older eras must not get resultType: %+v", out)
+	}
+	if r := rpc(t, s2, "tools/list", map[string]any{}); strings.Contains(string(r.Result), `"resultType"`) {
+		t.Fatalf("older eras must not get resultType on tools/list: %s", r.Result)
 	}
 }
 

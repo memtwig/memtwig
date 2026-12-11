@@ -254,7 +254,9 @@ func (s *Server) handleSurface(ctx context.Context, req rpcRequest) (rpcResponse
 }
 
 // decorateResponse adds protocol-era metadata to results produced by either dispatch path:
-// top-level titles (2025-06-18), ttlMs/cacheScope on lists and resultType on 2026-07-28 tool results.
+// top-level titles (2025-06-18), ttlMs/cacheScope on lists and resultType on every
+// 2026-07-28 result. initialize is excluded: that revision removed it in favour of
+// server/discover, and bridged clients that still initialize validate the old shape.
 func (s *Server) decorateResponse(method string, resp *rpcResponse) {
 	if resp == nil || resp.Error != nil {
 		return
@@ -295,11 +297,38 @@ func (s *Server) decorateResponse(method string, resp *rpcResponse) {
 				}
 			}
 		}
-	case "tools/call":
-		if s.ProtocolVersion == ProtocolVersion20260728 {
+	}
+	// SEP-2322: resultType is required on every result of a 2026-07-28 server,
+	// lists and discover included; strict clients reject the response without it.
+	if method != "initialize" && s.ProtocolVersion == ProtocolVersion20260728 {
+		if _, ok := m["resultType"]; !ok {
 			m["resultType"] = ResultTypeComplete
 		}
 	}
+}
+
+// noteMetaProtocolVersion records the per-request protocol version carried in
+// params._meta by 2026-07-28 clients (server/discover flow, no initialize), so
+// their results get resultType even without a prior initialize on this server.
+func (s *Server) noteMetaProtocolVersion(raw json.RawMessage) {
+	if len(raw) == 0 {
+		return
+	}
+	var p struct {
+		Meta map[string]json.RawMessage `json:"_meta"`
+	}
+	if json.Unmarshal(raw, &p) != nil {
+		return
+	}
+	vRaw, ok := p.Meta["io.modelcontextprotocol/protocolVersion"]
+	if !ok {
+		return
+	}
+	var v string
+	if json.Unmarshal(vRaw, &v) != nil || strings.TrimSpace(v) == "" {
+		return
+	}
+	s.ProtocolVersion = NegotiateProtocolVersion(v)
 }
 
 func (s *Server) capabilities() map[string]any {

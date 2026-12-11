@@ -488,7 +488,7 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 		// Cloud private/ exclusion: refuse private targets before the MCP server
 		// sees them (no read, no write, no proposal, no forget).
 		if envelope.Method == "tools/call" && privateMCPTarget(toolName, toolArgs, tc.VaultDir) {
-			respBytes = privateToolErrorResponse(envelope.ID)
+			respBytes = privateToolErrorResponse(envelope.ID, protocolVersion)
 			return nil
 		}
 		if !readPath && !p.ReadOnly && isWriteMCPToolFor(toolName, toolArgs) && h.maxTenantBytes > 0 {
@@ -568,15 +568,19 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 	}
 
 	if quotaExceeded {
+		result := map[string]any{
+			"isError": true,
+			"content": []map[string]string{
+				{"type": "text", "text": fmt.Sprintf("tenant storage quota exceeded (limit %d bytes)", h.maxTenantBytes)},
+			},
+		}
+		if protocolVersion == mcp.ProtocolVersion20260728 {
+			result["resultType"] = mcp.ResultTypeComplete
+		}
 		errResp, _ := json.Marshal(map[string]any{
 			"jsonrpc": "2.0",
 			"id":      envelope.ID,
-			"result": map[string]any{
-				"isError": true,
-				"content": []map[string]string{
-					{"type": "text", "text": fmt.Sprintf("tenant storage quota exceeded (limit %d bytes)", h.maxTenantBytes)},
-				},
-			},
+			"result":  result,
 		})
 		w.Header().Set(HeaderProtocolVersion, protocolVersion)
 		if sessionID != "" {
