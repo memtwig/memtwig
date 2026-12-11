@@ -79,8 +79,8 @@ func TestLocalToolsListProgressiveSurface(t *testing.T) {
 	for _, tl := range tools {
 		names[tl.Name] = true
 	}
-	if !names["memory_edit"] || len(tools) > 10 {
-		t.Fatalf("local writer must see memory_edit within a <=10 tool budget: %v", names)
+	if !names["memory_edit"] || len(tools) > 15 {
+		t.Fatalf("local writer must see memory_edit within the tool budget (incl. memory_episode_* tools): %v", names)
 	}
 	b, _ := json.Marshal(raw)
 	for _, prop := range []string{`"mode"`, `"section"`, `"start_line"`, `"end_line"`, `"paths"`, `"compact"`, `"path_prefix"`, `"as_of"`} {

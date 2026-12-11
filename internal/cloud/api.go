@@ -180,6 +180,10 @@ func (s *CloudServer) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/folder", s.handleFolder)
 	s.mux.HandleFunc("/api/v1/search", s.handleSearch)
 	s.mux.HandleFunc("/api/v1/graph", s.handleGraph)
+	s.mux.HandleFunc("/api/v1/episodes", s.handleEpisodes)
+	s.mux.HandleFunc("/api/v1/episodes/zoom", s.handleEpisodesZoom)
+	s.mux.HandleFunc("/api/v1/episodes/compress", s.handleEpisodesCompress)
+	s.mux.HandleFunc("/api/v1/episodes/forget", s.handleEpisodesForget)
 
 	// Vault export, cold-start imports & curator controls
 	s.mux.HandleFunc("/api/v1/export.zip", s.handleExportZIP)

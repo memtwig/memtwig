@@ -270,20 +270,80 @@ func (h *MCPHandler) originAllowed(origin string) bool {
 // isWriteMCPTool reports tools that can grow tenant storage (quota checked before running).
 func isWriteMCPTool(name string) bool {
 	switch name {
-	case "memory_write", "memory_propose", "memory_decide", "memory_proposal_decide", "remember":
+	case "memory_write", "memory_propose", "memory_decide", "memory_proposal_decide", "remember", "memory_episode_add", "memory_episode_compress":
 		return true
 	}
 	return false
 }
 
 // isMutatingMCPTool reports tools that change the vault (scope-checked, trigger OnTenantMutated).
+// The bare episode name is mutating fail-closed: without args the action is unknown.
 func isMutatingMCPTool(name string) bool {
 	switch name {
 	case "memory_write", "memory_delete", "memory_propose", "memory_decide", "memory_proposal_decide",
-		"remember", "forget":
+		"remember", "forget", "episode", "memory_episode_add", "memory_episode_compress", "memory_episode_forget":
 		return true
 	}
 	return false
+}
+
+// mcpToolAction extracts the lowercased action argument of an episode call.
+func mcpToolAction(args map[string]any) string {
+	if args == nil {
+		return ""
+	}
+	if v, ok := args["action"].(string); ok {
+		return strings.ToLower(strings.TrimSpace(v))
+	}
+	return ""
+}
+
+func isEpisodeWriteAction(action string) bool {
+	switch action {
+	case "add", "compress", "forget":
+		return true
+	}
+	return false
+}
+
+// isWriteMCPToolFor is isWriteMCPTool with the episode action taken into account:
+// episode add/compress grow storage, episode forget is mutating-only (like forget).
+func isWriteMCPToolFor(name string, args map[string]any) bool {
+	if name == "episode" {
+		switch mcpToolAction(args) {
+		case "add", "compress":
+			return true
+		}
+		return false
+	}
+	return isWriteMCPTool(name)
+}
+
+// isMutatingMCPToolFor is isMutatingMCPTool with the episode action taken into
+// account: timeline/zoom stay read-only, add/compress/forget mutate. An
+// unknown or missing action fails closed to mutating.
+func isMutatingMCPToolFor(name string, args map[string]any) bool {
+	if name == "episode" {
+		switch mcpToolAction(args) {
+		case "timeline", "zoom":
+			return false
+		}
+		return true
+	}
+	return isMutatingMCPTool(name)
+}
+
+// isReadOnlyMCPRequestFor is isReadOnlyMCPRequest with the episode action taken
+// into account (unknown/missing actions take the exclusive write path).
+func isReadOnlyMCPRequestFor(method, toolName string, args map[string]any) bool {
+	if method == "tools/call" && toolName == "episode" {
+		switch mcpToolAction(args) {
+		case "timeline", "zoom":
+			return true
+		}
+		return false
+	}
+	return isReadOnlyMCPRequest(method, toolName)
 }
 
 // isSearchMCPTool reports tools whose query is embedded before taking the tenant lock.
@@ -303,7 +363,7 @@ func isReadOnlyMCPRequest(method, toolName string) bool {
 		return true
 	case "tools/call":
 		switch toolName {
-		case "search", "fetch", "get_context", "memory_search", "memory_read", "memory_status", "memory_proposals":
+		case "search", "fetch", "get_context", "memory_search", "memory_read", "memory_status", "memory_proposals", "memory_episode_timeline", "memory_episode_zoom":
 			return true
 		}
 	}
@@ -384,7 +444,7 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 	}
 
 	// Step-up per SEP-835: a token without mcp:write gets 403 insufficient_scope on write tools.
-	if p.ScopeReadOnly && isMutatingMCPTool(toolName) {
+	if p.ScopeReadOnly && isMutatingMCPToolFor(toolName, toolArgs) {
 		h.writeInsufficientScope(w)
 		return
 	}
@@ -423,7 +483,7 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 		queryVec, queryEmbedFailed = h.embedQuery(r.Context(), p.TenantID, queryEmb, searchQuery)
 	}
 
-	readPath := isReadOnlyMCPRequest(envelope.Method, toolName)
+	readPath := isReadOnlyMCPRequestFor(envelope.Method, toolName, toolArgs)
 	run := func(tc *TenantContext) error {
 		// Cloud private/ exclusion: refuse private targets before the MCP server
 		// sees them (no read, no write, no proposal, no forget).
@@ -431,7 +491,7 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 			respBytes = privateToolErrorResponse(envelope.ID)
 			return nil
 		}
-		if !readPath && !p.ReadOnly && isWriteMCPTool(toolName) && h.maxTenantBytes > 0 {
+		if !readPath && !p.ReadOnly && isWriteMCPToolFor(toolName, toolArgs) && h.maxTenantBytes > 0 {
 			curBytes, bErr := TenantStorageBytes(tc.RootDir)
 			if bErr != nil {
 				// Fail closed: an unmeasurable tenant must not bypass the quota.
@@ -487,7 +547,7 @@ func (h *MCPHandler) handlePost(w http.ResponseWriter, r *http.Request, p Princi
 			// reach MCP clients, without altering verified public note bodies.
 			respBytes = filterPrivateMCPResponse(respBytes)
 		}
-		if !isNotif && !p.ReadOnly && isMutatingMCPTool(toolName) {
+		if !isNotif && !p.ReadOnly && isMutatingMCPToolFor(toolName, toolArgs) {
 			mutated = true
 			if sz, bErr := TenantStorageBytes(tc.RootDir); bErr == nil {
 				usedBytes = sz

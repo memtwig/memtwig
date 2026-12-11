@@ -4,15 +4,15 @@ import { flushSync } from "react-dom";
 // Tiny history router. Section changes run inside a View Transition (content pane only);
 // query-only changes inside a section stay instant.
 
-export type Section = "notes" | "graph" | "connect" | "curator" | "account";
-export const SECTIONS: Section[] = ["notes", "graph", "connect", "curator", "account"];
+export type Section = "notes" | "graph" | "episodes" | "connect" | "curator" | "account";
+export const SECTIONS: Section[] = ["notes", "graph", "episodes", "connect", "curator", "account"];
 
 export type Location = { section: Section; params: URLSearchParams };
 
 // /billing is the Stripe (or stub) return URL: it renders the Account section.
 const ALIASES: Record<string, Section> = { billing: "account" };
 
-function sectionOf(pathname: string): Section {
+export function sectionOf(pathname: string): Section {
   const seg = pathname.replace(/^\/+/, "").split("/")[0];
   if (SECTIONS.includes(seg as Section)) return seg as Section;
   return ALIASES[seg] ?? "notes";

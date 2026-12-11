@@ -91,6 +91,71 @@ export type GraphEdge = { source: string; target: string; kind: "link" | "decisi
 
 export type Graph = { nodes: GraphNode[]; edges: GraphEdge[] };
 
+/** One block of the episodic timeline (or of a zoom result). */
+export type EpisodeSpan = {
+  start: number;
+  end: number;
+  text?: string;
+  summary?: string;
+  date?: string;
+  pending?: boolean;
+  mode?: string;
+  forgotten?: boolean;
+};
+
+/** A dyadic block awaiting compression: `raw` from its episodes, `merge` from its two child summaries. */
+export type EpisodePendingBlock = {
+  start: number;
+  end: number;
+  mode: string;
+  inputs: string[] | null;
+  ready: boolean;
+};
+
+export type EpisodeNode = {
+  start: number;
+  end: number;
+  summary: string;
+  updated_at: string;
+  mode?: string;
+};
+
+export type EpisodesTimeline = {
+  scope: string;
+  scopes: string[] | null;
+  total: number;
+  budget: number;
+  spans: EpisodeSpan[] | null;
+  pending_count: number;
+  next_pending?: EpisodePendingBlock | null;
+};
+
+export type EpisodesZoom = { scope: string; start: number; end: number; spans: EpisodeSpan[] | null };
+
+export type EpisodeAddResult = {
+  scope: string;
+  episode?: { idx: number; date: string; text: string; created_at: string };
+  total: number;
+  pending?: EpisodePendingBlock | null;
+  pending_compression?: EpisodePendingBlock | null;
+  next_pending?: EpisodePendingBlock | null;
+};
+
+export type EpisodeCompressResult = {
+  scope: string;
+  node: EpisodeNode;
+  next_pending?: EpisodePendingBlock | null;
+  pending_compression?: EpisodePendingBlock | null;
+};
+
+export type EpisodeForgetResult = {
+  scope: string;
+  start: number;
+  end: number;
+  invalidated: EpisodeNode[] | null;
+  next_pending?: EpisodePendingBlock | null;
+};
+
 export type ImportStatus = "queued" | "running" | "ready_preview" | "completed" | "failed";
 
 export type ImportJob = {
@@ -311,6 +376,20 @@ export const api = {
   search: (q: string, n = 20) =>
     request<SearchResponse>("GET", `/api/v1/search?q=${encodeURIComponent(q)}&n=${n}`),
   graph: () => request<Graph>("GET", "/api/v1/graph"),
+
+  episodes: (scope: string, budget: number) =>
+    request<EpisodesTimeline>("GET", `/api/v1/episodes?scope=${encodeURIComponent(scope)}&budget=${budget}`),
+  episodeAdd: (body: { scope: string; text: string; date?: string }) =>
+    request<EpisodeAddResult>("POST", "/api/v1/episodes", body),
+  episodeZoom: (scope: string, start: number, end: number) =>
+    request<EpisodesZoom>(
+      "GET",
+      `/api/v1/episodes/zoom?scope=${encodeURIComponent(scope)}&start=${start}&end=${end}`,
+    ),
+  episodeCompress: (body: { scope: string; start: number; end: number; summary: string }) =>
+    request<EpisodeCompressResult>("POST", "/api/v1/episodes/compress", body),
+  episodeForget: (body: { scope: string; start: number; end: number }) =>
+    request<EpisodeForgetResult>("POST", "/api/v1/episodes/forget", body),
 
   uploadImport: (file: File, opts: { target?: "imported" | "root" } = {}) => {
     const form = new FormData();

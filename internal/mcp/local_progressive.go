@@ -466,6 +466,9 @@ func splitVaultPath(p, defVault string, active []scope.ActiveVault) (string, str
 
 // loadNote resolves, scope-checks and reads one note.
 func (s *Server) loadNote(vName, rel string) (av scope.ActiveVault, root, abs, raw string, err error) {
+	if hasDotPrefixedSegment(rel) {
+		return av, "", "", "", fmt.Errorf("%s", hiddenPathMessage(rel))
+	}
 	av, ok := findAllowedVault(s.activeVaults(""), vName)
 	if !ok || !av.AllowsPath(rel) {
 		return av, "", "", "", fmt.Errorf("access denied to %s:%s in current scope", vName, rel)

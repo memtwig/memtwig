@@ -4,6 +4,7 @@ import {
   ArrowsInLineVertical,
   ArrowsOutLineVertical,
   CaretRight,
+  ClockCountdown,
   Copy,
   FolderPlus,
   FolderSimple,
@@ -591,10 +592,11 @@ export function Sidebar({
         </div>
 
         {/* Mobile-only section links (desktop uses the floating dark AppRail) */}
-        <nav aria-label="Mobile sections" className="grid grid-cols-4 gap-1 pt-0.5 md:hidden">
+        <nav aria-label="Mobile sections" className="grid grid-cols-5 gap-1 pt-0.5 md:hidden">
           {(
             [
               ["graph", "Graph", Graph],
+              ["episodes", "Episodes", ClockCountdown],
               ["curator", "Curator", Sparkle],
               ["connect", "Connect", PlugsConnected],
               ["account", "Account", UserCircle],

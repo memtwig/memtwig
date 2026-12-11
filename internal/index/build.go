@@ -126,6 +126,30 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 		collect(live, false)
 		collect(archived, true)
 
+		// Episodic logs: one synthetic document per scope (one chunk per
+		// active episode) flows through the same FTS5/embeddings pipeline
+		// as notes; the episodes/episode_nodes tables are synced below.
+		episodeDatas, err := loadVaultEpisodes(name, root)
+		if err != nil {
+			return stats, err
+		}
+		for i := range episodeDatas {
+			if episodeDatas[i].doc == nil {
+				continue
+			}
+			d := episodeDatas[i].doc
+			rel := d.note.RelPath
+			if seen[rel] {
+				continue
+			}
+			seen[rel] = true
+			if p, ok := existing[rel]; ok && !full && p.sha == d.note.SHA256 {
+				stats.Skipped++
+				continue
+			}
+			changed = append(changed, *d)
+		}
+
 		// Resolve vectors outside the write transaction (HTTP calls must not hold locks).
 		hits, fresh := map[string]bool{}, map[string]bool{}
 		if !sigChanged {
@@ -183,6 +207,9 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 			if err := s.writeVault(ctx, name, changed, existing, seen, embedSig, now, quant, cfg.Embeddings.CompactVectors, hits, fresh, &stats, expectedDim); err != nil {
 				return stats, err
 			}
+		}
+		if err := s.syncEpisodeTablesTx(ctx, name, episodeDatas); err != nil {
+			return stats, err
 		}
 	}
 	if stats.Indexed > 0 || stats.Removed > 0 || sigChanged {

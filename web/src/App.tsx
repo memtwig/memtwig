@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowsClockwise,
   Check,
+  ClockCountdown,
   ClockCounterClockwise,
   Files,
   GitDiff,
@@ -19,9 +20,10 @@ import { MarkdownView } from "@/components/MarkdownView";
 import { GraphView, type GraphEdge, type GraphNode } from "@/components/GraphView";
 import { SettingsView } from "@/components/SettingsView";
 import { OverviewView } from "@/components/OverviewView";
+import { EpisodesView, type EpisodeFocus } from "@/components/EpisodesView";
 import { cn } from "@/lib/utils";
 
-type Section = "overview" | "notes" | "graph" | "proposals" | "audit" | "settings";
+type Section = "overview" | "notes" | "graph" | "episodes" | "proposals" | "audit" | "settings";
 type NoteMode = "read" | "raw" | "edit";
 
 type VaultInfo = {
@@ -98,10 +100,22 @@ function countDiffAdditions(diff: string): number {
     .filter((l) => l.startsWith("+ ") || (l.startsWith("+") && !l.startsWith("+++"))).length;
 }
 
+/**
+ * Episode logs are indexed as documents under `.episodes/<scope>.jsonl`, so search can hit them.
+ * They are not notes and /api/v1/note refuses dot-paths: returns the scope to open in the
+ * Episodes view ("" when the file name is not a scope), or null for a real note.
+ */
+function episodeScopeOf(path: string): string | null {
+  const rel = path.replace(/^\/+/, "");
+  if (!rel.startsWith(".episodes/")) return null;
+  const m = /^\.episodes\/([a-z0-9][a-z0-9_-]{0,63})\.jsonl$/.exec(rel);
+  return m ? m[1] : "";
+}
+
 export function App() {
   const initialSection = (): Section => {
     const p = new URLSearchParams(window.location.search).get("tab");
-    if (p === "notes" || p === "graph" || p === "proposals" || p === "audit" || p === "settings") {
+    if (p === "notes" || p === "graph" || p === "episodes" || p === "proposals" || p === "audit" || p === "settings") {
       return p;
     }
     return "overview";
@@ -110,6 +124,7 @@ export function App() {
   const [section, setSection] = React.useState<Section>(initialSection);
   const [vaults, setVaults] = React.useState<VaultInfo[]>([]);
   const [vaultFilter, setVaultFilter] = React.useState<string>("all");
+  const [episodeFocus, setEpisodeFocus] = React.useState<EpisodeFocus | null>(null);
 
   const [notes, setNotes] = React.useState<NoteSummary[]>([]);
   const [graphNodes, setGraphNodes] = React.useState<GraphNode[]>([]);
@@ -180,7 +195,25 @@ export function App() {
     void loadAll();
   }, [loadAll]);
 
+  // Keep ?tab= in sync with the open section, so the view is linkable and survives a reload.
+  React.useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("tab") === section) return;
+    url.searchParams.set("tab", section);
+    window.history.replaceState(null, "", url.toString());
+  }, [section]);
+
+  // A hit on an episode log opens the Episodes view on its vault and scope instead of the note reader.
+  const openEpisodes = React.useCallback((vault: string, path: string): boolean => {
+    const scope = episodeScopeOf(path);
+    if (scope === null) return false;
+    setEpisodeFocus((prev) => ({ vault, scope, seq: (prev?.seq ?? 0) + 1 }));
+    setSection("episodes");
+    return true;
+  }, []);
+
   const openNote = React.useCallback(async (vault: string, path: string, openMobile = false) => {
+    if (openEpisodes(vault, path)) return;
     const res = await fetch(`/api/v1/note?vault=${encodeURIComponent(vault)}&path=${encodeURIComponent(path)}`);
     if (res.ok) {
       const d: NoteDetail = await res.json();
@@ -190,7 +223,7 @@ export function App() {
       setNoteMode("read");
       if (openMobile) setMobileShowDetail(true);
     }
-  }, []);
+  }, [openEpisodes]);
 
   const visibleNotes = React.useMemo(() => {
     if (searchHits) {
@@ -453,10 +486,11 @@ export function App() {
       });
   };
 
-  const navTabs: Array<{ id: Section; label: string; count?: number }> = [
+  const navTabs: Array<{ id: Section; label: string; count?: number; icon?: typeof ClockCountdown }> = [
     { id: "overview", label: "Overview" },
     { id: "notes", label: "Notes", count: notes.length },
     { id: "graph", label: "Graph" },
+    { id: "episodes", label: "Episodes", icon: ClockCountdown },
     { id: "proposals", label: "Proposals", count: proposals.length || undefined },
     { id: "audit", label: "Audit" },
     { id: "settings", label: "Settings" },
@@ -617,6 +651,7 @@ export function App() {
             </span>
             {navTabs.map((t) => {
               const active = section === t.id;
+              const Icon = t.icon;
               return (
                 <Button
                   key={t.id}
@@ -628,6 +663,7 @@ export function App() {
                   }}
                   className={cn("h-8 shrink-0 px-2.5 text-xs md:px-3", !active && "text-muted-foreground")}
                 >
+                  {Icon && <Icon size={14} />}
                   {t.label}
                   {t.count !== undefined && (
                     <span className={cn("ml-1 tabular-nums", active ? "opacity-75" : "text-muted-foreground")}>
@@ -934,6 +970,11 @@ export function App() {
               setSection("proposals");
             }}
           />
+        )}
+
+        {/* EPISODES */}
+        {section === "episodes" && (
+          <EpisodesView vaults={vaults} flash={flash} vaultFilter={vaultFilter} focus={episodeFocus} />
         )}
 
         {/* PROPOSALS */}

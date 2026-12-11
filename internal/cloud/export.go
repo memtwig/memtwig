@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/memtwig/memtwig/internal/episodic"
 )
 
 var ErrNoCuratorCommit = errors.New("no curator commit found to revert")
@@ -20,7 +22,9 @@ var ErrNoCuratorCommit = errors.New("no curator commit found to revert")
 var ErrRevertConflict = errors.New("curator commit cannot be reverted cleanly")
 
 // ExportZIP streams all regular Markdown files from the tenant's vault into w as a ZIP archive.
-// Dot-prefixed directories/files and symlinks are strictly excluded (O_NOFOLLOW).
+// Dot-prefixed directories/files and symlinks are strictly excluded (O_NOFOLLOW),
+// except regular episodic logs .episodes/<valid-scope>.jsonl, which are part of
+// the backup (the .lock file and any symlink are still skipped).
 func (m *TenantManager) ExportZIP(ctx context.Context, tenantID string, w io.Writer) error {
 	return m.WithTenant(ctx, tenantID, TenantOptions{ReadOnly: true}, func(tc *TenantContext) error {
 		zw := zip.NewWriter(w)
@@ -38,7 +42,8 @@ func (m *TenantManager) ExportZIP(ctx context.Context, tenantID string, w io.Wri
 			if rel == "." {
 				return nil
 			}
-			// Reject symlinks and dot-prefixed entries.
+			// Reject symlinks and dot-prefixed entries, except the .episodes
+			// directory itself (its valid-scope .jsonl logs are exported below).
 			if d.Type()&os.ModeSymlink != 0 {
 				if d.IsDir() {
 					return filepath.SkipDir
@@ -46,6 +51,9 @@ func (m *TenantManager) ExportZIP(ctx context.Context, tenantID string, w io.Wri
 				return nil
 			}
 			if strings.HasPrefix(d.Name(), ".") {
+				if d.IsDir() && rel == episodic.EpisodesDirName {
+					return nil
+				}
 				if d.IsDir() {
 					return filepath.SkipDir
 				}
@@ -54,7 +62,20 @@ func (m *TenantManager) ExportZIP(ctx context.Context, tenantID string, w io.Wri
 			if d.IsDir() {
 				return nil
 			}
-			if !strings.EqualFold(filepath.Ext(d.Name()), ".md") {
+			isEpisodeLog := false
+			if filepath.ToSlash(filepath.Dir(rel)) == episodic.EpisodesDirName {
+				name := d.Name()
+				if !strings.HasSuffix(name, ".jsonl") || name == ".lock" {
+					return nil
+				}
+				scopeName := strings.TrimSuffix(name, ".jsonl")
+				norm, nErr := episodic.NormalizeScope(scopeName)
+				if nErr != nil || norm != scopeName || scopeName == "" {
+					return nil
+				}
+				isEpisodeLog = true
+			}
+			if !isEpisodeLog && !strings.EqualFold(filepath.Ext(d.Name()), ".md") {
 				return nil
 			}
 

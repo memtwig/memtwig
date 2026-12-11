@@ -261,16 +261,21 @@ func TestMCPToolAnnotations(t *testing.T) {
 		destructive bool
 		idempotent  bool
 	}{
-		"memory_search":          {readOnly: true, destructive: false, idempotent: true},
-		"memory_read":            {readOnly: true, destructive: false, idempotent: true},
-		"memory_status":          {readOnly: true, destructive: false, idempotent: true},
-		"memory_proposals":       {readOnly: true, destructive: false, idempotent: true},
-		"memory_write":           {readOnly: false, destructive: false, idempotent: true},
-		"memory_propose":         {readOnly: false, destructive: false, idempotent: false},
-		"memory_decide":          {readOnly: false, destructive: false, idempotent: false},
-		"memory_proposal_decide": {readOnly: false, destructive: false, idempotent: false},
-		"memory_delete":          {readOnly: false, destructive: true, idempotent: true},
-		"memory_edit":            {readOnly: false, destructive: true, idempotent: false},
+		"memory_search":           {readOnly: true, destructive: false, idempotent: true},
+		"memory_read":             {readOnly: true, destructive: false, idempotent: true},
+		"memory_status":           {readOnly: true, destructive: false, idempotent: true},
+		"memory_proposals":        {readOnly: true, destructive: false, idempotent: true},
+		"memory_write":            {readOnly: false, destructive: false, idempotent: true},
+		"memory_propose":          {readOnly: false, destructive: false, idempotent: false},
+		"memory_decide":           {readOnly: false, destructive: false, idempotent: false},
+		"memory_proposal_decide":  {readOnly: false, destructive: false, idempotent: false},
+		"memory_delete":           {readOnly: false, destructive: true, idempotent: true},
+		"memory_edit":             {readOnly: false, destructive: true, idempotent: false},
+		"memory_episode_add":      {readOnly: false, destructive: false, idempotent: false},
+		"memory_episode_compress": {readOnly: false, destructive: false, idempotent: false},
+		"memory_episode_timeline": {readOnly: true, destructive: false, idempotent: true},
+		"memory_episode_zoom":     {readOnly: true, destructive: false, idempotent: true},
+		"memory_episode_forget":   {readOnly: false, destructive: true, idempotent: false},
 	}
 
 	if len(resp.Result.Tools) != len(expected) {

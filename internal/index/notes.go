@@ -72,7 +72,7 @@ func WalkArchives(vaultName, root string) ([]vault.Note, error) {
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if name == ".git" || name == ".curator" || strings.EqualFold(name, "private") || name == "bin" || name == "node_modules" {
+			if p != root && (name == ".git" || name == ".curator" || strings.HasPrefix(name, ".") || strings.EqualFold(name, "private") || name == "bin" || name == "node_modules") {
 				return filepath.SkipDir
 			}
 			return nil

@@ -1,6 +1,8 @@
 package lint
 
 import (
+	"bufio"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -160,6 +162,51 @@ func CheckVaultWithOptions(vaultName, root string, opts CheckOptions) (Report, e
 		}
 		return nil
 	})
+
+	// Scan episodic logs (<vault>/.episodes/*.jsonl): a secret that slipped
+	// into an episode/summary must still fail `memtwig check` (and block any
+	// sync push) instead of riding along in git. Only episode/summary record
+	// text is scanned; .lock and other files are ignored.
+	if epDir := filepath.Join(root, ".episodes"); true {
+		if entries, err := os.ReadDir(epDir); err == nil {
+			for _, e := range entries {
+				if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+					continue
+				}
+				rel := ".episodes/" + e.Name()
+				f, err := os.Open(filepath.Join(epDir, e.Name()))
+				if err != nil {
+					continue
+				}
+				sc := bufio.NewScanner(f)
+				sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+				for sc.Scan() {
+					line := strings.TrimSpace(sc.Text())
+					if line == "" {
+						continue
+					}
+					var rec struct {
+						Type    string `json:"type"`
+						Text    string `json:"text"`
+						Summary string `json:"summary"`
+					}
+					if err := json.Unmarshal([]byte(line), &rec); err != nil {
+						// Unparseable line: scan the raw line so a secret hiding in
+						// corrupt JSONL still fails the check.
+						scanSecretsAndConflicts(rel, line)
+						continue
+					}
+					switch rec.Type {
+					case "episode":
+						scanSecretsAndConflicts(rel, rec.Text)
+					case "summary":
+						scanSecretsAndConflicts(rel, rec.Summary)
+					}
+				}
+				_ = f.Close()
+			}
+		}
+	}
 
 	// Check broken links in index.md if present
 	indexPath := filepath.Join(root, "index.md")

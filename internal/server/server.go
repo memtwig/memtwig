@@ -78,6 +78,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/proposals", s.withAuth("reader", s.handleProposals))
 	mux.HandleFunc("/api/v1/proposals/", s.withAuth("writer", s.handleProposalAction))
 	mux.HandleFunc("/api/v1/reindex", s.withAuth("writer", s.handleReindex))
+	mux.HandleFunc("/api/v1/episodes", s.withAuth("reader", s.handleEpisodes))
+	mux.HandleFunc("/api/v1/episodes/zoom", s.withAuth("reader", s.handleEpisodesZoom))
+	mux.HandleFunc("/api/v1/episodes/compress", s.withAuth("writer", s.handleEpisodesCompress))
+	mux.HandleFunc("/api/v1/episodes/forget", s.withAuth("writer", s.handleEpisodesForget))
 	mux.HandleFunc("/api/v1/curate", s.withAuth("writer", s.handleCurate))
 	mux.HandleFunc("/api/v1/config", s.withAuth("admin", s.handleConfig))
 	mux.HandleFunc("/api/v1/vaults", s.withAuth("admin", s.handleVaults))
@@ -685,6 +689,10 @@ func (s *Server) handleNote(w http.ResponseWriter, r *http.Request, p principal)
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "vault and path are required"})
 			return
 		}
+		if hasDotPrefixedSegment(relPath) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": hiddenNotePathMessage(relPath)})
+			return
+		}
 		for _, av := range s.activeVaultsFor(p, req.Vault) {
 			if av.Name != req.Vault || !av.AllowsPath(relPath) {
 				continue
@@ -803,6 +811,10 @@ func (s *Server) handleNote(w http.ResponseWriter, r *http.Request, p principal)
 	relPath := filepath.ToSlash(strings.TrimPrefix(r.URL.Query().Get("path"), "/"))
 	if vName == "" || relPath == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "vault and path are required"})
+		return
+	}
+	if hasDotPrefixedSegment(relPath) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": hiddenNotePathMessage(relPath)})
 		return
 	}
 	for _, av := range s.activeVaultsFor(p, vName) {
@@ -1191,6 +1203,22 @@ func safeJoin(root, rel string) (string, error) {
 		return "", fmt.Errorf("path traversal rejected: %s", rel)
 	}
 	return target, nil
+}
+
+// hasDotPrefixedSegment reports whether any slash-separated segment of rel
+// starts with ".". Note endpoints must never touch those paths: episodic
+// logs under .episodes/ are only reachable through /api/v1/episodes.
+func hasDotPrefixedSegment(rel string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+func hiddenNotePathMessage(rel string) string {
+	return fmt.Sprintf("refusing to access hidden path %q: dot-prefixed segments are not notes. Episodic memory under .episodes/ is only available through the episodic endpoints (/api/v1/episodes, /api/v1/episodes/compress, ...)", rel)
 }
 
 // principalAllowsPath reports whether p's RBAC scope (vault allowlist + PathGlobs) covers relPath in vName.

@@ -189,6 +189,29 @@ CREATE TABLE IF NOT EXISTS hook_sessions (
 	PRIMARY KEY (session_id, vault_id, chunk_sha256)
 );
 CREATE INDEX IF NOT EXISTS idx_hook_sessions_gc ON hook_sessions(injected_at);
+
+CREATE TABLE IF NOT EXISTS episodes (
+	vault_id TEXT NOT NULL,
+	scope TEXT NOT NULL,
+	idx INTEGER NOT NULL,
+	date TEXT NOT NULL DEFAULT '',
+	text TEXT NOT NULL,
+	created_at TEXT NOT NULL DEFAULT '',
+	forgotten INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (vault_id, scope, idx)
+);
+CREATE INDEX IF NOT EXISTS idx_episodes_vault_scope ON episodes(vault_id, scope, idx);
+
+CREATE TABLE IF NOT EXISTS episode_nodes (
+	vault_id TEXT NOT NULL,
+	scope TEXT NOT NULL,
+	start_idx INTEGER NOT NULL,
+	end_idx INTEGER NOT NULL,
+	summary TEXT NOT NULL,
+	updated_at TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (vault_id, scope, start_idx, end_idx)
+);
+CREATE INDEX IF NOT EXISTS idx_episode_nodes_vault_scope ON episode_nodes(vault_id, scope, start_idx, end_idx);
 `
 
 // derivedObjects lists every table/trigger dropped when migrating from an older schema.
@@ -199,6 +222,7 @@ var derivedObjects = []string{
 	"TRIGGER docs_ai", "TRIGGER docs_ad", "TRIGGER docs_au", "TRIGGER gedges_ai", "TRIGGER gedges_ad",
 	"TABLE chunks_fts", "TABLE docs_trigram", "TABLE graph_edges", "TABLE graph_nodes",
 	"TABLE chunks", "TABLE documents", "TABLE embedding_cache",
+	"TABLE episodes", "TABLE episode_nodes",
 	"TABLE hook_sessions", "TABLE vec_clusters", "TABLE chunk_telemetry",
 }
 

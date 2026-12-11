@@ -174,7 +174,7 @@ func InitWithOptions(root string, opts InitOptions) error {
 
 	gitignore := filepath.Join(root, ".gitignore")
 	if _, err := os.Stat(gitignore); os.IsNotExist(err) {
-		content := "private/\n*.db\n*.db-wal\n*.db-shm\n"
+		content := "private/\n*.db\n*.db-wal\n*.db-shm\n.episodes/.lock\n"
 		if err := os.WriteFile(gitignore, []byte(content), 0o644); err != nil {
 			return err
 		}
@@ -211,7 +211,7 @@ updated: %s
 	return err
 }
 
-// WalkNotes reads all live Markdown notes in a vault, skipping .git, .curator, private, archive/archivio, and index.md.
+// WalkNotes reads all live Markdown notes in a vault, skipping dot-directories (.git, .curator, .episodes, ...), private, archive/archivio, and index.md.
 func WalkNotes(vaultName, root string) ([]Note, error) {
 	var notes []Note
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -220,7 +220,7 @@ func WalkNotes(vaultName, root string) ([]Note, error) {
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if name == ".git" || name == ".curator" || strings.EqualFold(name, "private") || name == "archive" || name == "archivio" || name == "bin" || name == "node_modules" {
+			if p != root && (name == ".git" || name == ".curator" || strings.HasPrefix(name, ".") || strings.EqualFold(name, "private") || name == "archive" || name == "archivio" || name == "bin" || name == "node_modules") {
 				return filepath.SkipDir
 			}
 			return nil

@@ -206,7 +206,7 @@ func listTools(t *testing.T, s *Server) ([]listedTool, map[string]any) {
 	return res.Tools, raw
 }
 
-func TestCloudToolsListFiveDeterministicWithAnnotations(t *testing.T) {
+func TestCloudToolsListSixDeterministicWithAnnotations(t *testing.T) {
 	s, _ := newCloudServer(t, false)
 	tools, raw := listTools(t, s)
 	want := []struct {
@@ -218,9 +218,10 @@ func TestCloudToolsListFiveDeterministicWithAnnotations(t *testing.T) {
 		{"fetch", "Read Full Note", true, false, true},
 		{"remember", "Save to Memory", false, false, true},
 		{"forget", "Remove from Memory", false, true, true},
+		{"episode", "Episodic Memory", false, false, false},
 	}
 	if len(tools) != len(want) {
-		t.Fatalf("expected 5 tools, got %d: %+v", len(tools), tools)
+		t.Fatalf("expected 6 tools, got %d: %+v", len(tools), tools)
 	}
 	for i, w := range want {
 		tl := tools[i]
@@ -250,8 +251,11 @@ func TestCloudToolsListFiveDeterministicWithAnnotations(t *testing.T) {
 func TestCloudToolsListReadOnlyHidesWriteTools(t *testing.T) {
 	s, _ := newCloudServer(t, true)
 	tools, _ := listTools(t, s)
-	if len(tools) != 3 || tools[0].Name != "get_context" || tools[1].Name != "search" || tools[2].Name != "fetch" {
-		t.Fatalf("read-only must expose 3 tools: %+v", tools)
+	if len(tools) != 4 || tools[0].Name != "get_context" || tools[1].Name != "search" || tools[2].Name != "fetch" || tools[3].Name != "episode" {
+		t.Fatalf("read-only must expose 4 tools (get_context/search/fetch/episode): %+v", tools)
+	}
+	if tools[3].Annotations["readOnlyHint"] != true {
+		t.Fatalf("read-only episode tool must carry readOnlyHint=true: %+v", tools[3])
 	}
 	out := callTool(t, s, "remember", map[string]any{"content": "x"})
 	if !out.IsError || !strings.Contains(out.text(), "read-only") {

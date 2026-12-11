@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/memtwig/memtwig/internal/config"
 	"github.com/memtwig/memtwig/internal/curator"
 	"github.com/memtwig/memtwig/internal/doctor"
+	"github.com/memtwig/memtwig/internal/episodic"
 	"github.com/memtwig/memtwig/internal/hook"
 	"github.com/memtwig/memtwig/internal/index"
 	"github.com/memtwig/memtwig/internal/install"
@@ -95,6 +97,7 @@ func main() {
 		withGroup("memory", cmdVault()),
 		withGroup("memory", cmdIndex()),
 		withGroup("memory", cmdWatch()),
+		withGroup("memory", cmdEpisode()),
 
 		withGroup("govern", cmdProposal()),
 		withGroup("govern", cmdDecide()),
@@ -1345,6 +1348,516 @@ Owner-locked notes (owner:/proprietario:), and every note on propose vaults, get
 	return cmd
 }
 
+// effectiveEpisodeScope resolves a --scope flag against hook.episodic_scope.
+func effectiveEpisodeScope(cfg *config.Config, flagScope string) string {
+	if strings.TrimSpace(flagScope) != "" {
+		return flagScope
+	}
+	if cfg != nil {
+		return cfg.Hook.EffectiveEpisodicScope()
+	}
+	return episodic.DefaultScope
+}
+
+// episodePathAllowedCLI reports whether av may touch episodic logs of
+// scopeName (full access, or PathGlobs covering .episodes/<scope>.jsonl).
+func episodePathAllowedCLI(av scope.ActiveVault, scopeName string) bool {
+	rel, err := episodic.RelPath(scopeName)
+	if err != nil {
+		return false
+	}
+	return av.FullAccess || av.AllowsPath(rel)
+}
+
+// resolveEpisodeVaultCLI picks the vault for a CLI episode operation on
+// scopeName. Only vaults allowed to touch .episodes/<scope>.jsonl
+// participate: an explicit --vault without that access is refused, and
+// automatic resolution never selects such a vault (so an org session never
+// writes episodes into a personal vault exposed only via always_include).
+func resolveEpisodeVaultCLI(cfg *config.Config, scopeName string, write bool) (scope.ActiveVault, error) {
+	norm, err := episodic.NormalizeScope(scopeName)
+	if err != nil {
+		return scope.ActiveVault{}, err
+	}
+	active := scope.Resolve(cfg, cwdFlag, "")
+	if vaultFlag != "" {
+		foundNamed := false
+		for _, av := range active {
+			if av.Name == vaultFlag {
+				foundNamed = true
+				break
+			}
+		}
+		if !foundNamed {
+			// --vault may still activate a vault outside the cwd scope
+			// (mirrors resolvePrimaryVault); a personal vault reachable only
+			// through always_include keeps that restriction instead of the
+			// explicit-vault FullAccess upgrade.
+			for _, av := range scope.Resolve(cfg, cwdFlag, vaultFlag) {
+				if av.Name != vaultFlag {
+					continue
+				}
+				if av.Config.Kind == "personal" && len(av.Config.AlwaysInclude) > 0 {
+					av.FullAccess = false
+					av.PathGlobs = av.Config.AlwaysInclude
+				}
+				active = append(active, av)
+			}
+		}
+	}
+	if len(active) == 0 {
+		return scope.ActiveVault{}, fmt.Errorf("no active vault in scope (use --vault <name>)")
+	}
+	var candidates []scope.ActiveVault
+	for _, av := range active {
+		if episodePathAllowedCLI(av, norm) {
+			candidates = append(candidates, av)
+		}
+	}
+	var pick scope.ActiveVault
+	if vaultFlag != "" {
+		foundActive := false
+		for _, av := range candidates {
+			if av.Name == vaultFlag {
+				pick, foundActive = av, true
+				break
+			}
+		}
+		if foundActive {
+			if write && pick.Config.DefaultWrite != "direct" {
+				return pick, fmt.Errorf("vault %q has default_write=%q: episode writes require a direct vault", pick.Name, pick.Config.DefaultWrite)
+			}
+			return pick, nil
+		}
+		for _, av := range active {
+			if av.Name == vaultFlag {
+				return av, fmt.Errorf("vault %q is not allowed to access .episodes/ in current scope", vaultFlag)
+			}
+		}
+		return scope.ActiveVault{}, fmt.Errorf("vault %q not found", vaultFlag)
+	}
+	if len(candidates) == 0 {
+		return scope.ActiveVault{}, fmt.Errorf("no active vault in scope is allowed to access .episodes/")
+	}
+	pick = candidates[0]
+	if write {
+		best := -1
+		for _, av := range candidates {
+			score := 0
+			if av.Config.DefaultWrite == "direct" {
+				score += 2
+			}
+			if av.FullAccess {
+				score++
+			}
+			if score > best {
+				best, pick = score, av
+			}
+		}
+	} else {
+		for _, av := range candidates {
+			if av.FullAccess {
+				pick = av
+				break
+			}
+		}
+	}
+	if write && pick.Config.DefaultWrite != "direct" {
+		return pick, fmt.Errorf("vault %q has default_write=%q: episode writes require a direct vault", pick.Name, pick.Config.DefaultWrite)
+	}
+	return pick, nil
+}
+
+// episodeWriteVault resolves the episode vault for scopeName and requires
+// direct writes: episodic logs are appended directly, so propose/readonly
+// vaults refuse.
+func episodeWriteVault(cfg *config.Config, scopeName string) (scope.ActiveVault, error) {
+	return resolveEpisodeVaultCLI(cfg, scopeName, true)
+}
+
+// episodeReadVault resolves the episode vault for scopeName (reads).
+func episodeReadVault(cfg *config.Config, scopeName string) (scope.ActiveVault, error) {
+	return resolveEpisodeVaultCLI(cfg, scopeName, false)
+}
+
+// scanEpisodeSecrets runs the shared write-time secret scanner for CLI
+// episode writes (patterns + configured env literals).
+func scanEpisodeSecrets(cfg *config.Config, content string) error {
+	if cfg == nil {
+		return nil
+	}
+	findings := lint.ScanSecrets(content, config.ExtractSecretLiterals(cfg.EffectiveScanEnvFiles()))
+	if len(findings) > 0 {
+		return fmt.Errorf("%s", lint.SecretRejectionMessage(findings))
+	}
+	return nil
+}
+
+// syncEpisodesBestEffort refreshes the SQLite episode index after a write.
+// The JSONL log is canonical, so a sync failure only delays search freshness.
+func syncEpisodesBestEffort(cfg *config.Config, av scope.ActiveVault) {
+	st, err := index.Open(dbPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "warning: episode index sync failed:", err)
+		return
+	}
+	defer st.Close()
+	if err := st.SyncVaultEpisodes(context.Background(), av.Name, config.ExpandHome(av.Config.Path), cfg); err != nil {
+		fmt.Fprintln(os.Stderr, "warning: episode index sync failed:", err)
+	}
+}
+
+func parseEpisodeRange(args []string) (int, int, error) {
+	start, err1 := strconv.Atoi(strings.TrimSpace(args[0]))
+	end, err2 := strconv.Atoi(strings.TrimSpace(args[1]))
+	if err1 != nil || err2 != nil {
+		return 0, 0, fmt.Errorf("invalid episode range %q %q: want integers", args[0], args[1])
+	}
+	return start, end, nil
+}
+
+func cmdEpisode() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:     "episode",
+		Aliases: []string{"episodes"},
+		Short:   "Episodic memory: add, timeline, zoom, compress, forget, scopes",
+	}
+
+	// add
+	{
+		var scopeFlag, dateFlag string
+		var asJSON bool
+		addCmd := &cobra.Command{
+			Use:   "add <text...>",
+			Short: "Append one episode (max 280 bytes) to the active vault",
+			Args:  cobra.MinimumNArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				cfg, err := config.Load(cfgPath)
+				if err != nil {
+					return err
+				}
+				av, err := episodeWriteVault(cfg, effectiveEpisodeScope(cfg, scopeFlag))
+				if err != nil {
+					return err
+				}
+				effScope := effectiveEpisodeScope(cfg, scopeFlag)
+				text := strings.Join(args, " ")
+				if err := scanEpisodeSecrets(cfg, text); err != nil {
+					return err
+				}
+				res, err := episodic.Add(config.ExpandHome(av.Config.Path), effScope, dateFlag, text)
+				if err != nil {
+					return err
+				}
+				syncEpisodesBestEffort(cfg, av)
+				if asJSON {
+					out := struct {
+						Vault string `json:"vault"`
+						Scope string `json:"scope"`
+						episodic.AddResult
+					}{Vault: av.Name, Scope: effScope, AddResult: res}
+					enc := json.NewEncoder(os.Stdout)
+					enc.SetIndent("", "  ")
+					return enc.Encode(out)
+				}
+				fmt.Printf("[%s] episode #%d (%s): %s\n", av.Name, res.Episode.Idx, res.Episode.Date, res.Episode.Text)
+				if res.Pending != nil {
+					fmt.Printf("pending compression: [%d,%d) mode=%s ready=%v\n", res.Pending.Start, res.Pending.End, res.Pending.Mode, res.Pending.Ready)
+				}
+				return nil
+			},
+		}
+		addCmd.Flags().StringVar(&scopeFlag, "scope", "", "episode scope (default: hook.episodic_scope or \"default\")")
+		addCmd.Flags().StringVar(&dateFlag, "date", "", "episode date YYYY-MM-DD (default: today)")
+		addCmd.Flags().BoolVar(&asJSON, "json", false, "JSON output")
+		cmd.AddCommand(addCmd)
+	}
+
+	// timeline
+	{
+		var scopeFlag string
+		var budget int
+		var asJSON bool
+		timelineCmd := &cobra.Command{
+			Use:   "timeline",
+			Short: "Show the budget-bounded episodic timeline",
+			Args:  cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				cfg, err := config.Load(cfgPath)
+				if err != nil {
+					return err
+				}
+				effScope := effectiveEpisodeScope(cfg, scopeFlag)
+				av, err := episodeReadVault(cfg, effScope)
+				if err != nil {
+					return err
+				}
+				bud := budget
+				if bud <= 0 {
+					bud = cfg.Hook.EffectiveEpisodicBudget()
+				}
+				res, err := episodic.Timeline(config.ExpandHome(av.Config.Path), effScope, bud)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					out := struct {
+						Vault string `json:"vault"`
+						episodic.TimelineResult
+					}{Vault: av.Name, TimelineResult: res}
+					enc := json.NewEncoder(os.Stdout)
+					enc.SetIndent("", "  ")
+					return enc.Encode(out)
+				}
+				if res.Total == 0 {
+					fmt.Printf("no episodes in vault %s (scope %s)\n", av.Name, effScope)
+					return nil
+				}
+				fmt.Println(episodic.RenderTimeline(av.Name, res))
+				return nil
+			},
+		}
+		timelineCmd.Flags().StringVar(&scopeFlag, "scope", "", "episode scope (default: hook.episodic_scope or \"default\")")
+		timelineCmd.Flags().IntVar(&budget, "budget", 0, "max timeline blocks (default: hook.episodic_budget or 20)")
+		timelineCmd.Flags().BoolVar(&asJSON, "json", false, "JSON output")
+		cmd.AddCommand(timelineCmd)
+	}
+
+	// zoom
+	{
+		var scopeFlag string
+		var asJSON bool
+		zoomCmd := &cobra.Command{
+			Use:   "zoom <start> <end>",
+			Short: "Show a leaf episode or the two children of a dyadic block",
+			Args:  cobra.ExactArgs(2),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				cfg, err := config.Load(cfgPath)
+				if err != nil {
+					return err
+				}
+				effScope := effectiveEpisodeScope(cfg, scopeFlag)
+				av, err := episodeReadVault(cfg, effScope)
+				if err != nil {
+					return err
+				}
+				start, end, err := parseEpisodeRange(args)
+				if err != nil {
+					return err
+				}
+				spans, err := episodic.Zoom(config.ExpandHome(av.Config.Path), effScope, start, end)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					out := struct {
+						Vault string          `json:"vault"`
+						Scope string          `json:"scope"`
+						Start int             `json:"start"`
+						End   int             `json:"end"`
+						Spans []episodic.Span `json:"spans"`
+					}{Vault: av.Name, Scope: effScope, Start: start, End: end, Spans: spans}
+					enc := json.NewEncoder(os.Stdout)
+					enc.SetIndent("", "  ")
+					return enc.Encode(out)
+				}
+				for _, s := range spans {
+					fmt.Println(episodic.RenderSpan(s))
+				}
+				return nil
+			},
+		}
+		zoomCmd.Flags().StringVar(&scopeFlag, "scope", "", "episode scope (default: hook.episodic_scope or \"default\")")
+		zoomCmd.Flags().BoolVar(&asJSON, "json", false, "JSON output")
+		cmd.AddCommand(zoomCmd)
+	}
+
+	// compress
+	{
+		var scopeFlag, summary string
+		var auto bool
+		var maxNodes int
+		var asJSON bool
+		compressCmd := &cobra.Command{
+			Use:   "compress [<start> <end>]",
+			Short: "Write a summary for a dyadic block (--summary inline, or --auto via LLM curator)",
+			Args: func(cmd *cobra.Command, args []string) error {
+				if len(args) != 0 && len(args) != 2 {
+					return fmt.Errorf("compress takes either no range (--auto) or <start> <end>")
+				}
+				return nil
+			},
+			RunE: func(cmd *cobra.Command, args []string) error {
+				cfg, err := config.Load(cfgPath)
+				if err != nil {
+					return err
+				}
+				effScope := effectiveEpisodeScope(cfg, scopeFlag)
+				av, err := episodeWriteVault(cfg, effScope)
+				if err != nil {
+					return err
+				}
+				root := config.ExpandHome(av.Config.Path)
+				if auto {
+					if len(args) != 0 {
+						return fmt.Errorf("--auto takes no start/end range")
+					}
+					res, err := curator.CompressEpisodesWithLLM(context.Background(), root, effScope, cfg.LLM, maxNodes)
+					if err != nil {
+						return err
+					}
+					syncEpisodesBestEffort(cfg, av)
+					if asJSON {
+						out := struct {
+							Vault string `json:"vault"`
+							episodic.CompressPendingResult
+						}{Vault: av.Name, CompressPendingResult: res}
+						enc := json.NewEncoder(os.Stdout)
+						enc.SetIndent("", "  ")
+						return enc.Encode(out)
+					}
+					fmt.Printf("[%s] compressed %d episodic block(s) (scope %s)\n", av.Name, res.Compressed, effScope)
+					for _, n := range res.Nodes {
+						fmt.Printf("  [%d,%d) %s: %s\n", n.Start, n.End, n.Mode, n.Summary)
+					}
+					return nil
+				}
+				if len(args) != 2 {
+					return fmt.Errorf("compress requires <start> <end> and --summary (or --auto)")
+				}
+				if strings.TrimSpace(summary) == "" {
+					return fmt.Errorf("--summary is required for inline compression")
+				}
+				if err := scanEpisodeSecrets(cfg, summary); err != nil {
+					return err
+				}
+				start, end, err := parseEpisodeRange(args)
+				if err != nil {
+					return err
+				}
+				res, err := episodic.Compress(root, effScope, start, end, summary)
+				if err != nil {
+					return err
+				}
+				syncEpisodesBestEffort(cfg, av)
+				if asJSON {
+					out := struct {
+						Vault string `json:"vault"`
+						Scope string `json:"scope"`
+						episodic.CompressResult
+					}{Vault: av.Name, Scope: effScope, CompressResult: res}
+					enc := json.NewEncoder(os.Stdout)
+					enc.SetIndent("", "  ")
+					return enc.Encode(out)
+				}
+				fmt.Printf("[%s] compressed [%d,%d): %s\n", av.Name, res.Node.Start, res.Node.End, res.Node.Summary)
+				if res.NextPending != nil {
+					fmt.Printf("next pending: [%d,%d) mode=%s\n", res.NextPending.Start, res.NextPending.End, res.NextPending.Mode)
+				}
+				return nil
+			},
+		}
+		compressCmd.Flags().StringVar(&scopeFlag, "scope", "", "episode scope (default: hook.episodic_scope or \"default\")")
+		compressCmd.Flags().StringVar(&summary, "summary", "", "one-line summary (inline compression, max 280 bytes)")
+		compressCmd.Flags().BoolVar(&auto, "auto", false, "compress ready pending blocks with the configured LLM curator")
+		compressCmd.Flags().IntVar(&maxNodes, "max", 8, "with --auto, max blocks to compress")
+		compressCmd.Flags().BoolVar(&asJSON, "json", false, "JSON output")
+		cmd.AddCommand(compressCmd)
+	}
+
+	// forget
+	{
+		var scopeFlag string
+		var asJSON bool
+		forgetCmd := &cobra.Command{
+			Use:   "forget <start> <end>",
+			Short: "Forget an episode/block and invalidate dependent summaries",
+			Args:  cobra.ExactArgs(2),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				cfg, err := config.Load(cfgPath)
+				if err != nil {
+					return err
+				}
+				effScope := effectiveEpisodeScope(cfg, scopeFlag)
+				av, err := episodeWriteVault(cfg, effScope)
+				if err != nil {
+					return err
+				}
+				start, end, err := parseEpisodeRange(args)
+				if err != nil {
+					return err
+				}
+				res, err := episodic.Forget(config.ExpandHome(av.Config.Path), effScope, start, end)
+				if err != nil {
+					return err
+				}
+				syncEpisodesBestEffort(cfg, av)
+				if asJSON {
+					out := struct {
+						Vault string `json:"vault"`
+						episodic.ForgetResult
+					}{Vault: av.Name, ForgetResult: res}
+					enc := json.NewEncoder(os.Stdout)
+					enc.SetIndent("", "  ")
+					return enc.Encode(out)
+				}
+				fmt.Printf("[%s] forgot [%d,%d): invalidated %d summary node(s)\n", av.Name, start, end, len(res.Invalidated))
+				for _, n := range res.Invalidated {
+					fmt.Printf("  invalidated [%d,%d): %s\n", n.Start, n.End, n.Summary)
+				}
+				return nil
+			},
+		}
+		forgetCmd.Flags().StringVar(&scopeFlag, "scope", "", "episode scope (default: hook.episodic_scope or \"default\")")
+		forgetCmd.Flags().BoolVar(&asJSON, "json", false, "JSON output")
+		cmd.AddCommand(forgetCmd)
+	}
+
+	// scopes
+	{
+		var asJSON bool
+		scopesCmd := &cobra.Command{
+			Use:   "scopes",
+			Short: "List episodic scopes in the active vault",
+			Args:  cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				cfg, err := config.Load(cfgPath)
+				if err != nil {
+					return err
+				}
+				av, err := episodeReadVault(cfg, episodic.DefaultScope)
+				if err != nil {
+					return err
+				}
+				scopes, err := episodic.ListScopes(config.ExpandHome(av.Config.Path))
+				if err != nil {
+					return err
+				}
+				if scopes == nil {
+					scopes = []string{}
+				}
+				if asJSON {
+					enc := json.NewEncoder(os.Stdout)
+					enc.SetIndent("", "  ")
+					return enc.Encode(scopes)
+				}
+				if len(scopes) == 0 {
+					fmt.Printf("no episode scopes in vault %s\n", av.Name)
+					return nil
+				}
+				for _, s := range scopes {
+					fmt.Println(s)
+				}
+				return nil
+			},
+		}
+		scopesCmd.Flags().BoolVar(&asJSON, "json", false, "JSON output")
+		cmd.AddCommand(scopesCmd)
+	}
+
+	return cmd
+}
+
 func cmdCurate() *cobra.Command {
 	var staleDays int
 	var useLLM bool
@@ -1359,6 +1872,9 @@ func cmdCurate() *cobra.Command {
 	var brief bool
 	var briefFull bool
 	var markBriefDone bool
+	var episodesFlag bool
+	var episodeMax int
+	var episodeScope string
 	cmd := &cobra.Command{
 		Use:   "curate",
 		Short: "Run deterministic curation, output --candidates for agent review, or run --llm",
@@ -1456,8 +1972,9 @@ func cmdCurate() *cobra.Command {
 
 			type curateJSONEntry struct {
 				curator.CurateReport
-				Semantic  *curator.SemanticReport         `json:"semantic,omitempty"`
-				Proposals *curator.ProposalDecisionReport `json:"proposal_decisions,omitempty"`
+				Semantic  *curator.SemanticReport           `json:"semantic,omitempty"`
+				Proposals *curator.ProposalDecisionReport   `json:"proposal_decisions,omitempty"`
+				Episodes  *curator.EpisodeCompressionReport `json:"episodes,omitempty"`
 			}
 			var jsonOut []curateJSONEntry
 			for _, av := range writable {
@@ -1508,6 +2025,36 @@ func cmdCurate() *cobra.Command {
 						}
 					}
 				}
+				if useLLM || episodesFlag {
+					var erep curator.EpisodeCompressionReport
+					var eerr error
+					if strings.TrimSpace(episodeScope) != "" {
+						res, err := curator.CompressEpisodesWithLLM(context.Background(), root, episodeScope, cfg.LLM, episodeMax)
+						if err != nil {
+							eerr = err
+						} else {
+							erep.Scopes = append(erep.Scopes, curator.EpisodeScopeReport{Scope: res.Scope, Compressed: res.Compressed, Nodes: res.Nodes, NextPending: res.NextPending})
+							erep.Compressed = res.Compressed
+						}
+					} else {
+						erep, eerr = curator.CompressEpisodesAcrossScopes(context.Background(), root, cfg.LLM, episodeMax)
+					}
+					if eerr != nil {
+						return eerr
+					}
+					entry.Episodes = &erep
+					if erep.Compressed > 0 {
+						syncEpisodesBestEffort(cfg, av)
+					}
+					if !asJSON {
+						fmt.Printf("[%s/llm] episodes compressed=%d\n", av.Name, erep.Compressed)
+						for _, sr := range erep.Scopes {
+							if sr.Compressed > 0 {
+								fmt.Printf("[%s/llm] episodes scope=%s compressed=%d\n", av.Name, sr.Scope, sr.Compressed)
+							}
+						}
+					}
+				}
 				jsonOut = append(jsonOut, entry)
 			}
 			if asJSON {
@@ -1531,6 +2078,9 @@ func cmdCurate() *cobra.Command {
 	cmd.Flags().BoolVar(&brief, "brief", false, "print the deterministic Sleep Packet (dirty delta, conflict clusters, decay, lint, drift, hygiene) since the last --mark-brief-done")
 	cmd.Flags().BoolVar(&briefFull, "full", false, "with --brief, ignore the watermark and scan every note")
 	cmd.Flags().BoolVar(&markBriefDone, "mark-brief-done", false, "record the current note hashes in .curator/brief_watermark.json (end of a nightly run)")
+	cmd.Flags().BoolVar(&episodesFlag, "episodes", false, "compress pending episodic-memory blocks with the configured [llm] provider (also runs with --llm)")
+	cmd.Flags().IntVar(&episodeMax, "episode-max", 8, "with --episodes/--llm, max episodic blocks to compress per scope")
+	cmd.Flags().StringVar(&episodeScope, "episode-scope", "", "with --episodes, restrict compression to one episodic scope")
 	return cmd
 }
 

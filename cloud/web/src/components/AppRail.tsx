@@ -1,4 +1,5 @@
 import {
+  ClockCountdown,
   FileText,
   Graph,
   Moon,
@@ -46,6 +47,7 @@ export function AppRail({
   }> = [
     { id: "notes", label: "Notes", icon: FileText },
     { id: "graph", label: "Memory graph", icon: Graph },
+    { id: "episodes", label: "Episodes", icon: ClockCountdown },
     { id: "curator", label: "Curator", icon: Sparkle, badge: pendingCount > 0 ? pendingCount : undefined },
     { id: "connect", label: "Connected chats", icon: PlugsConnected },
     { id: "account", label: "Account", icon: UserCircle },

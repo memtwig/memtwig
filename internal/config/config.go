@@ -94,6 +94,8 @@ func (r RerankerConfig) EffectiveMarginSkip() float64 {
 const (
 	DefaultHookMaxInjectTokens = 450
 	DefaultHookDedupTurns      = 8
+	DefaultEpisodicBudget      = 20
+	DefaultEpisodicScope       = "default"
 )
 
 // HookConfig tunes the adaptive prompt hook. Zero values keep the defaults.
@@ -104,6 +106,12 @@ type HookConfig struct {
 	MaxInjectTokens int `toml:"max_inject_tokens,omitempty" json:"max_inject_tokens,omitempty"`
 	// DedupTurns is the window in which an already injected chunk is not re-injected (default 8).
 	DedupTurns int `toml:"dedup_turns,omitempty" json:"dedup_turns,omitempty"`
+	// IncludeEpisodic appends the compact episodic-memory timeline to SessionStart (default true).
+	IncludeEpisodic *bool `toml:"include_episodic,omitempty" json:"include_episodic,omitempty"`
+	// EpisodicBudget caps the number of blocks in the SessionStart episodic timeline (default 20).
+	EpisodicBudget int `toml:"episodic_budget,omitempty" json:"episodic_budget,omitempty"`
+	// EpisodicScope selects the episodic log scope injected at SessionStart (default "default").
+	EpisodicScope string `toml:"episodic_scope,omitempty" json:"episodic_scope,omitempty"`
 }
 
 // L0MapEnabled reports whether SessionStart appends the L0 vault map.
@@ -123,6 +131,25 @@ func (h HookConfig) EffectiveDedupTurns() int {
 		return h.DedupTurns
 	}
 	return DefaultHookDedupTurns
+}
+
+// EpisodicEnabled reports whether SessionStart appends the episodic timeline.
+func (h HookConfig) EpisodicEnabled() bool { return h.IncludeEpisodic == nil || *h.IncludeEpisodic }
+
+// EffectiveEpisodicBudget returns EpisodicBudget or 20.
+func (h HookConfig) EffectiveEpisodicBudget() int {
+	if h.EpisodicBudget > 0 {
+		return h.EpisodicBudget
+	}
+	return DefaultEpisodicBudget
+}
+
+// EffectiveEpisodicScope returns EpisodicScope or "default".
+func (h HookConfig) EffectiveEpisodicScope() string {
+	if s := strings.TrimSpace(h.EpisodicScope); s != "" {
+		return s
+	}
+	return DefaultEpisodicScope
 }
 
 type SecurityConfig struct {

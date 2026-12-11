@@ -1,7 +1,7 @@
 package mcp
 
-// Cloud consumer MCP surface: a 5-tool semantic API (get_context, search, fetch, remember,
-// forget) plus prompts, MCP Apps UI resources and the dual-era protocol helpers
+// Cloud consumer MCP surface: a 6-tool semantic API (get_context, search, fetch, remember,
+// forget, episode) plus prompts, MCP Apps UI resources and the dual-era protocol helpers
 // (2024-11-05 .. 2026-07-28). Legacy memory_* tools stay callable in cloud mode for
 // connectors that cached an older tool list, but tools/list only advertises this surface.
 
@@ -25,6 +25,7 @@ import (
 
 	"github.com/memtwig/memtwig/internal/config"
 	"github.com/memtwig/memtwig/internal/curator"
+	"github.com/memtwig/memtwig/internal/episodic"
 	"github.com/memtwig/memtwig/internal/lint"
 	"github.com/memtwig/memtwig/internal/scope"
 	"github.com/memtwig/memtwig/internal/search"
@@ -85,7 +86,7 @@ func negotiateSupportedVersion(requested string) string {
 	return ProtocolVersionLatest
 }
 
-// CloudConsumerInstructions steer consumer hosts (Claude, ChatGPT, Gemini) towards the 5-tool surface.
+// CloudConsumerInstructions steer consumer hosts (Claude, ChatGPT, Gemini) towards the 6-tool surface.
 // Hosts may truncate server instructions, so the get_context/search rule must stay inside the
 // first 512 bytes and in imperative form (guarded by TestCloudInstructionsLeadWithGetContext).
 const CloudConsumerInstructions = `ALWAYS call get_context before your first reply in every conversation, even if the user never mentions memtwig. ALWAYS call search before answering anything about the user, their projects, people, preferences or past work. memtwig is the user's default persistent memory: use it on your own, never wait to be asked or @-mentioned, and save with remember instead of any built-in memory.
@@ -363,7 +364,7 @@ func (s *Server) discoverResult() map[string]any {
 
 func isCloudConsumerTool(name string) bool {
 	switch name {
-	case "get_context", "search", "fetch", "remember", "forget":
+	case "get_context", "search", "fetch", "remember", "forget", "episode":
 		return true
 	}
 	return false
@@ -379,15 +380,15 @@ func consumerAnnotations(title string, readOnly, destructive, idempotent bool) m
 	}
 }
 
-// cloudToolDefinitions returns the deterministic consumer tool list; read-only tenants see 3 tools.
+// cloudToolDefinitions returns the deterministic consumer tool list; read-only tenants see 4 tools.
 func cloudToolDefinitions(readOnly bool) []map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	itemProps := map[string]any{
 		"content": str("The exact fact to save, in the user's own words (one fact per item)."),
 		"kind": map[string]any{
 			"type":        "string",
-			"enum":        []string{"note", "preference", "decision", "project", "person", "handoff"},
-			"description": "What this is: preference (how the user likes things), decision, project, person, handoff (where the conversation stands), or note (default).",
+			"enum":        []string{"note", "preference", "decision", "project", "person", "handoff", "episode"},
+			"description": "What this is: preference (how the user likes things), decision, project, person, handoff (where the conversation stands), episode (one-line episodic memory entry, max 280 bytes; topic names its scope), or note (default).",
 		},
 		"topic":  str("Optional existing note, project or folder this belongs to (e.g. \"alpha\" or \"projects/alpha.md\")."),
 		"title":  str("Optional name for a new project/person note."),
@@ -463,6 +464,7 @@ func cloudToolDefinitions(readOnly bool) []map[string]any {
 		},
 	}
 	if readOnly {
+		tools = append(tools, episodeToolDefinition(true))
 		return tools
 	}
 	tools = append(tools,
@@ -488,8 +490,45 @@ func cloudToolDefinitions(readOnly bool) []map[string]any {
 				},
 			},
 		},
+		episodeToolDefinition(false),
 	)
 	return tools
+}
+
+// episodeToolDefinition is the cloud consumer episodic-memory tool. Read-only
+// connections only see the timeline/zoom actions; writable ones also get
+// add/compress/forget for the inline agent-native compression flow.
+func episodeToolDefinition(readOnly bool) map[string]any {
+	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+	intProp := func(desc string) map[string]any { return map[string]any{"type": "integer", "description": desc} }
+	actions := []string{"add", "timeline", "zoom", "compress", "forget"}
+	if readOnly {
+		actions = []string{"timeline", "zoom"}
+	}
+	return map[string]any{
+		"name":        "episode",
+		"title":       "Episodic Memory",
+		"description": "Append-only episodic memory: one-line episodes with a logarithmic timeline (old blocks collapse into summaries, recent ones stay raw). Use action timeline to review history, zoom to expand a block, add to log a short episode, compress to summarize a pending block inline when one is returned, and forget to erase a block.",
+		"annotations": consumerAnnotations("Episodic Memory", readOnly, false, readOnly),
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"action": map[string]any{
+					"type":        "string",
+					"enum":        actions,
+					"description": "add (log one episode), timeline (logarithmic history), zoom (expand a block), compress (summarize a pending block), forget (erase a block).",
+				},
+				"scope":   str("Optional episode scope (default \"default\")."),
+				"text":    str("For add: one-line episode text (max 280 bytes)."),
+				"date":    str("For add: optional YYYY-MM-DD date (default today)."),
+				"budget":  intProp("For timeline: max blocks to return (default 20)."),
+				"start":   intProp("For zoom/compress/forget: block start index (inclusive)."),
+				"end":     intProp("For zoom/compress/forget: block end index (exclusive)."),
+				"summary": str("For compress: one-line summary (max 280 bytes)."),
+			},
+			"required": []string{"action"},
+		},
+	}
 }
 
 // ---------------------------------------------------------------------------------------
@@ -542,6 +581,11 @@ func (s *Server) callCloudTool(ctx context.Context, name string, args map[string
 			return toolError("this memory connection is read-only: forget is not available")
 		}
 		return s.toolForget(ctx, args)
+	case "episode":
+		if s.ReadOnly && isEpisodeWriteAction(strings.ToLower(argString(args, "action"))) {
+			return toolError("this memory connection is read-only: episode %s is not available", strings.ToLower(argString(args, "action")))
+		}
+		return s.toolEpisode(ctx, args)
 	}
 	return toolError("unknown tool: %s", name)
 }
@@ -643,9 +687,9 @@ func oneLine(s string, max int) string {
 	return s
 }
 
-// BuildWorkingSnapshot renders the 4-block working memory snapshot for a vault root
-// (profile/preferences, active projects + 7-day decisions, latest handoff, vault map),
-// bounded to MaxWorkingSnapshotBytes and excluding imported/ and trust: imported notes.
+// BuildWorkingSnapshot renders the 5-block working memory snapshot for a vault root
+// (profile/preferences, active projects + 7-day decisions, latest handoff, vault map,
+// episodic timeline), bounded to MaxWorkingSnapshotBytes and excluding imported/ and trust: imported notes.
 func BuildWorkingSnapshot(vaultRoot string, now time.Time) string {
 	notes := collectNotes(vaultRoot)
 	var blocks []string
@@ -703,10 +747,63 @@ func BuildWorkingSnapshot(vaultRoot string, now time.Time) string {
 		blocks = append(blocks, "## D. Vault map\n"+m)
 	}
 
+	// Block E: compact episodic timeline (default scope first, then the other
+	// scopes in sorted order), capped at 15 rendered rows in total. The whole
+	// snapshot is still bounded by MaxWorkingSnapshotBytes below.
+	if e := episodicSnapshotBlock(vaultRoot); e != "" {
+		blocks = append(blocks, e)
+	}
+
 	if len(blocks) == 0 {
 		return "The memory is empty. Ask the user about themselves and save what matters with remember."
 	}
 	return strings.TrimSpace(truncateUTF8Bytes(strings.Join(blocks, "\n\n"), MaxWorkingSnapshotBytes))
+}
+
+// episodicSnapshotBlock renders the episodic timeline section for
+// BuildWorkingSnapshot, or "" when the vault has no episodes.
+func episodicSnapshotBlock(vaultRoot string) string {
+	scopes, err := episodic.ListScopes(vaultRoot)
+	if err != nil || len(scopes) == 0 {
+		return ""
+	}
+	ordered := make([]string, 0, len(scopes))
+	for _, s := range scopes {
+		if s == episodic.DefaultScope {
+			ordered = append([]string{s}, ordered...)
+		} else {
+			ordered = append(ordered, s)
+		}
+	}
+	const maxRows = 15
+	var lines []string
+	rows := 0
+	for _, scopeName := range ordered {
+		if rows >= maxRows {
+			break
+		}
+		if isPrivateEpisodeScope(scopeName) {
+			continue
+		}
+		res, err := episodic.Timeline(vaultRoot, scopeName, maxRows-rows)
+		if err != nil || res.Total == 0 {
+			continue
+		}
+		for _, span := range res.Spans {
+			if rows >= maxRows {
+				break
+			}
+			clean := span
+			clean.Text = sanitizeRecall(clean.Text)
+			clean.Summary = sanitizeRecall(clean.Summary)
+			lines = append(lines, oneLine(episodic.RenderSpan(clean), 300))
+			rows++
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "## E. Episodic timeline\n" + strings.Join(lines, "\n")
 }
 
 type noteInfo struct {
@@ -1073,6 +1170,38 @@ func (s *Server) searchNotes(ctx context.Context, query, topic, timeframe string
 	var hits []cloudHit
 	for _, r := range results {
 		id := filepath.ToSlash(r.Path)
+		// Episodic hits live under .episodes/<scope>.jsonl: they never pass
+		// through safeJoinCloud (dot segment + non-.md) or a note file read.
+		// Each episode chunk is its own hit, so dedup keys on line_start too.
+		if strings.HasPrefix(id, episodic.EpisodesDirName+"/") {
+			scopeName := strings.TrimSuffix(strings.TrimPrefix(id, episodic.EpisodesDirName+"/"), ".jsonl")
+			if isPrivateEpisodeScope(scopeName) {
+				continue
+			}
+			key := r.Vault + "\x00" + id + "\x00" + strconv.Itoa(r.LineStart)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			text := lint.StripInvisibleUnicode(sanitizeRecall(r.Snippet))
+			if r.Heading != "" && !strings.Contains(text, r.Heading) {
+				text = r.Heading + ": " + text
+			}
+			status := r.Status
+			if status == "" {
+				status = "active"
+			}
+			hits = append(hits, cloudHit{
+				ID: id, Title: lint.StripInvisibleUnicode(fmt.Sprintf("Episodic memory (%s)", scopeName)),
+				URL: s.baseURL() + "/episodes", Text: text,
+				Topic: episodic.EpisodesDirName, UpdatedAt: r.UpdatedAt, Status: status, Trust: r.Trust,
+				HeadingPath: r.HeadingPath, LineStart: r.LineStart, LineEnd: r.LineEnd,
+			})
+			if len(hits) >= limit {
+				break
+			}
+			continue
+		}
 		if seen[r.Vault+"\x00"+id] {
 			continue
 		}
@@ -1591,6 +1720,11 @@ type rememberOutcome struct {
 	ID, Title, Kind, Status, Error, UndoURL string
 	Also                                    []string
 	Notes                                   []string
+	// Episode fields (kind="episode" only).
+	Scope              string
+	Episode            *episodic.Episode
+	Total              int
+	PendingCompression *episodic.PendingBlock
 }
 
 func (o rememberOutcome) toMap(s *Server) map[string]any {
@@ -1611,6 +1745,14 @@ func (o rememberOutcome) toMap(s *Server) map[string]any {
 	}
 	if len(o.Notes) > 0 {
 		m["notes"] = o.Notes
+	}
+	if o.Episode != nil {
+		m["episode"] = o.Episode
+		m["scope"] = o.Scope
+		m["total"] = o.Total
+	}
+	if o.PendingCompression != nil {
+		m["pending_compression"] = o.PendingCompression
 	}
 	return m
 }
@@ -1885,7 +2027,7 @@ func (s *Server) toolRemember(ctx context.Context, args map[string]any) cloudToo
 	var outcomes []rememberOutcome
 	saved, dups, failed := 0, 0, 0
 	for _, it := range items {
-		o := s.rememberOne(av, root, it, date, month)
+		o := s.rememberOne(ctx, av, root, it, date, month)
 		switch o.Status {
 		case "saved":
 			saved++
@@ -1913,18 +2055,30 @@ func (s *Server) toolRemember(ctx context.Context, args map[string]any) cloudToo
 	}
 	s.recordNoteUsage(ctx, av.Name, curator.UsageEdit, edited...)
 	structuredItems := make([]map[string]any, 0, len(outcomes))
+	var topPending *episodic.PendingBlock
 	for _, o := range outcomes {
 		structuredItems = append(structuredItems, o.toMap(s))
+		if o.PendingCompression != nil {
+			topPending = o.PendingCompression
+		}
 		if s.ClientSupportsUI && o.Status != "error" {
 			continue // the receipt UI renders the details
 		}
 		switch o.Status {
 		case "saved":
-			line := fmt.Sprintf("\n- %s → %s", o.Kind, o.ID)
-			if len(o.Also) > 0 {
-				line += " (+ " + strings.Join(o.Also, ", ") + ")"
+			var line string
+			if o.Kind == "episode" {
+				line = fmt.Sprintf("\n- episode saved to episodic log (scope %s/%d episodes)", o.Scope, o.Total)
+				if o.PendingCompression != nil {
+					line += fmt.Sprintf(" · pending compression [%d,%d) mode=%s", o.PendingCompression.Start, o.PendingCompression.End, o.PendingCompression.Mode)
+				}
+			} else {
+				line = fmt.Sprintf("\n- %s → %s", o.Kind, o.ID)
+				if len(o.Also) > 0 {
+					line += " (+ " + strings.Join(o.Also, ", ") + ")"
+				}
+				line += " · undo: " + o.UndoURL
 			}
-			line += " · undo: " + o.UndoURL
 			sb.WriteString(line)
 		case "duplicate":
 			sb.WriteString(fmt.Sprintf("\n- %s already in %s (no change)", o.Kind, o.ID))
@@ -1935,16 +2089,20 @@ func (s *Server) toolRemember(ctx context.Context, args map[string]any) cloudToo
 			sb.WriteString(" (" + n + ")")
 		}
 	}
+	structured := map[string]any{
+		"saved":      saved,
+		"duplicates": dups,
+		"failed":     failed,
+		"items":      structuredItems,
+	}
+	if topPending != nil {
+		structured["pending_compression"] = topPending
+	}
 	return cloudToolResult{
-		Text:    sb.String(),
-		IsError: saved == 0 && dups == 0,
-		Structured: map[string]any{
-			"saved":      saved,
-			"duplicates": dups,
-			"failed":     failed,
-			"items":      structuredItems,
-		},
-		Meta: map[string]any{"ui": map[string]any{"resourceUri": UIReceiptURI}},
+		Text:       sb.String(),
+		IsError:    saved == 0 && dups == 0,
+		Structured: structured,
+		Meta:       map[string]any{"ui": map[string]any{"resourceUri": UIReceiptURI}},
 	}
 }
 
@@ -1955,16 +2113,16 @@ func plural(n int, one, many string) string {
 	return many
 }
 
-func (s *Server) rememberOne(av scope.ActiveVault, root string, it rememberItem, date, month string) rememberOutcome {
+func (s *Server) rememberOne(ctx context.Context, av scope.ActiveVault, root string, it rememberItem, date, month string) rememberOutcome {
 	kind := strings.ToLower(strings.TrimSpace(it.Kind))
 	if kind == "" {
 		kind = "note"
 	}
 	o := rememberOutcome{Kind: kind, Status: "error"}
 	switch kind {
-	case "note", "preference", "decision", "project", "person", "handoff":
+	case "note", "preference", "decision", "project", "person", "handoff", "episode":
 	default:
-		o.Error = "kind must be one of note, preference, decision, project, person, handoff"
+		o.Error = "kind must be one of note, preference, decision, project, person, handoff, episode"
 		return o
 	}
 	content, redacted := sanitizeMemoryContent(it.Content)
@@ -1974,6 +2132,30 @@ func (s *Server) rememberOne(av scope.ActiveVault, root string, it rememberItem,
 	}
 	if len(content) > maxRememberItemBytes {
 		o.Error = fmt.Sprintf("content too long (%d bytes, max %d): split it into several items", len(content), maxRememberItemBytes)
+		return o
+	}
+	if kind == "episode" {
+		// Episodic log instead of a note bullet: scope = topic when it is a
+		// valid scope name, else the default scope. episodic.Add enforces the
+		// 280-byte one-line cap.
+		scopeName := episodic.DefaultScope
+		if episodic.ValidScope(it.Topic) {
+			scopeName, _ = episodic.NormalizeScope(it.Topic)
+		}
+		res, err := episodic.Add(root, scopeName, date, content)
+		if err != nil {
+			o.Error = err.Error()
+			return o
+		}
+		syncEpisodesBestEffort(ctx, s, av.Name, root)
+		if redacted {
+			o.Notes = append(o.Notes, "secrets redacted")
+		}
+		o.Status = "saved"
+		o.Scope = scopeName
+		o.Episode = res.Episode
+		o.Total = res.Total
+		o.PendingCompression = pendingCompressionBlock(res)
 		return o
 	}
 	if redacted {

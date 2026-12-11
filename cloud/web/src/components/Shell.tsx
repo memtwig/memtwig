@@ -61,6 +61,7 @@ import { PasskeyPromptModal } from "@/components/PasskeyPromptModal";
 import { Sidebar } from "@/components/Sidebar";
 import { ConnectView, CuratorView } from "@/components/WorkspaceViews";
 import { AccountPage } from "@/views/AccountPage";
+import { EpisodesView } from "@/views/EpisodesView";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -1151,6 +1152,7 @@ export function Shell() {
                         onTitleCommit={(title) => commitTitle(note.path, title)}
                       />
                     )}
+                    {section === "episodes" && <EpisodesView />}
                     {section === "curator" && <CuratorView notes={portalNotes} onOpenNote={openNote} />}
                     {section === "connect" && (
                       <ConnectView notes={portalNotes} onOpenOnboarding={() => setOnboardingOpen(true)} />
