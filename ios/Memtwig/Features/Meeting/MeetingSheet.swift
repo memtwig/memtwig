@@ -10,6 +10,7 @@ struct MeetingSheet: View {
     let recorder: MeetingRecorder
     let onSavedNote: (String) -> Void
 
+    private var parakeet: ParakeetModelManager { .shared }
     @State private var startAttempt = 0
     @State private var isPrivate = false
     @State private var isSaving = false
@@ -36,19 +37,19 @@ struct MeetingSheet: View {
                         .foregroundStyle(Color.mtCTAInk)
                     }
 
+                case .idle where !parakeet.isReady:
+                    ParakeetDownloadCard(manager: parakeet)
+
                 case .idle, .recording, .paused:
                     if let message = recorder.errorMessage {
                         Text(message).foregroundStyle(Color.mtRemove).padding()
                     }
                     if recorder.phase == .idle {
-                        if case let .downloading(progress, stage) = ParakeetModelManager.shared.status, recorder.busy {
-                            VStack {
-                                ProgressView(stage, value: progress)
-                                Text("iOS may pause setup in the background. We’ll resume when you return.")
-                                    .font(.footnote)
-                            }.padding()
-                        } else if recorder.busy { ProgressView("Preparing on-device transcription…") }
-                        else { Button("Try again") { startAttempt += 1 } }
+                        if recorder.busy || recorder.errorMessage == nil {
+                            ProgressView("Preparing on-device transcription…")
+                        } else {
+                            Button("Try again") { startAttempt += 1 }
+                        }
                     } else {
                         liveMeetingView.disabled(recorder.busy)
                     }
@@ -107,8 +108,8 @@ struct MeetingSheet: View {
                 }
                 Button("Cancel", role: .cancel) {}
             }
-            .task(id: startAttempt) {
-                if recorder.phase == .idle {
+            .task(id: parakeet.isReady ? startAttempt : nil) {
+                if parakeet.isReady, recorder.phase == .idle {
                     await recorder.startNewMeeting()
                 }
             }
@@ -183,7 +184,7 @@ struct MeetingSheet: View {
                                     .foregroundStyle(Color.mtAmberInk)
                                     .padding(.top, 3)
 
-                                Text(recorder.livePartial)
+                                LiveTranscriptText(transcript: recorder.liveTranscript)
                                     .font(.body)
                                     .foregroundStyle(Color.mtInk2)
                                     .lineSpacing(3)

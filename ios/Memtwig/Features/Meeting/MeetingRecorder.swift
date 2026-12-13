@@ -33,7 +33,8 @@ final class MeetingRecorder {
     var phase: Phase = .idle
     var title: String = MeetingRecorder.defaultTitle() { didSet { checkpoint() } }
     var segments: [MeetingSegment] = []
-    var livePartial = ""
+    private(set) var liveTranscript = LiveTranscript()
+    var livePartial: String { liveTranscript.text }
     var elapsedSeconds = 0
     var levels: [CGFloat] = Array(repeating: 0.14, count: 28)
     var errorMessage: String?
@@ -204,7 +205,7 @@ final class MeetingRecorder {
         }
         phase = .idle
         segments = []
-        livePartial = ""
+        liveTranscript = LiveTranscript()
         elapsedSeconds = 0
         errorMessage = nil
         return true
@@ -316,7 +317,7 @@ final class MeetingRecorder {
     }
 
     private func makeManager(_ models: AsrModels) async throws -> SlidingWindowAsrManager {
-        let manager = SlidingWindowAsrManager()
+        let manager = SlidingWindowAsrManager(config: .liveCapture)
         do {
             try await manager.loadModels(models)
             try await manager.startStreaming(source: .microphone)
@@ -334,9 +335,7 @@ final class MeetingRecorder {
         updatesTask = Task { [weak self] in
             for await update in updates {
                 guard !Task.isCancelled, let self else { return }
-                let text = [update.confirmedTranscript, update.volatileTranscript]
-                    .filter { !$0.isEmpty }.joined(separator: " ")
-                if !text.isEmpty { self.livePartial = text }
+                self.liveTranscript = LiveTranscript(update)
             }
         }
     }
@@ -375,7 +374,7 @@ final class MeetingRecorder {
             segments.append(.init(elapsedSeconds: currentSegmentStartSeconds, text: text, isHighlighted: highlighted))
         }
         highlighted = false
-        livePartial = ""
+        liveTranscript = LiveTranscript()
         asrManager = nil
         checkpoint()
         updateLiveActivity()

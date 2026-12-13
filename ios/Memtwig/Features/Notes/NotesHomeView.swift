@@ -22,10 +22,24 @@ struct NotesHomeView: View {
 
     @State private var selectedFilter: NotesFilter = .all
     @State private var selectedFolder: String? = nil
+    @State private var noteAction: NoteAction?
+    @State private var showingHistory = false
     @State private var showingFolders = false
     @State private var navigationPath = NavigationPath()
     @State private var micMenuExpanded = false
     @State private var micRipple = false
+
+    private let captureDiameter: CGFloat = 56
+
+    private func captureIcon(_ symbol: String, size: CGFloat) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: size, weight: .semibold, design: .rounded))
+            .foregroundStyle(Color.mtInk)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: captureDiameter, height: captureDiameter)
+            .glassEffect(.regular.tint(Color.mtAmberInk.opacity(colorScheme == .dark ? 0.34 : 0.24)).interactive(), in: Circle())
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.10), radius: 14, y: 5)
+    }
 
     private var floatingCaptureButtons: some View {
         GlassEffectContainer(spacing: 12) {
@@ -81,18 +95,12 @@ struct NotesHomeView: View {
                         if micRipple {
                             Circle()
                                 .stroke(Color.mtAmberInk.opacity(0.65), lineWidth: 2.5)
-                                .frame(width: 50, height: 50)
+                                .frame(width: captureDiameter, height: captureDiameter)
                                 .scaleEffect(micRipple ? 1.65 : 1.0)
                                 .opacity(micRipple ? 0 : 0.9)
                         }
 
-                        Image(systemName: micMenuExpanded ? "xmark" : "mic.fill")
-                            .font(.system(size: micMenuExpanded ? 16 : 19, weight: .semibold))
-                            .foregroundStyle(micMenuExpanded ? Color.mtInk2 : Color.mtInk)
-                            .contentTransition(.symbolEffect(.replace))
-                            .frame(width: 50, height: 50)
-                            .glassEffect(.regular.interactive(), in: Circle())
-                            .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.08), radius: 12, y: 4)
+                        captureIcon(micMenuExpanded ? "xmark" : "mic.fill", size: micMenuExpanded ? 18 : 22)
                     }
                     .scaleEffect(micRipple ? 0.90 : 1.0)
                     .contentShape(Circle())
@@ -131,12 +139,7 @@ struct NotesHomeView: View {
                     }
                     onNewNote()
                 } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.mtInk)
-                        .frame(width: 56, height: 56)
-                        .glassEffect(.regular.tint(Color.mtAmberInk.opacity(colorScheme == .dark ? 0.34 : 0.24)).interactive(), in: Circle())
-                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.10), radius: 14, y: 5)
+                    captureIcon("plus", size: 22)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("New note")
@@ -363,6 +366,9 @@ struct NotesHomeView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button("Activity History", systemImage: "clock.arrow.circlepath") { showingHistory = true }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Haptics.light()
                         showingProfile = true
@@ -372,6 +378,8 @@ struct NotesHomeView: View {
                     .accessibilityLabel("Account")
                 }
             }
+            .sheet(item: $noteAction) { NoteActionSheet(action: $0) }
+            .sheet(isPresented: $showingHistory) { ActivityHistorySheet() }
             .sheet(isPresented: $showingFolders) {
                 FoldersSheet(
                     notes: store.notes,
@@ -414,6 +422,7 @@ struct NotesHomeView: View {
                             systemImage: store.pinnedPaths.contains(note.path) ? "pin.slash" : "pin"
                         )
                     }
+                    NoteActions(path: note.path, action: $noteAction)
                     Button(role: .destructive) {
                         store.scheduleDeleteNote(path: note.path)
                     } label: {
@@ -566,6 +575,8 @@ private struct FolderTreeNode: Identifiable {
 }
 
 private struct FoldersSheet: View {
+    @Environment(AppStore.self) private var store
+    @State private var action: NoteAction?
     let notes: [NoteSummary]
     let folders: [String]
     @Binding var selectedFolder: String?
@@ -632,7 +643,17 @@ private struct FoldersSheet: View {
                     }
                 }
             }
+            .sheet(item: $action) { NoteActionSheet(action: $0) }
             .navigationTitle("Folders")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("New Folder", systemImage: "folder.badge.plus") {
+                        let parent = selectedFolder == "__root__" ? "" : (selectedFolder ?? "")
+                        action = NoteAction(kind: .folder, path: parent)
+                    }
+                    .disabled(store.me?.isReadOnly == true)
+                }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

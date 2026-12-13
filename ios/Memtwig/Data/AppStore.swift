@@ -166,6 +166,7 @@ final class AppStore {
         pinnedPaths = []
         recentSearches = []
         scope = ""
+        vaultChange = VaultChange()
         me = nil
         notes = []
         folders = []
@@ -187,15 +188,47 @@ final class AppStore {
         _ = await (n, e, c)
     }
 
+    struct VaultChange: Equatable {
+        let id = UUID()
+        var moved: [String: String] = [:]
+    }
+    var vaultChange = VaultChange()
+    private var notesRequest = UUID()
+
+    func moveNote(from: String, to: String) async throws {
+        let account = scope
+        if let draft = drafts[from] {
+            await sync(draft)
+            guard account == scope else { throw DraftError.noAccount }
+            if draft.conflict { throw DraftError.conflict }
+        }
+        guard drafts[from] == nil, drafts[to] == nil else { throw DraftError.occupied }
+        guard !deleting.contains(from), !deleting.contains(to) else { throw DraftError.pendingDelete }
+        let path = try await api.moveNote(from: from, to: to)
+        guard account == scope else { return }
+        if pinnedPaths.remove(from) != nil {
+            pinnedPaths.insert(path)
+            UserDefaults.standard.set(Array(pinnedPaths), forKey: Self.pinnedKey + scope)
+        }
+        notes.removeAll { $0.path == from }
+        vaultChange = VaultChange(moved: [from: path])
+        await loadNotes()
+    }
+
     func loadNotes() async {
+        let request = UUID()
+        notesRequest = request
+        let account = scope
         isLoadingNotes = true
         notesError = nil
-        defer { isLoadingNotes = false }
+        defer { if request == notesRequest { isLoadingNotes = false } }
         do {
             let resp = try await api.listNotes()
+            guard request == notesRequest, account == scope else { return }
             notes = resp.notes.filter { !deleting.contains($0.path) }
             folders = resp.folders
         } catch {
+            guard request == notesRequest, account == scope else { return }
             handlePossibleAuthError(error)
             notesError = error.localizedDescription
         }

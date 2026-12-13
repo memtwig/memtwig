@@ -5,7 +5,13 @@ struct NoteEditorScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
 
-    let notePath: String
+    @State private var notePath: String
+    @State private var noteAction: NoteAction?
+    @State private var showingConnections = false
+
+    init(notePath: String) {
+        _notePath = State(initialValue: notePath)
+    }
 
     @State private var detail: NoteDetail?
     @State private var document = RichNoteDocument(title: "", preservedHeaders: [], blocks: [])
@@ -268,6 +274,11 @@ struct NoteEditorScreen: View {
                     } label: {
                         Label("Link a note", systemImage: "link")
                     }
+                    Button("Related Notes", systemImage: "point.3.connected.trianglepath.dotted") {
+                        showingConnections = true
+                    }
+                    Divider()
+                    NoteActions(path: notePath, action: $noteAction)
                     Divider()
                     Button(role: .destructive) {
                         showDeleteConfirm = true
@@ -277,7 +288,12 @@ struct NoteEditorScreen: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
+                .disabled(isLoading || buffer == nil)
             }
+        }
+        .sheet(item: $noteAction) { NoteActionSheet(action: $0) }
+        .sheet(isPresented: $showingConnections) {
+            RelatedNotesSheet(path: notePath) { linkedNoteToOpen = $0 }
         }
         .sheet(isPresented: $showingLinkPicker) {
             NoteLinkPickerSheet(notes: store.notes) { picked in
@@ -291,7 +307,10 @@ struct NoteEditorScreen: View {
             }
             Button("Cancel", role: .cancel) {}
         }
-        .task(id: notePath) {
+        .task(id: store.vaultChange.id) {
+            if buffer != nil, let moved = store.vaultChange.moved[notePath] {
+                notePath = moved
+            }
             await load()
         }
         .confirmationDialog("Discard local changes?", isPresented: $confirmReload, titleVisibility: .visible) {
@@ -331,8 +350,10 @@ struct NoteEditorScreen: View {
     private func load() async {
         let scope = store.scope
         isLoading = true
+        buffer = nil
+        detail = nil
         errorMessage = nil
-        defer { isLoading = false }
+        defer { if !Task.isCancelled { isLoading = false } }
         if let local = store.drafts[notePath] {
             buffer = local
             document = .parse(markdown: local.draft.content, fallbackTitle: (notePath as NSString).lastPathComponent)
@@ -344,7 +365,10 @@ struct NoteEditorScreen: View {
             detail = loaded
             buffer = NoteBuffer(NoteDraft(path: notePath, base: loaded.content, content: loaded.content), scope: scope)
             document = .parse(markdown: loaded.content, fallbackTitle: loaded.displayTitle)
-        } catch { errorMessage = error.localizedDescription }
+        } catch {
+            guard scope == store.scope, !Task.isCancelled else { return }
+            errorMessage = error.localizedDescription
+        }
     }
 
     private func scheduleAutosave() {

@@ -17,11 +17,12 @@ enum LocalFiles {
 }
 
 enum DraftError: LocalizedError {
-    case noAccount, conflict, occupied
+    case noAccount, conflict, occupied, pendingDelete
     var errorDescription: String? {
         switch self {
         case .noAccount: "Connect once to verify your account before saving."
         case .conflict: "The server copy changed. Your draft is safe here. Copy your Markdown before reloading the server version."
+        case .pendingDelete: "Wait for the pending deletion to finish or undo it first."
         case .occupied: "Another draft exists for this path. Open it in Notes."
         }
     }

@@ -23,10 +23,12 @@ struct SearchScreen: View {
 
     private var visibleResults: [SearchResultItem] {
         switch scopeFilter {
-        case .all, .notes:
+        case .all:
             return results
+        case .notes:
+            return results.filter { $0.agent == nil }
         case .agents:
-            return results.filter { AuthorInference.primaryAgent(in: $0.snippet) != nil || AuthorInference.primaryAgent(in: $0.path) != nil }
+            return results.filter { $0.agent != nil }
         }
     }
 
@@ -101,6 +103,7 @@ struct SearchScreen: View {
                                 NavigationLink(value: item.path) {
                                     SearchResultCard(
                                         item: item,
+                                        query: query,
                                         isBestMatch: index == 0,
                                         userName: store.userName
                                     )
@@ -124,6 +127,9 @@ struct SearchScreen: View {
             .onChange(of: query) { _, _ in
                 scheduleSearch(immediate: false)
             }
+            .onChange(of: store.vaultChange) { _, _ in
+                scheduleSearch(immediate: true)
+            }
             .onSubmit(of: .search) {
                 store.recordSearch(query)
                 scheduleSearch(immediate: true)
@@ -134,22 +140,18 @@ struct SearchScreen: View {
     private func scheduleSearch(immediate: Bool) {
         searchTask?.cancel()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            results = []
-            warning = nil
-            errorMessage = nil
-            hasSearched = false
-            isSearching = false
-            return
-        }
+        results = []
+        warning = nil
+        errorMessage = nil
+        hasSearched = false
+        isSearching = !trimmed.isEmpty
+        guard isSearching else { return }
 
         searchTask = Task {
             if !immediate {
                 try? await Task.sleep(for: .milliseconds(320))
             }
             guard !Task.isCancelled else { return }
-            isSearching = true
-            errorMessage = nil
             do {
                 let resp = try await store.api.search(query: trimmed, limit: 25)
                 guard !Task.isCancelled else { return }
@@ -158,6 +160,8 @@ struct SearchScreen: View {
                 hasSearched = true
             } catch {
                 guard !Task.isCancelled else { return }
+                results = []
+                warning = nil
                 errorMessage = error.localizedDescription
             }
             isSearching = false
@@ -167,12 +171,13 @@ struct SearchScreen: View {
 
 private struct SearchResultCard: View {
     let item: SearchResultItem
+    let query: String
     let isBestMatch: Bool
     let userName: String
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let agent = AuthorInference.primaryAgent(in: item.snippet) ?? AuthorInference.primaryAgent(in: item.path)
+        let agent = item.agent
         let authors: [Author] = agent.map { [.agent($0), .me(name: userName)] } ?? [.me(name: userName)]
         let primary = authors.first ?? .me(name: userName)
 
@@ -183,7 +188,7 @@ private struct SearchResultCard: View {
                     .foregroundStyle(Color.mtAmberInk)
             }
 
-            Text(item.displayTitle)
+            Text(highlighted(item.displayTitle))
                 .font(.system(size: 17.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(Color.mtInk)
                 .lineLimit(1)
@@ -201,7 +206,7 @@ private struct SearchResultCard: View {
             }
 
             if !item.cleanSnippet.isEmpty {
-                Text(item.cleanSnippet)
+                Text(highlighted(item.cleanSnippet, excerpt: true))
                     .font(.subheadline)
                     .foregroundStyle(Color.mtInk2)
                     .lineLimit(2)
@@ -223,5 +228,29 @@ private struct SearchResultCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.mtSurface, in: RoundedRectangle(cornerRadius: MTRadius.card, style: .continuous))
         .mtCardShadow(colorScheme)
+    }
+
+    private func highlighted(_ source: String, excerpt: Bool = false) -> AttributedString {
+        let terms = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        var text = source
+        if excerpt, let first = terms.compactMap({ source.range(of: $0, options: options)?.lowerBound }).min(),
+           let start = source.index(first, offsetBy: -35, limitedBy: source.startIndex), start > source.startIndex {
+            text = "…" + source[start...]
+        }
+        var result = AttributedString(text)
+        for term in terms {
+            var start = text.startIndex
+            while start < text.endIndex,
+                  let match = text.range(of: term, options: options, range: start..<text.endIndex),
+                  !match.isEmpty {
+                if let range = Range(match, in: result) {
+                    result[range].backgroundColor = Color.mtAmberSoft
+                    result[range].foregroundColor = Color.mtAmberInk
+                }
+                start = match.upperBound
+            }
+        }
+        return result
     }
 }

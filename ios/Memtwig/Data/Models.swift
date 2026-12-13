@@ -215,6 +215,10 @@ struct SearchResultItem: Codable, Sendable, Identifiable, Hashable {
     let heading: String
     let snippet: String
     let score: Double
+    let trust: String?
+    var agent: Author.Agent? {
+        AuthorInference.primaryAgent(in: snippet) ?? (trust == "agent" ? .other : nil)
+    }
     let cosine: Double?
     let status: String?
     let updatedAt: String?
@@ -223,7 +227,7 @@ struct SearchResultItem: Codable, Sendable, Identifiable, Hashable {
     let lineEnd: Int?
 
     enum CodingKeys: String, CodingKey {
-        case vault, path, title, heading, snippet, score, cosine, status
+        case vault, path, title, heading, snippet, score, trust, cosine, status
         case updatedAt = "updated_at"
         case headingPath = "heading_path"
         case lineStart = "line_start"
@@ -460,5 +464,35 @@ extension ISO8601DateFormatter {
         df.locale = Locale(identifier: "en_US_POSIX")
         df.dateFormat = "yyyy-MM-dd"
         return df.string(from: date)
+    }
+}
+
+struct ActivityHistory: Decodable, Sendable {
+    struct Entry: Decodable, Identifiable, Sendable {
+        let sha, short, kind, subject, date: String
+        var reverted: Bool
+        var id: String { sha }
+    }
+    let commits: [Entry]
+}
+
+struct NoteGraph: Decodable, Sendable {
+    struct Node: Decodable, Identifiable, Sendable {
+        let id, path, label: String
+    }
+    struct Edge: Decodable, Sendable {
+        let source, target: String
+    }
+    let nodes: [Node]
+    let edges: [Edge]
+
+    func connections(to path: String) -> (incoming: [Node], outgoing: [Node]) {
+        guard let current = nodes.first(where: { $0.path == path }) else { return ([], []) }
+        var incoming = Set<String>(), outgoing = Set<String>()
+        for edge in edges {
+            if edge.target == current.id { incoming.insert(edge.source) }
+            if edge.source == current.id { outgoing.insert(edge.target) }
+        }
+        return (nodes.filter { incoming.contains($0.id) }, nodes.filter { outgoing.contains($0.id) })
     }
 }

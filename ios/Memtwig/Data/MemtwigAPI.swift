@@ -14,6 +14,15 @@ enum MemtwigAPIError: LocalizedError, Sendable {
         case .unauthorized:
             return "Your session expired. Sign in again."
         case let .serverError(status, code, message):
+            switch code {
+            case "already_exists": return "That name is already in use. Choose another."
+            case "invalid_path": return "Choose a different file or folder name."
+            case "already_reverted": return "This change was already undone."
+            case "revert_conflict": return "Later edits conflict with this change. Nothing was undone."
+            case "commit_not_reversible": return "This change can’t be undone."
+            case "write_permission_required": return "You need write access to make this change."
+            default: break
+            }
             if let message, !message.isEmpty { return message }
             return "\(code) (HTTP \(status))"
         case let .decodingError(detail):
@@ -348,5 +357,36 @@ actor MemtwigAPI {
 
     func revertLatestCuratorRun() async throws {
         _ = try await performRaw(method: "POST", path: "/api/v1/curator/revert")
+    }
+}
+
+extension MemtwigAPI {
+    func moveNote(from: String, to: String) async throws -> String {
+        struct Move: Decodable { let path: String }
+        let body = try JSONEncoder().encode(["from": from, "to": to])
+        let data = try await performRaw(method: "POST", path: "/api/v1/note/move", body: body)
+        return try decode(Move.self, from: data).path
+    }
+
+    func createFolder(path: String) async throws {
+        let body = try JSONEncoder().encode(["path": path])
+        _ = try await performRaw(method: "POST", path: "/api/v1/folder", body: body)
+    }
+
+    func history() async throws -> [ActivityHistory.Entry] {
+        let data = try await performRaw(method: "GET", path: "/api/v1/history")
+        return try decode(ActivityHistory.self, from: data).commits
+    }
+
+    func undo(sha: String) async throws {
+        guard sha.range(of: #"^[a-f0-9]{40}$"#, options: .regularExpression) != nil else {
+            throw MemtwigAPIError.invalidURL
+        }
+        _ = try await performRaw(method: "POST", path: "/api/v1/undo/" + sha)
+    }
+
+    func graph() async throws -> NoteGraph {
+        let data = try await performRaw(method: "GET", path: "/api/v1/graph")
+        return try decode(NoteGraph.self, from: data)
     }
 }

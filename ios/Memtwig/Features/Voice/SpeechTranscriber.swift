@@ -26,6 +26,7 @@ final class SpeechTranscriber {
     var state: State = .idle
     var language: Language = .en
     var transcript = ""
+    private(set) var liveTranscript = LiveTranscript()
     var elapsedSeconds = 0
     var levels: [CGFloat] = Array(repeating: 0.14, count: 28)
     var errorMessage: String?
@@ -62,6 +63,7 @@ final class SpeechTranscriber {
             elapsedSeconds = 0
         }
 
+        liveTranscript = LiveTranscript(prefix: committedPrefix)
         let micOK = await Self.requestMicAuthorization()
         guard micOK else {
             state = .permissionDenied("Enable Microphone access in Settings to record voice notes.")
@@ -123,21 +125,18 @@ final class SpeechTranscriber {
             try session.setCategory(.record, mode: .measurement, options: .duckOthers)
             try session.setActive(true, options: .notifyOthersOnDeactivation)
 
-            let manager = SlidingWindowAsrManager()
+            let manager = SlidingWindowAsrManager(config: .liveCapture)
             try await manager.loadModels(models)
             try await manager.startStreaming(source: .microphone)
             self.asrManager = manager
 
+            let updates = await manager.transcriptionUpdates
             updatesTask = Task { [weak self] in
-                for await update in await manager.transcriptionUpdates {
-                    let text = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { continue }
-                    await MainActor.run { [weak self] in
-                        guard let self else { return }
-                        self.transcript = self.committedPrefix.isEmpty
-                            ? text
-                            : "\(self.committedPrefix) \(text)"
-                    }
+                for await update in updates {
+                    guard !Task.isCancelled, let self else { return }
+                    let snapshot = LiveTranscript(update, prefix: self.committedPrefix)
+                    self.liveTranscript = snapshot
+                    self.transcript = snapshot.text
                 }
             }
 

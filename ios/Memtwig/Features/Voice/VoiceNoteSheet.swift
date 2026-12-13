@@ -121,7 +121,7 @@ struct VoiceNoteSheet: View {
                             .font(.system(size: 24, weight: .medium, design: .rounded))
                             .foregroundStyle(Color.mtInk3)
                     } else {
-                        Text(transcriber.transcript)
+                        LiveTranscriptText(transcript: transcriber.liveTranscript)
                             .font(.system(size: 21, weight: .regular, design: .default))
                             .foregroundStyle(Color.mtInk)
                             .lineSpacing(4)
@@ -131,6 +131,7 @@ struct VoiceNoteSheet: View {
                 .padding(.horizontal, MTSpace.screen)
                 .padding(.top, 16)
             }
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
 
             Spacer(minLength: 8)
 
