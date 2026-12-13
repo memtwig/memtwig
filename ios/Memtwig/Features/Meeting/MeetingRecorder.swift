@@ -1,8 +1,8 @@
 import ActivityKit
-import AVFoundation
+@preconcurrency import AVFoundation
+import FluidAudio
 import Foundation
 import Observation
-import Speech
 
 struct MeetingSegment: Identifiable, Equatable, Sendable {
     let id = UUID()
@@ -40,8 +40,8 @@ final class MeetingRecorder {
     var errorMessage: String?
 
     private var audioEngine: AVAudioEngine?
-    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
-    private var recognitionTask: SFSpeechRecognitionTask?
+    private var asrManager: SlidingWindowAsrManager?
+    private var updatesTask: Task<Void, Never>?
     private var timerTask: Task<Void, Never>?
     private var segmentRollTask: Task<Void, Never>?
     private var currentSegmentStartSeconds = 0
@@ -87,10 +87,6 @@ final class MeetingRecorder {
         guard language != newLang else { return }
         language = newLang
         UserDefaults.standard.set(newLang.rawValue, forKey: Self.langKey)
-        if phase == .recording {
-            commitLivePartial()
-            restartRecognitionSegment()
-        }
     }
 
     func startNewMeeting() async {
@@ -102,16 +98,14 @@ final class MeetingRecorder {
         currentSegmentStartSeconds = 0
         lastActivitySyncSeconds = 0
 
-        let speechOK = await Self.requestSpeechAuthorization()
-        guard speechOK else {
-            phase = .permissionDenied("Enable Speech Recognition in Settings to transcribe meetings.")
-            return
-        }
-
         let micOK = await Self.requestMicAuthorization()
         guard micOK else {
             phase = .permissionDenied("Enable Microphone access in Settings to record meetings.")
             return
+        }
+
+        if !ParakeetModelManager.shared.isReady {
+            _ = try? await ParakeetModelManager.shared.ensureLoaded()
         }
 
         await startAudioAndRecognition()
@@ -139,7 +133,7 @@ final class MeetingRecorder {
         if !partial.isEmpty {
             segments.append(MeetingSegment(elapsedSeconds: currentSegmentStartSeconds, text: partial, isHighlighted: true))
             livePartial = ""
-            restartRecognitionSegment()
+            Task { await restartRecognitionSegment() }
         } else if !segments.isEmpty {
             segments[segments.count - 1].isHighlighted.toggle()
         } else {
@@ -217,7 +211,7 @@ final class MeetingRecorder {
 
             let engine = AVAudioEngine()
             self.audioEngine = engine
-            startRecognitionTask(on: engine)
+            await startParakeetTask(on: engine)
 
             engine.prepare()
             try engine.start()
@@ -237,13 +231,13 @@ final class MeetingRecorder {
                 }
             }
 
-            // Roll speech recognition task every 48s so meetings run seamlessly for 60+ minutes
+            // Roll transcript segment every 45s so meetings stay structured with clean timestamps
             segmentRollTask = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(48))
+                    try? await Task.sleep(for: .seconds(45))
                     guard !Task.isCancelled, let self, self.phase == .recording else { break }
                     self.commitLivePartial()
-                    self.restartRecognitionSegment()
+                    await self.restartRecognitionSegment()
                 }
             }
         } catch {
@@ -253,52 +247,53 @@ final class MeetingRecorder {
         }
     }
 
-    private func startRecognitionTask(on engine: AVAudioEngine) {
-        let locale = Locale(identifier: language.localeIdentifier)
-        guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
-            errorMessage = "Speech recognition unavailable for \(language.rawValue)."
+    private func startParakeetTask(on engine: AVAudioEngine) async {
+        guard let models = ParakeetModelManager.shared.loadedModels else {
+            errorMessage = "Voice model is still setting up."
             return
         }
+        do {
+            let manager = SlidingWindowAsrManager()
+            try await manager.loadModels(models)
+            try await manager.startStreaming(source: .microphone)
+            self.asrManager = manager
+            self.currentSegmentStartSeconds = elapsedSeconds
 
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
-        }
-        self.recognitionRequest = request
-        self.currentSegmentStartSeconds = elapsedSeconds
-
-        // Install audio tap & start recognition in nonisolated helpers so Swift 6
-        // never injects MainActor executor assertions on CoreAudio/Speech threads.
-        Self.installAudioTap(on: engine, request: request) { [weak self] rms in
-            Task { @MainActor [weak self] in
-                self?.pushLevel(rms)
-            }
-        }
-
-        recognitionTask = Self.beginRecognitionTask(recognizer: recognizer, request: request) { [weak self] text, isFinal, hadError in
-            Task { @MainActor [weak self] in
-                guard let self, self.phase == .recording else { return }
-                if let text, !text.isEmpty {
-                    self.livePartial = text
-                }
-                if isFinal || hadError {
-                    self.commitLivePartial()
-                    if self.phase == .recording {
-                        self.restartRecognitionSegment()
+            updatesTask?.cancel()
+            updatesTask = Task { [weak self] in
+                for await update in await manager.transcriptionUpdates {
+                    let text = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { continue }
+                    await MainActor.run { [weak self] in
+                        guard let self, self.phase == .recording else { return }
+                        self.livePartial = text
                     }
                 }
             }
+
+            Self.installParakeetTap(on: engine, manager: manager) { [weak self] rms in
+                Task { @MainActor [weak self] in
+                    self?.pushLevel(rms)
+                }
+            }
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
-    private func restartRecognitionSegment() {
-        recognitionRequest?.endAudio()
-        recognitionRequest = nil
-        recognitionTask?.cancel()
-        recognitionTask = nil
+    private func restartRecognitionSegment() async {
+        let oldManager = asrManager
+        asrManager = nil
+        updatesTask?.cancel()
+        updatesTask = nil
+        if let oldManager {
+            Task {
+                _ = try? await oldManager.finish()
+                await oldManager.cleanup()
+            }
+        }
         if let engine = audioEngine, engine.isRunning {
-            startRecognitionTask(on: engine)
+            await startParakeetTask(on: engine)
         }
     }
 
@@ -315,21 +310,65 @@ final class MeetingRecorder {
         timerTask = nil
         segmentRollTask?.cancel()
         segmentRollTask = nil
+        updatesTask?.cancel()
+        updatesTask = nil
         audioEngine?.inputNode.removeTap(onBus: 0)
         audioEngine?.stop()
         audioEngine = nil
-        recognitionRequest?.endAudio()
-        recognitionRequest = nil
-        recognitionTask?.cancel()
-        recognitionTask = nil
+        if let manager = asrManager {
+            asrManager = nil
+            Task {
+                _ = try? await manager.finish()
+                await manager.cleanup()
+            }
+        }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         levels = Array(repeating: 0.14, count: 28)
     }
 
     private func pushLevel(_ rms: CGFloat) {
-        let clamped = min(1.0, max(0.12, rms * 3.8))
+        let safeRms = max(Float(rms), 1e-6)
+        let db = 20.0 * log10f(safeRms)
+        let normalized = CGFloat((db + 52.0) / 40.0)
+        let clamped = min(1.0, max(0.10, normalized))
         levels.removeFirst()
         levels.append(clamped)
+    }
+
+    private nonisolated static func installParakeetTap(
+        on engine: AVAudioEngine,
+        manager: SlidingWindowAsrManager,
+        onLevel: @escaping @Sendable (CGFloat) -> Void
+    ) {
+        let inputNode = engine.inputNode
+        inputNode.removeTap(onBus: 0)
+        let outFormat = inputNode.outputFormat(forBus: 0)
+        let format: AVAudioFormat? = (outFormat.sampleRate > 0 && outFormat.channelCount > 0) ? outFormat : nil
+        inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
+            if let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) {
+                copy.frameLength = buffer.frameLength
+                if let src = buffer.floatChannelData, let dst = copy.floatChannelData {
+                    let channels = Int(buffer.format.channelCount)
+                    let frames = Int(buffer.frameLength)
+                    for ch in 0..<channels {
+                        dst[ch].update(from: src[ch], count: frames)
+                    }
+                }
+                Task { await manager.streamAudio(copy) }
+            }
+            guard let channelData = buffer.floatChannelData?[0] else { return }
+            let count = Int(buffer.frameLength)
+            guard count > 0 else { return }
+            var sum: Float = 0
+            var i = 0
+            while i < count {
+                let s = channelData[i]
+                sum += s * s
+                i += 4
+            }
+            let rms = sqrt(sum / Float(max(1, count / 4)))
+            onLevel(CGFloat(rms))
+        }
     }
 
     // MARK: - ActivityKit Live Activity
@@ -377,54 +416,8 @@ final class MeetingRecorder {
         }
     }
 
-    private nonisolated static func requestSpeechAuthorization() async -> Bool {
-        await withCheckedContinuation { cont in
-            SFSpeechRecognizer.requestAuthorization { status in
-                cont.resume(returning: status == .authorized)
-            }
-        }
-    }
-
     private nonisolated static func requestMicAuthorization() async -> Bool {
         await AVAudioApplication.requestRecordPermission()
-    }
-
-    private nonisolated static func installAudioTap(
-        on engine: AVAudioEngine,
-        request: SFSpeechAudioBufferRecognitionRequest,
-        onLevel: @escaping @Sendable (CGFloat) -> Void
-    ) {
-        let inputNode = engine.inputNode
-        inputNode.removeTap(onBus: 0)
-        let outFormat = inputNode.outputFormat(forBus: 0)
-        let format: AVAudioFormat? = (outFormat.sampleRate > 0 && outFormat.channelCount > 0) ? outFormat : nil
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            request.append(buffer)
-            guard let ch = buffer.floatChannelData?[0] else { return }
-            let count = Int(buffer.frameLength)
-            guard count > 0 else { return }
-            var sum: Float = 0
-            var i = 0
-            while i < count {
-                let s = ch[i]
-                sum += s * s
-                i += 4
-            }
-            onLevel(CGFloat(sqrt(sum / Float(max(1, count / 4)))))
-        }
-    }
-
-    private nonisolated static func beginRecognitionTask(
-        recognizer: SFSpeechRecognizer,
-        request: SFSpeechAudioBufferRecognitionRequest,
-        onUpdate: @escaping @Sendable (String?, Bool, Bool) -> Void
-    ) -> SFSpeechRecognitionTask {
-        recognizer.recognitionTask(with: request) { result, error in
-            let text = result?.bestTranscription.formattedString
-            let isFinal = result?.isFinal ?? false
-            let hadError = error != nil
-            onUpdate(text, isFinal, hadError)
-        }
     }
 
     private nonisolated static func applyActivityUpdate(id: String, state: MeetingActivityAttributes.ContentState) async {
@@ -435,30 +428,5 @@ final class MeetingRecorder {
     private nonisolated static func applyActivityEnd(id: String, state: MeetingActivityAttributes.ContentState) async {
         guard let activity = Activity<MeetingActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
         await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .immediate)
-    }
-}
-
-private final class MeetingAudioSink: @unchecked Sendable {
-    private let request: SFSpeechAudioBufferRecognitionRequest
-    private let onLevel: @Sendable (CGFloat) -> Void
-
-    init(request: SFSpeechAudioBufferRecognitionRequest, onLevel: @escaping @Sendable (CGFloat) -> Void) {
-        self.request = request
-        self.onLevel = onLevel
-    }
-
-    func handle(_ buffer: AVAudioPCMBuffer) {
-        request.append(buffer)
-        guard let ch = buffer.floatChannelData?[0] else { return }
-        let count = Int(buffer.frameLength)
-        guard count > 0 else { return }
-        var sum: Float = 0
-        var i = 0
-        while i < count {
-            let s = ch[i]
-            sum += s * s
-            i += 4
-        }
-        onLevel(CGFloat(sqrt(sum / Float(max(1, count / 4)))))
     }
 }

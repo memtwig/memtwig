@@ -80,35 +80,14 @@ struct VoiceNoteSheet: View {
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 8) {
-                        if transcriber.state == .recording {
-                            Text(formattedTimer)
-                                .font(.system(.caption, design: .rounded, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(Color.mtInk2)
-                        }
-
-                        // Discrete EN / IT switcher
-                        HStack(spacing: 2) {
-                            ForEach(SpeechTranscriber.Language.allCases) { lang in
-                                Button {
-                                    Haptics.light()
-                                    transcriber.setLanguage(lang)
-                                } label: {
-                                    Text(lang.rawValue)
-                                        .font(.system(.caption2, design: .rounded, weight: .bold))
-                                        .foregroundStyle(transcriber.language == lang ? Color.mtSurface : Color.mtInk2)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(
-                                            Capsule().fill(transcriber.language == lang ? Color.mtInk : Color.clear)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(3)
-                        .background(Color.mtPill, in: Capsule())
+                    if transcriber.state == .recording {
+                        Text(formattedTimer)
+                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.mtInk2)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.mtPill, in: Capsule())
                     }
                 }
             }

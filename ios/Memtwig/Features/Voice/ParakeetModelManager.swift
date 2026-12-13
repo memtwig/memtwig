@@ -2,9 +2,11 @@ import FluidAudio
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 
-/// Manages one-time download & Neural Engine loading of NVIDIA Parakeet TDT 0.6B v3
-/// (multilingual EN/IT + 23 languages, 100% offline on-device via FluidAudio CoreML).
+/// Manages one-time download & local CoreML loading for Memtwig's offline voice engine.
+/// Uses UIApplication background task assertions so downloads continue smoothly even when
+/// the user leaves the app, with tactile haptic cues on start and completion.
 @MainActor
 @Observable
 final class ParakeetModelManager {
@@ -20,6 +22,7 @@ final class ParakeetModelManager {
     private(set) var status: Status = .notDownloaded
     private(set) var loadedModels: AsrModels?
     private var loadTask: Task<AsrModels, Error>?
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
     var isReady: Bool {
         loadedModels != nil
@@ -32,11 +35,10 @@ final class ParakeetModelManager {
 
     private init() {
         if isCachedOnDisk {
-            status = .downloading(progress: 0.92, stage: "Ready on device")
+            status = .downloading(progress: 0.92, stage: "Waking up voice…")
         }
     }
 
-    /// Ensures Parakeet v3 is downloaded & loaded in memory, publishing smooth progress updates.
     @discardableResult
     func ensureLoaded() async throws -> AsrModels {
         if let loadedModels {
@@ -48,17 +50,21 @@ final class ParakeetModelManager {
         }
 
         let cached = isCachedOnDisk
+        if !cached {
+            Haptics.medium()
+        }
+        beginBackgroundAssertion()
         status = .downloading(
             progress: cached ? 0.65 : 0.03,
-            stage: cached ? "Warming up Neural Engine…" : "Connecting to model hub…"
+            stage: cached ? "Getting voice ready…" : "Preparing offline voice…"
         )
 
         let task = Task<AsrModels, Error> {
             let models = try await AsrModels.downloadAndLoad(version: .v3) { [weak self] progress in
                 let fraction = max(0.02, min(0.99, progress.fractionCompleted))
                 let stage: String = fraction < 0.55
-                    ? "Downloading Parakeet v3…"
-                    : "Optimizing for Neural Engine…"
+                    ? "Downloading offline voice…"
+                    : "Finishing setup…"
                 Task { @MainActor [weak self] in
                     self?.status = .downloading(progress: fraction, stage: stage)
                 }
@@ -72,18 +78,35 @@ final class ParakeetModelManager {
             loadedModels = models
             loadTask = nil
             status = .ready
+            endBackgroundAssertion()
             Haptics.success()
             return models
         } catch {
             loadTask = nil
-            let msg = error.localizedDescription
-            status = .failed(msg)
+            endBackgroundAssertion()
+            status = .failed("Download paused — tap to resume.")
             throw error
         }
     }
+
+    private func beginBackgroundAssertion() {
+        guard backgroundTaskID == .invalid else { return }
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "MemtwigVoiceDownload") { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.endBackgroundAssertion()
+            }
+        }
+    }
+
+    private func endBackgroundAssertion() {
+        guard backgroundTaskID != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTaskID)
+        backgroundTaskID = .invalid
+    }
 }
 
-/// Airy Gen Z Memtwig card for the one-time Parakeet v3 on-device model download.
+/// Warm, human-first Memtwig setup card for offline voice (zero technical jargon,
+/// layered acoustic illustration, single progress ring, haptic cues on start & finish).
 struct ParakeetDownloadCard: View {
     let manager: ParakeetModelManager
     let onReady: () -> Void
@@ -101,27 +124,45 @@ struct ParakeetDownloadCard: View {
         return false
     }
 
-    private var stageText: String {
+    private var subtitleText: String {
         switch manager.status {
         case .notDownloaded:
-            return "Download once (~480 MB) for fast, private transcription in English & Italian — completely offline."
+            return "A one-time setup so your voice notes stay fast, accurate, and 100% private on this iPhone."
         case let .downloading(_, stage):
-            return stage
+            return "\(stage)\nYou can close the app — it keeps going."
         case .ready:
-            return "Ready on Neural Engine."
+            return "All set."
         case let .failed(msg):
             return msg
         }
     }
 
     var body: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: 26) {
             Spacer()
 
             ZStack {
                 Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                Color.mtAmberInk.opacity(colorScheme == .dark ? 0.24 : 0.16),
+                                Color.mtAmberInk.opacity(0.0),
+                            ],
+                            center: .center,
+                            startRadius: 20,
+                            endRadius: 82
+                        )
+                    )
+                    .frame(width: 164, height: 164)
+
+                Circle()
+                    .stroke(Color.mtInk.opacity(0.06), lineWidth: 1)
+                    .frame(width: 132, height: 132)
+
+                Circle()
                     .stroke(Color.mtInk.opacity(0.08), lineWidth: 6)
-                    .frame(width: 96, height: 96)
+                    .frame(width: 108, height: 108)
 
                 if isBusy {
                     Circle()
@@ -130,76 +171,58 @@ struct ParakeetDownloadCard: View {
                             Color.mtAmberInk,
                             style: StrokeStyle(lineWidth: 6, lineCap: .round)
                         )
-                        .frame(width: 96, height: 96)
+                        .frame(width: 108, height: 108)
                         .rotationEffect(.degrees(-90))
                         .animation(.easeOut(duration: 0.25), value: progressValue)
+                }
 
-                    Text("\(Int((progressValue * 100).rounded()))%")
-                        .font(.system(.title3, design: .rounded, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.mtInk)
-                } else {
-                    Circle()
-                        .fill(Color.mtAmberInk.opacity(colorScheme == .dark ? 0.16 : 0.14))
-                        .frame(width: 82, height: 82)
+                Circle()
+                    .fill(Color.mtSurface)
+                    .frame(width: 88, height: 88)
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.08), radius: 14, y: 6)
 
-                    Image(systemName: "waveform.and.mic")
-                        .font(.system(size: 30, weight: .semibold))
+                VStack(spacing: 4) {
+                    Image(systemName: isBusy ? "waveform" : "mic.fill")
+                        .font(.system(size: isBusy ? 22 : 28, weight: .semibold))
                         .foregroundStyle(Color.mtAmberInk)
+                        .symbolEffect(.variableColor.iterative, isActive: isBusy)
+
+                    if isBusy {
+                        Text("\(Int((progressValue * 100).rounded()))%")
+                            .font(.system(.caption, design: .rounded, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.mtInk)
+                    }
                 }
             }
 
             VStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Text("Parakeet v3")
-                        .font(.system(.title2, design: .rounded, weight: .bold))
-                        .foregroundStyle(Color.mtInk)
+                Text("Private Voice")
+                    .font(.system(.title2, design: .rounded, weight: .bold))
+                    .foregroundStyle(Color.mtInk)
 
-                    Text("ON-DEVICE")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .tracking(0.6)
-                        .foregroundStyle(Color.mtAmberInk)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.mtAmberInk.opacity(0.14), in: Capsule())
-                }
-
-                Text(stageText)
+                Text(subtitleText)
                     .font(.system(.subheadline, design: .rounded))
                     .foregroundStyle(Color.mtInk2)
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 300)
-                    .animation(.easeInOut(duration: 0.2), value: stageText)
+                    .lineSpacing(3)
+                    .frame(maxWidth: 290)
             }
 
-            if isBusy {
-                VStack(spacing: 8) {
-                    ProgressView(value: progressValue)
-                        .tint(Color.mtAmberInk)
-                        .frame(maxWidth: 240)
-                    Text("Runs locally on Apple Neural Engine")
-                        .font(.system(.caption, design: .rounded))
-                        .foregroundStyle(Color.mtInk3)
-                }
-            } else {
+            if !isBusy {
                 Button {
-                    Haptics.medium()
                     Task {
                         if (try? await manager.ensureLoaded()) != nil {
                             onReady()
                         }
                     }
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: manager.isCachedOnDisk ? "bolt.fill" : "arrow.down.circle.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                        Text(manager.isCachedOnDisk ? "Load Parakeet" : "Download Model")
-                            .font(.system(.headline, design: .rounded, weight: .semibold))
-                    }
-                    .foregroundStyle(Color.mtSurface)
-                    .padding(.horizontal, 26)
-                    .frame(height: 50)
-                    .background(Color.mtInk, in: Capsule())
+                    Text(manager.isCachedOnDisk ? "Continue" : "Set Up Voice")
+                        .font(.system(.headline, design: .rounded, weight: .semibold))
+                        .foregroundStyle(Color.mtSurface)
+                        .padding(.horizontal, 30)
+                        .frame(height: 50)
+                        .background(Color.mtInk, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -208,7 +231,6 @@ struct ParakeetDownloadCard: View {
         }
         .padding(.horizontal, 28)
         .task {
-            // Auto-warm seamlessly if the model is already cached on disk
             if manager.isCachedOnDisk && !manager.isReady {
                 if (try? await manager.ensureLoaded()) != nil {
                     onReady()

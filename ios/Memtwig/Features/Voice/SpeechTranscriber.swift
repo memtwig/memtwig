@@ -183,7 +183,10 @@ final class SpeechTranscriber {
     }
 
     private func pushLevel(_ rms: CGFloat) {
-        let clamped = min(1.0, max(0.12, rms * 3.8))
+        let safeRms = max(Float(rms), 1e-6)
+        let db = 20.0 * log10f(safeRms)
+        let normalized = CGFloat((db + 52.0) / 40.0)
+        let clamped = min(1.0, max(0.10, normalized))
         levels.removeFirst()
         levels.append(clamped)
     }
