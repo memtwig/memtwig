@@ -46,7 +46,7 @@ final class MeetingRecorder {
     private var segmentRollTask: Task<Void, Never>?
     private var currentSegmentStartSeconds = 0
     private var lastActivitySyncSeconds = 0
-    private var liveActivity: Activity<MeetingActivityAttributes>?
+    private var liveActivityID: String?
 
     private static let langKey = "memtwig.voiceLanguage"
 
@@ -366,22 +366,36 @@ final class MeetingRecorder {
         endLiveActivity()
         let attrs = MeetingActivityAttributes(title: title)
         let content = ActivityContent(state: makeActivityState(), staleDate: nil)
-        liveActivity = try? Activity.request(attributes: attrs, content: content, pushType: nil)
+        if let created = try? Activity.request(attributes: attrs, content: content, pushType: nil) {
+            liveActivityID = created.id
+        }
     }
 
     private func updateLiveActivity() {
-        let content = ActivityContent(state: makeActivityState(), staleDate: nil)
-        Task { @MainActor [weak self] in
-            await self?.liveActivity?.update(content)
+        guard let id = liveActivityID else { return }
+        let state = makeActivityState()
+        Task.detached {
+            await Self.applyActivityUpdate(id: id, state: state)
         }
     }
 
     private func endLiveActivity() {
-        let finalContent = ActivityContent(state: makeActivityState(), staleDate: nil)
-        Task { @MainActor [weak self] in
-            await self?.liveActivity?.end(finalContent, dismissalPolicy: .immediate)
-            self?.liveActivity = nil
+        guard let id = liveActivityID else { return }
+        liveActivityID = nil
+        let state = makeActivityState()
+        Task.detached {
+            await Self.applyActivityEnd(id: id, state: state)
         }
+    }
+
+    private nonisolated static func applyActivityUpdate(id: String, state: MeetingActivityAttributes.ContentState) async {
+        guard let activity = Activity<MeetingActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
+        await activity.update(ActivityContent(state: state, staleDate: nil))
+    }
+
+    private nonisolated static func applyActivityEnd(id: String, state: MeetingActivityAttributes.ContentState) async {
+        guard let activity = Activity<MeetingActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
+        await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .immediate)
     }
 }
 
