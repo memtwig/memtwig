@@ -370,16 +370,18 @@ final class MeetingRecorder {
     }
 
     private func updateLiveActivity() {
-        guard let activity = liveActivity else { return }
         let content = ActivityContent(state: makeActivityState(), staleDate: nil)
-        Task { await activity.update(content) }
+        Task { @MainActor [weak self] in
+            await self?.liveActivity?.update(content)
+        }
     }
 
     private func endLiveActivity() {
-        guard let activity = liveActivity else { return }
         let finalContent = ActivityContent(state: makeActivityState(), staleDate: nil)
-        liveActivity = nil
-        Task { await activity.end(finalContent, dismissalPolicy: .immediate) }
+        Task { @MainActor [weak self] in
+            await self?.liveActivity?.end(finalContent, dismissalPolicy: .immediate)
+            self?.liveActivity = nil
+        }
     }
 }
 
