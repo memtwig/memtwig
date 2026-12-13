@@ -22,6 +22,7 @@ final class AppStore {
     var folders: [String] = []
     var isLoadingNotes = false
     var notesError: String?
+    var pinnedPaths: Set<String> = []
 
     // Episodes
     var episodeScope = "default"
@@ -38,8 +39,29 @@ final class AppStore {
     var isLoadingCurator = false
     var curatorError: String?
 
-    // Global feedback
-    var bannerMessage: String?
+    // Search history
+    var recentSearches: [String] = []
+
+    // Reversible Undo Toast
+    var undoToast: UndoToast?
+    private var pendingUndoAction: (() -> Void)?
+    private var pendingCommitTask: Task<Void, Never>?
+
+    private static let pinnedKey = "memtwig.pinnedPaths"
+    private static let recentSearchKey = "memtwig.recentSearches"
+
+    var userName: String {
+        me?.user.displayName ?? "You"
+    }
+
+    init() {
+        if let saved = UserDefaults.standard.array(forKey: Self.pinnedKey) as? [String] {
+            pinnedPaths = Set(saved)
+        }
+        if let savedSearches = UserDefaults.standard.array(forKey: Self.recentSearchKey) as? [String] {
+            recentSearches = savedSearches
+        }
+    }
 
     func bootstrap() async {
         baseURL = await api.currentBaseURL
@@ -58,6 +80,18 @@ final class AppStore {
                 await api.clearCredentials()
             }
             authState = .signedOut
+        }
+    }
+
+    func handleIncomingURL(_ url: URL) async {
+        let raw = url.absoluteString
+        let token = MemtwigAPI.extractMagicToken(from: raw)
+        guard !token.isEmpty, token != raw else { return }
+        do {
+            try await api.verifyMagicLink(tokenOrURL: raw)
+            try await completeLogin()
+        } catch {
+            // Silently ignore unrelated URLs
         }
     }
 
@@ -138,14 +172,78 @@ final class AppStore {
         }
     }
 
-    func deleteNote(path: String) async {
-        do {
-            try await api.deleteNote(path: path)
-            notes.removeAll { $0.path == path }
-        } catch {
-            handlePossibleAuthError(error)
-            notesError = error.localizedDescription
+    func togglePin(path: String) {
+        Haptics.light()
+        if pinnedPaths.contains(path) {
+            pinnedPaths.remove(path)
+        } else {
+            pinnedPaths.insert(path)
         }
+        UserDefaults.standard.set(Array(pinnedPaths), forKey: Self.pinnedKey)
+    }
+
+    func recordSearch(_ q: String) {
+        let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        recentSearches.removeAll { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+        recentSearches.insert(trimmed, at: 0)
+        if recentSearches.count > 8 {
+            recentSearches = Array(recentSearches.prefix(8))
+        }
+        UserDefaults.standard.set(recentSearches, forKey: Self.recentSearchKey)
+    }
+
+    /// Reversible delete: removes optimistically, waits 5s with Undo toast before hitting DELETE /api/v1/note.
+    func scheduleDeleteNote(path: String) {
+        guard let idx = notes.firstIndex(where: { $0.path == path }) else { return }
+        let removed = notes.remove(at: idx)
+        Haptics.medium()
+
+        presentUndoToast(
+            message: "Deleted \"\(removed.displayTitle)\"",
+            actionLabel: "Undo",
+            onUndo: { [weak self] in
+                guard let self else { return }
+                let insertIdx = min(idx, self.notes.count)
+                self.notes.insert(removed, at: insertIdx)
+            },
+            onCommit: { [weak self] in
+                guard let self else { return }
+                do {
+                    try await self.api.deleteNote(path: path)
+                } catch {
+                    self.handlePossibleAuthError(error)
+                    await self.loadNotes()
+                }
+            }
+        )
+    }
+
+    func presentUndoToast(
+        message: String,
+        actionLabel: String = "Undo",
+        onUndo: @escaping () -> Void,
+        onCommit: @escaping () async -> Void
+    ) {
+        pendingCommitTask?.cancel()
+        undoToast = UndoToast(message: message, actionLabel: actionLabel)
+        pendingUndoAction = onUndo
+        pendingCommitTask = Task {
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self.undoToast = nil
+            self.pendingUndoAction = nil
+            await onCommit()
+        }
+    }
+
+    func triggerUndo() {
+        pendingCommitTask?.cancel()
+        pendingCommitTask = nil
+        let action = pendingUndoAction
+        pendingUndoAction = nil
+        undoToast = nil
+        action?()
     }
 
     private func handlePossibleAuthError(_ error: Error) {

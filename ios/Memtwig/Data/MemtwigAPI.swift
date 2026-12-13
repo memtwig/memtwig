@@ -10,14 +10,14 @@ enum MemtwigAPIError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return "Indirizzo server non valido."
+            return "Invalid server URL."
         case .unauthorized:
-            return "Sessione scaduta. Accedi di nuovo."
+            return "Your session expired. Sign in again."
         case let .serverError(status, code, message):
             if let message, !message.isEmpty { return message }
             return "\(code) (HTTP \(status))"
         case let .decodingError(detail):
-            return "Risposta non leggibile: \(detail)"
+            return "Couldn't read server response: \(detail)"
         case let .networkError(detail):
             return detail
         }
@@ -126,7 +126,7 @@ actor MemtwigAPI {
         }
 
         guard let http = response as? HTTPURLResponse else {
-            throw MemtwigAPIError.networkError("Risposta HTTP non valida.")
+            throw MemtwigAPIError.networkError("Invalid HTTP response.")
         }
 
         if captureCookie, let fields = http.allHeaderFields as? [String: String] {
@@ -244,6 +244,30 @@ actor MemtwigAPI {
             path: "/api/v1/note",
             query: [URLQueryItem(name: "path", value: path)]
         )
+    }
+
+    /// Generates a Unicode-safe slug and ensures no collision against existing paths.
+    nonisolated static func uniquePath(title: String, folder: String, existingPaths: Set<String>) -> String {
+        let folded = title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+        let slug = folded
+            .lowercased()
+            .replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let baseSlug = slug.isEmpty ? "note-\(ISO8601DateFormatter.dayString())" : String(slug.prefix(64))
+        let cleanFolder = folder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+
+        func make(_ suffix: String) -> String {
+            let file = "\(baseSlug)\(suffix).md"
+            return cleanFolder.isEmpty ? file : "\(cleanFolder)/\(file)"
+        }
+
+        var candidate = make("")
+        if !existingPaths.contains(candidate) { return candidate }
+        for n in 2 ... 999 {
+            candidate = make("-\(n)")
+            if !existingPaths.contains(candidate) { return candidate }
+        }
+        return make("-\(Int(Date().timeIntervalSince1970))")
     }
 
     // MARK: - Search

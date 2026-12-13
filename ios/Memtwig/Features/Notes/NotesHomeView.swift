@@ -1,0 +1,518 @@
+import SwiftUI
+
+enum NotesFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case mine = "Mine"
+    case agents = "Agents"
+    case `private` = "Private"
+
+    var id: String { rawValue }
+}
+
+struct NotesHomeView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
+
+    @Binding var showingProfile: Bool
+    @Binding var pendingOpenPath: String?
+
+    @State private var selectedFilter: NotesFilter = .all
+    @State private var selectedFolder: String? = nil
+    @State private var showingFolders = false
+    @State private var navigationPath = NavigationPath()
+
+    private var availableFolders: [String] {
+        let fromNotes = Set(store.notes.map(\.folder).filter { !$0.isEmpty })
+        return fromNotes.union(store.folders.filter { !$0.isEmpty }).sorted()
+    }
+
+    private var filteredNotes: [NoteSummary] {
+        store.notes.filter { note in
+            if let folder = selectedFolder {
+                if folder == "__root__" {
+                    if !note.folder.isEmpty { return false }
+                } else if note.folder != folder {
+                    return false
+                }
+            }
+            switch selectedFilter {
+            case .all:
+                return true
+            case .mine:
+                return !note.hasAgentAuthor
+            case .agents:
+                return note.hasAgentAuthor
+            case .private:
+                return !note.inAIContext
+            }
+        }
+        .sorted { lhs, rhs in
+            if lhs.updated != rhs.updated { return lhs.updated > rhs.updated }
+            return lhs.path < rhs.path
+        }
+    }
+
+    private var pinnedNotes: [NoteSummary] {
+        filteredNotes.filter { store.pinnedPaths.contains($0.path) }
+    }
+
+    private var unpinnedGroups: [(NoteDayGroup, [NoteSummary])] {
+        let unpinned = filteredNotes.filter { !store.pinnedPaths.contains($0.path) }
+        return NoteDayGroup.allCases.compactMap { group in
+            let items = unpinned.filter { $0.dayGroup == group }
+            return items.isEmpty ? nil : (group, items)
+        }
+    }
+
+    /// Agents that touched notes updated today — powers the calm multiplayer presence strip.
+    private var todayAgentActivity: (agents: [Author], count: Int)? {
+        let todayNotes = store.notes.filter { $0.dayGroup == .today && $0.hasAgentAuthor }
+        guard !todayNotes.isEmpty else { return nil }
+        var seen: [Author.Agent] = []
+        for n in todayNotes {
+            if let a = AuthorInference.primaryAgent(in: n.excerpt) ?? AuthorInference.primaryAgent(in: n.path),
+               !seen.contains(a)
+            {
+                seen.append(a)
+            }
+        }
+        guard !seen.isEmpty else { return nil }
+        return (seen.map { .agent($0) }, todayNotes.count)
+    }
+
+    var body: some View {
+        NavigationStack(path: $navigationPath) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: MTSpace.group) {
+                    // Calm multiplayer presence strip (only shown when agents wrote today)
+                    if let activity = todayAgentActivity, selectedFolder == nil {
+                        Button {
+                            Haptics.light()
+                            withAnimation(.snappy) { selectedFilter = .agents }
+                        } label: {
+                            HStack(spacing: 12) {
+                                AvatarStack(authors: activity.agents, size: 26, maxVisible: 3, ringColor: .mtSurface)
+                                let names = activity.agents.prefix(2).map(\.displayName).joined(separator: " & ")
+                                Text("\(names) · \(activity.count) \(activity.count == 1 ? "note" : "notes") today")
+                                    .font(.system(.subheadline, design: .rounded, weight: .medium))
+                                    .foregroundStyle(Color.mtInk)
+                                    .lineLimit(1)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.mtInk3)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .background(Color.mtSurface, in: Capsule())
+                            .mtCardShadow(colorScheme)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, MTSpace.cardInset)
+                    }
+
+                    // Airy multiplayer filter pills
+                    FilterPillRow(options: NotesFilter.allCases, selection: $selectedFilter) { $0.rawValue }
+                        .padding(.vertical, -8)
+
+                    if let folder = selectedFolder {
+                        HStack(spacing: 8) {
+                            Label(folder == "__root__" ? "Vault root" : folder, systemImage: "folder.fill")
+                                .font(.system(.footnote, design: .rounded, weight: .semibold))
+                                .foregroundStyle(Color.mtAmberInk)
+                            Button {
+                                withAnimation(.snappy) { selectedFolder = nil }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(Color.mtInk3)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.mtAmberSoft, in: Capsule())
+                        .padding(.horizontal, MTSpace.screen)
+                    }
+
+                    if store.isLoadingNotes && store.notes.isEmpty {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 60)
+                    } else if let err = store.notesError, store.notes.isEmpty {
+                        ContentUnavailableView {
+                            Label("Couldn't load notes", systemImage: "wifi.exclamationmark")
+                        } description: {
+                            Text(err)
+                        } actions: {
+                            Button("Try again") { Task { await store.loadNotes() } }
+                                .buttonStyle(.glassProminent)
+                                .tint(Color.mtCTA)
+                                .foregroundStyle(Color.mtCTAInk)
+                        }
+                        .padding(.top, 36)
+                    } else if filteredNotes.isEmpty {
+                        ContentUnavailableView {
+                            Label(emptyTitle, systemImage: selectedFilter == .private ? "lock" : "doc.text")
+                        } description: {
+                            Text(emptyDescription)
+                        }
+                        .padding(.top, 36)
+                    } else {
+                        if !pinnedNotes.isEmpty {
+                            noteSection(title: "Pinned", items: pinnedNotes)
+                        }
+                        ForEach(unpinnedGroups, id: \.0.id) { group, items in
+                            noteSection(title: group.title, items: items)
+                        }
+                    }
+                }
+                .padding(.top, 8)
+                .padding(.bottom, 100)
+            }
+            .background(Color.mtCanvas.ignoresSafeArea())
+            .navigationTitle(selectedFolderTitle)
+            .navigationBarTitleDisplayMode(.large)
+            .navigationDestination(for: String.self) { path in
+                NoteEditorScreen(notePath: path)
+            }
+            .refreshable {
+                await store.loadNotes()
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        Haptics.light()
+                        showingFolders = true
+                    } label: {
+                        Label("Folders", systemImage: "folder")
+                            .labelStyle(.iconOnly)
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Haptics.light()
+                        showingProfile = true
+                    } label: {
+                        AuthorAvatar(author: .me(name: store.userName), size: 30)
+                    }
+                    .accessibilityLabel("Account")
+                }
+            }
+            .sheet(isPresented: $showingFolders) {
+                FoldersSheet(
+                    folders: availableFolders,
+                    selectedFolder: $selectedFolder,
+                    totalNotes: store.notes.count
+                )
+            }
+            .onChange(of: pendingOpenPath) { _, newPath in
+                if let path = newPath {
+                    pendingOpenPath = nil
+                    navigationPath.append(path)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func noteSection(title: String, items: [NoteSummary]) -> some View {
+        VStack(alignment: .leading, spacing: MTSpace.cardGap) {
+            Text(title)
+                .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                .foregroundStyle(Color.mtInk2)
+                .padding(.horizontal, MTSpace.screen)
+
+            ForEach(items) { note in
+                NavigationLink(value: note.path) {
+                    MultiplayerNoteCard(
+                        note: note,
+                        userName: store.userName,
+                        isPinned: store.pinnedPaths.contains(note.path)
+                    )
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button {
+                        store.togglePin(path: note.path)
+                    } label: {
+                        Label(
+                            store.pinnedPaths.contains(note.path) ? "Unpin" : "Pin",
+                            systemImage: store.pinnedPaths.contains(note.path) ? "pin.slash" : "pin"
+                        )
+                    }
+                    Button(role: .destructive) {
+                        store.scheduleDeleteNote(path: note.path)
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
+                .padding(.horizontal, MTSpace.cardInset)
+            }
+        }
+    }
+
+    private var selectedFolderTitle: String {
+        switch selectedFolder {
+        case nil: return "Notes"
+        case "__root__": return "Vault"
+        case let f?: return f.capitalized
+        }
+    }
+
+    private var emptyTitle: String {
+        switch selectedFilter {
+        case .all: return "No notes yet"
+        case .mine: return "No personal notes here"
+        case .agents: return "No agent edits yet"
+        case .private: return "No private notes"
+        }
+    }
+
+    private var emptyDescription: String {
+        switch selectedFilter {
+        case .all: return "Tap New note below to start writing."
+        case .mine: return "Notes you write yourself appear here."
+        case .agents: return "Notes written or updated by Claude, Hermes, Codex or Gemini appear here."
+        case .private: return "Notes saved in private/ stay out of every agent's reach."
+        }
+    }
+}
+
+private struct MultiplayerNoteCard: View {
+    let note: NoteSummary
+    let userName: String
+    let isPinned: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let authors = note.inferredAuthors(userName: userName)
+        let primary = authors.first ?? .me(name: userName)
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(note.displayTitle)
+                    .font(.system(size: 17.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.mtInk)
+                    .lineLimit(1)
+
+                if !note.inAIContext {
+                    Image(systemName: "lock.fill")
+                        .font(.caption2)
+                        .foregroundStyle(Color.mtAmberInk)
+                }
+
+                if isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.caption2)
+                        .foregroundStyle(Color.mtInk3)
+                }
+
+                Spacer(minLength: 4)
+            }
+
+            if !note.cleanPreview.isEmpty {
+                Text(note.cleanPreview)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.mtInk2)
+                    .lineLimit(1)
+            }
+
+            HStack(spacing: 8) {
+                AvatarStack(authors: authors, size: 22, maxVisible: 2, ringColor: .mtSurface)
+                Text(primary.displayName)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Color.mtInk2)
+                Text("·")
+                    .font(.footnote)
+                    .foregroundStyle(Color.mtInk3)
+                Text(note.calmDateLabel)
+                    .font(.footnote)
+                    .foregroundStyle(Color.mtInk3)
+                    .monospacedDigit()
+                Spacer()
+            }
+            .padding(.top, 2)
+        }
+        .padding(MTSpace.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.mtSurface, in: RoundedRectangle(cornerRadius: MTRadius.card, style: .continuous))
+        .mtCardShadow(colorScheme)
+    }
+}
+
+private struct FoldersSheet: View {
+    let folders: [String]
+    @Binding var selectedFolder: String?
+    let totalNotes: Int
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Button {
+                    selectedFolder = nil
+                    dismiss()
+                } label: {
+                    HStack {
+                        Label("All notes", systemImage: "tray.full")
+                            .foregroundStyle(Color.mtInk)
+                        Spacer()
+                        Text("\(totalNotes)")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(Color.mtInk3)
+                        if selectedFolder == nil {
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(Color.mtAmberInk)
+                        }
+                    }
+                }
+
+                if !folders.isEmpty {
+                    Section("Folders") {
+                        ForEach(folders, id: \.self) { folder in
+                            Button {
+                                selectedFolder = folder
+                                dismiss()
+                            } label: {
+                                HStack {
+                                    Label(
+                                        folder,
+                                        systemImage: folder.hasPrefix("private") ? "lock.fill" : "folder"
+                                    )
+                                    .foregroundStyle(Color.mtInk)
+                                    Spacer()
+                                    if selectedFolder == folder {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(Color.mtAmberInk)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Folders")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// Instant WYSIWYG capture sheet — first line is title, saves safely with Unicode slug + anti-collision.
+struct CaptureSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    let onCreated: (String) -> Void
+
+    @State private var title = ""
+    @State private var noteBody = ""
+    @State private var folder = "inbox"
+    @State private var isPrivate = false
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+    @FocusState private var titleFocused: Bool
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    TextField("Title", text: $title, axis: .vertical)
+                        .font(.system(size: 28, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.mtInk)
+                        .focused($titleFocused)
+
+                    HStack(spacing: 10) {
+                        Button {
+                            Haptics.light()
+                            isPrivate.toggle()
+                            folder = isPrivate ? "private" : "inbox"
+                        } label: {
+                            Label(
+                                isPrivate ? "Private" : folder,
+                                systemImage: isPrivate ? "lock.fill" : "tray"
+                            )
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isPrivate ? Color.mtAmberInk : Color.mtInk2)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(isPrivate ? Color.mtAmberSoft : Color.mtPill, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer()
+                    }
+
+                    TextField("Start writing…", text: $noteBody, axis: .vertical)
+                        .font(.body)
+                        .foregroundStyle(Color.mtInk)
+                        .lineSpacing(4)
+                        .frame(minHeight: 220, alignment: .topLeading)
+
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(Color.mtRemove)
+                    }
+                }
+                .padding(MTSpace.screen)
+            }
+            .background(Color.mtPaper.ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await create() }
+                    } label: {
+                        if isSaving {
+                            ProgressView()
+                        } else {
+                            Text("Save")
+                                .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                                .foregroundStyle(Color.mtCTAInk)
+                        }
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(Color.mtCTA)
+                    .disabled(isSaving || (title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && noteBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                }
+            }
+            .onAppear { titleFocused = true }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func create() async {
+        isSaving = true
+        errorMessage = nil
+        defer { isSaving = false }
+
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveTitle = cleanTitle.isEmpty
+            ? String(noteBody.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
+            : cleanTitle
+        let existing = Set(store.notes.map(\.path))
+        let targetFolder = isPrivate ? "private" : folder
+        let path = MemtwigAPI.uniquePath(title: effectiveTitle, folder: targetFolder, existingPaths: existing)
+
+        let bodyText = noteBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        let markdown = bodyText.isEmpty ? "# \(effectiveTitle)\n" : "# \(effectiveTitle)\n\n\(bodyText)\n"
+
+        do {
+            let saved = try await store.api.saveNote(path: path, content: markdown)
+            await store.loadNotes()
+            Haptics.success()
+            dismiss()
+            onCreated(saved.path)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
