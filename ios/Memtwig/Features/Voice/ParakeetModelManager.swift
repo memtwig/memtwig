@@ -127,7 +127,7 @@ struct ParakeetDownloadCard: View {
                     Circle()
                         .trim(from: 0, to: CGFloat(progressValue))
                         .stroke(
-                            Color.mtAmber,
+                            Color.mtAmberInk,
                             style: StrokeStyle(lineWidth: 6, lineCap: .round)
                         )
                         .frame(width: 96, height: 96)
@@ -140,12 +140,12 @@ struct ParakeetDownloadCard: View {
                         .foregroundStyle(Color.mtInk)
                 } else {
                     Circle()
-                        .fill(Color.mtAmber.opacity(colorScheme == .dark ? 0.16 : 0.14))
+                        .fill(Color.mtAmberInk.opacity(colorScheme == .dark ? 0.16 : 0.14))
                         .frame(width: 82, height: 82)
 
                     Image(systemName: "waveform.and.mic")
                         .font(.system(size: 30, weight: .semibold))
-                        .foregroundStyle(Color.mtAmber)
+                        .foregroundStyle(Color.mtAmberInk)
                 }
             }
 
@@ -158,10 +158,10 @@ struct ParakeetDownloadCard: View {
                     Text("ON-DEVICE")
                         .font(.system(size: 10, weight: .bold, design: .rounded))
                         .tracking(0.6)
-                        .foregroundStyle(Color.mtAmber)
+                        .foregroundStyle(Color.mtAmberInk)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Color.mtAmber.opacity(0.14), in: Capsule())
+                        .background(Color.mtAmberInk.opacity(0.14), in: Capsule())
                 }
 
                 Text(stageText)
@@ -175,7 +175,7 @@ struct ParakeetDownloadCard: View {
             if isBusy {
                 VStack(spacing: 8) {
                     ProgressView(value: progressValue)
-                        .tint(Color.mtAmber)
+                        .tint(Color.mtAmberInk)
                         .frame(maxWidth: 240)
                     Text("Runs locally on Apple Neural Engine")
                         .font(.system(.caption, design: .rounded))

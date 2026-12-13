@@ -27,6 +27,125 @@ struct NotesHomeView: View {
     @State private var micMenuExpanded = false
     @State private var micRipple = false
 
+    private var floatingCaptureButtons: some View {
+        GlassEffectContainer(spacing: 12) {
+            VStack(alignment: .trailing, spacing: 12) {
+                HStack(spacing: 10) {
+                    if micMenuExpanded {
+                        Button {
+                            Haptics.medium()
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                                micMenuExpanded = false
+                            }
+                            onStartMeeting()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "waveform")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Color.mtAmberInk)
+                                Text("Meeting")
+                                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                                    .foregroundStyle(Color.mtInk)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(height: 42)
+                            .glassEffect(.regular.interactive(), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .transition(.scale(scale: 0.7, anchor: .trailing).combined(with: .opacity))
+
+                        Button {
+                            Haptics.medium()
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                                micMenuExpanded = false
+                            }
+                            onVoiceNote()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "mic.fill")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(Color.mtInk)
+                                Text("Voice")
+                                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                                    .foregroundStyle(Color.mtInk)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(height: 42)
+                            .glassEffect(.regular.interactive(), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .transition(.scale(scale: 0.7, anchor: .trailing).combined(with: .opacity))
+                    }
+
+                    ZStack {
+                        if micRipple {
+                            Circle()
+                                .stroke(Color.mtAmberInk.opacity(0.65), lineWidth: 2.5)
+                                .frame(width: 50, height: 50)
+                                .scaleEffect(micRipple ? 1.65 : 1.0)
+                                .opacity(micRipple ? 0 : 0.9)
+                        }
+
+                        Image(systemName: micMenuExpanded ? "xmark" : "mic.fill")
+                            .font(.system(size: micMenuExpanded ? 16 : 19, weight: .semibold))
+                            .foregroundStyle(micMenuExpanded ? Color.mtInk2 : Color.mtInk)
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 50, height: 50)
+                            .glassEffect(.regular.interactive(), in: Circle())
+                            .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.08), radius: 12, y: 4)
+                    }
+                    .scaleEffect(micRipple ? 0.90 : 1.0)
+                    .contentShape(Circle())
+                    .onTapGesture {
+                        if micMenuExpanded {
+                            Haptics.light()
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                                micMenuExpanded = false
+                            }
+                        } else {
+                            Haptics.medium()
+                            withAnimation(.easeOut(duration: 0.32)) {
+                                micRipple = true
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                                onVoiceNote()
+                                micRipple = false
+                            }
+                        }
+                    }
+                    .onLongPressGesture(minimumDuration: 0.24) {
+                        Haptics.medium()
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.76)) {
+                            micMenuExpanded.toggle()
+                        }
+                    }
+                    .accessibilityLabel("Voice note")
+                }
+
+                Button {
+                    Haptics.medium()
+                    if micMenuExpanded {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            micMenuExpanded = false
+                        }
+                    }
+                    onNewNote()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.mtInk)
+                        .frame(width: 56, height: 56)
+                        .glassEffect(.regular.tint(Color.mtAmberInk.opacity(colorScheme == .dark ? 0.34 : 0.24)).interactive(), in: Circle())
+                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.10), radius: 14, y: 5)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("New note")
+            }
+        }
+        .padding(.trailing, 20)
+        .padding(.bottom, 16)
+    }
+
     private var availableFolders: [String] {
         let fromNotes = Set(store.notes.map(\.folder).filter { !$0.isEmpty })
         return fromNotes.union(store.folders.filter { !$0.isEmpty }).sorted()
@@ -216,130 +335,7 @@ struct NotesHomeView: View {
             }
             .background(Color.mtCanvas.ignoresSafeArea())
             .overlay(alignment: .bottomTrailing) {
-                GlassEffectContainer(spacing: 12) {
-                    VStack(alignment: .trailing, spacing: 12) {
-                        // Mic row: vertical stack above +, with spring-blooming glass pills on long-press & ripple on tap
-                        HStack(spacing: 10) {
-                            if micMenuExpanded {
-                                Button {
-                                    Haptics.medium()
-                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
-                                        micMenuExpanded = false
-                                    }
-                                    onStartMeeting()
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "waveform")
-                                            .font(.system(size: 14, weight: .semibold))
-                                            .foregroundStyle(Color.mtAmber)
-                                        Text("Meeting")
-                                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                                            .foregroundStyle(Color.mtInk)
-                                    }
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 42)
-                                    .glassEffect(.regular.interactive(), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .transition(.asymmetric(
-                                    insertion: .scale(scale: 0.65, anchor: .trailing).combined(with: .opacity),
-                                    removal: .scale(scale: 0.75, anchor: .trailing).combined(with: .opacity)
-                                ))
-
-                                Button {
-                                    Haptics.medium()
-                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
-                                        micMenuExpanded = false
-                                    }
-                                    onVoiceNote()
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "mic.fill")
-                                            .font(.system(size: 13, weight: .semibold))
-                                            .foregroundStyle(Color.mtInk)
-                                        Text("Voice")
-                                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                                            .foregroundStyle(Color.mtInk)
-                                    }
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 42)
-                                    .glassEffect(.regular.interactive(), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .transition(.asymmetric(
-                                    insertion: .scale(scale: 0.65, anchor: .trailing).combined(with: .opacity),
-                                    removal: .scale(scale: 0.75, anchor: .trailing).combined(with: .opacity)
-                                ))
-                            }
-
-                            ZStack {
-                                if micRipple {
-                                    Circle()
-                                        .stroke(Color.mtAmber.opacity(0.65), lineWidth: 2.5)
-                                        .frame(width: 50, height: 50)
-                                        .scaleEffect(micRipple ? 1.65 : 1.0)
-                                        .opacity(micRipple ? 0 : 0.9)
-                                }
-
-                                Image(systemName: micMenuExpanded ? "xmark" : "mic.fill")
-                                    .font(.system(size: micMenuExpanded ? 16 : 19, weight: .semibold))
-                                    .foregroundStyle(micMenuExpanded ? Color.mtInk2 : Color.mtInk)
-                                    .contentTransition(.symbolEffect(.replace))
-                                    .frame(width: 50, height: 50)
-                                    .glassEffect(.regular.interactive(), in: Circle())
-                                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.08), radius: 12, y: 4)
-                            }
-                            .scaleEffect(micRipple ? 0.90 : 1.0)
-                            .contentShape(Circle())
-                            .onTapGesture {
-                                if micMenuExpanded {
-                                    Haptics.light()
-                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
-                                        micMenuExpanded = false
-                                    }
-                                } else {
-                                    Haptics.medium()
-                                    withAnimation(.easeOut(duration: 0.32)) {
-                                        micRipple = true
-                                    }
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-                                        onVoiceNote()
-                                        micRipple = false
-                                    }
-                                }
-                            }
-                            .onLongPressGesture(minimumDuration: 0.24) {
-                                Haptics.medium()
-                                withAnimation(.spring(response: 0.36, dampingFraction: 0.76)) {
-                                    micMenuExpanded.toggle()
-                                }
-                            }
-                            .accessibilityLabel("Voice note")
-                        }
-
-                        // Primary New Note button below Mic — true translucent Liquid Glass
-                        Button {
-                            Haptics.medium()
-                            if micMenuExpanded {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                    micMenuExpanded = false
-                                }
-                            }
-                            onNewNote()
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 22, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Color.mtInk)
-                                .frame(width: 56, height: 56)
-                                .glassEffect(.regular.tint(Color.mtAmber.opacity(colorScheme == .dark ? 0.34 : 0.26)).interactive(), in: Circle())
-                                .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.10), radius: 14, y: 5)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("New note")
-                    }
-                }
-                .padding(.trailing, 20)
-                .padding(.bottom, 16)
+                floatingCaptureButtons
             }
             .navigationTitle(selectedFolderTitle)
             .navigationBarTitleDisplayMode(.large)

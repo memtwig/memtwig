@@ -13,6 +13,7 @@ final class SpeechTranscriber {
         case it = "IT"
 
         var id: String { rawValue }
+        var localeIdentifier: String { self == .it ? "it-IT" : "en-US" }
     }
 
     enum State: Equatable {
