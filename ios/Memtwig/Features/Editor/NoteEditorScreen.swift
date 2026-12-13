@@ -161,9 +161,44 @@ struct NoteEditorScreen: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .navigationDestination(item: $linkedNoteToOpen) { path in
             NoteEditorScreen(notePath: path)
         }
+        .safeAreaInset(edge: .bottom) {
+            if isEditing {
+                HStack(spacing: 10) {
+                    HStack(spacing: 2) {
+                        formatButton("textformat.size", label: "Style") { cycleActiveBlockStyle() }
+                        formatButton("checklist", label: "Checklist") { appendBlock(.checklist(checked: false)) }
+                        formatButton("list.bullet", label: "Bullet") { appendBlock(.bullet) }
+                        formatButton("chevron.left.forwardslash.chevron.right", label: "Code") { appendBlock(.code(language: "")) }
+                        formatButton("link", label: "Link note") { showingLinkPicker = true }
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 44)
+                    .glassEffect(.regular, in: Capsule())
+
+                    Button {
+                        Haptics.light()
+                        focusedBlock = nil
+                        Task { await flushSave() }
+                    } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(Color.mtInk)
+                            .frame(width: 44, height: 44)
+                            .glassEffect(.regular, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss keyboard")
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.2), value: isEditing)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Button {
@@ -230,42 +265,6 @@ struct NoteEditorScreen: View {
                     Image(systemName: "ellipsis.circle")
                 }
             }
-
-            // Native Liquid Glass formatting bar above keyboard
-            ToolbarItemGroup(placement: .keyboard) {
-                Button {
-                    cycleActiveBlockStyle()
-                } label: {
-                    Image(systemName: "textformat.size")
-                }
-                Button {
-                    appendBlock(.checklist(checked: false))
-                } label: {
-                    Image(systemName: "checklist")
-                }
-                Button {
-                    appendBlock(.bullet)
-                } label: {
-                    Image(systemName: "list.bullet")
-                }
-                Button {
-                    appendBlock(.code(language: ""))
-                } label: {
-                    Image(systemName: "chevron.left.forwardslash.chevron.right")
-                }
-                Button {
-                    showingLinkPicker = true
-                } label: {
-                    Image(systemName: "link")
-                }
-                Spacer()
-                Button {
-                    focusedBlock = nil
-                    Task { await flushSave() }
-                } label: {
-                    Image(systemName: "keyboard.chevron.compact.down")
-                }
-            }
         }
         .sheet(isPresented: $showingLinkPicker) {
             NoteLinkPickerSheet(notes: store.notes) { picked in
@@ -291,6 +290,20 @@ struct NoteEditorScreen: View {
                 Task { _ = try? await api.saveNote(path: path, content: current) }
             }
         }
+    }
+
+    private func formatButton(_ systemImage: String, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Color.mtInk)
+                .frame(width: 40, height: 36)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     // MARK: - Actions
@@ -458,7 +471,7 @@ private struct WYSIWYGBlockView: View {
     let onRevert: () -> Void
     let onOpenLink: (String) -> Void
 
-    @State private var expandedSignature = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private var activeAttribution: NoteBlock.AgentAttribution? {
         guard showAgentEdits, let attr = block.attribution, !attr.kept else { return nil }
@@ -466,7 +479,46 @@ private struct WYSIWYGBlockView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            // Crisp top header inside agent card (no left vertical stripe, no nested pill)
+            if let attr = activeAttribution {
+                HStack(spacing: 8) {
+                    AuthorAvatar(author: .agent(attr.agent), size: 20)
+                    Text(attr.agent.displayName)
+                        .font(.system(.caption, design: .rounded, weight: .semibold))
+                        .foregroundStyle(attr.agent.inkColor)
+                    Text("·")
+                        .font(.caption)
+                        .foregroundStyle(Color.mtInk3)
+                    Text(NoteDayGroup.relativeLabel(from: attr.date))
+                        .font(.caption)
+                        .foregroundStyle(Color.mtInk3)
+
+                    Spacer()
+
+                    if !isEditing {
+                        Menu {
+                            Button {
+                                onKeep()
+                            } label: {
+                                Label("Keep as mine", systemImage: "checkmark")
+                            }
+                            Button(role: .destructive) {
+                                onRevert()
+                            } label: {
+                                Label("Revert edit", systemImage: "arrow.uturn.backward")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.mtInk3)
+                                .frame(width: 28, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                    }
+                }
+            }
+
             blockContent
 
             if !block.links.isEmpty {
@@ -489,71 +541,19 @@ private struct WYSIWYGBlockView: View {
                     }
                 }
             }
-
-            // Multiplayer agent signature pill (hidden while actively typing so thumbs never hit it)
-            if let attr = activeAttribution, !isEditing {
-                HStack(spacing: 8) {
-                    Button {
-                        Haptics.light()
-                        withAnimation(.snappy(duration: 0.2)) { expandedSignature.toggle() }
-                    } label: {
-                        HStack(spacing: 6) {
-                            AuthorAvatar(author: .agent(attr.agent), size: 18)
-                            Text("\(attr.agent.displayName) · \(NoteDayGroup.relativeLabel(from: attr.date))")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(attr.agent.inkColor)
-                            Image(systemName: expandedSignature ? "chevron.up" : "chevron.down")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(attr.agent.inkColor.opacity(0.8))
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.mtSurface.opacity(0.85), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-
-                    if expandedSignature {
-                        Button("Keep") {
-                            expandedSignature = false
-                            onKeep()
-                        }
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
-                        .foregroundStyle(Color.mtSurface)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
-                        .background(Color.mtInk, in: Capsule())
-
-                        Button("Revert") {
-                            expandedSignature = false
-                            onRevert()
-                        }
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
-                        .foregroundStyle(Color.mtRemove)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
-                        .background(Color.mtPill, in: Capsule())
-                    }
-
-                    Spacer()
-                }
-                .padding(.top, 2)
-            }
         }
-        .padding(activeAttribution != nil ? 14 : 0)
-        .padding(.leading, activeAttribution != nil ? 6 : 0)
+        .padding(activeAttribution != nil ? 16 : 0)
         .background {
-            if let attr = activeAttribution {
-                RoundedRectangle(cornerRadius: MTRadius.agentBlock, style: .continuous)
-                    .fill(attr.agent.softColor)
+            if activeAttribution != nil {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color.mtSurface)
+                    .mtCardShadow(colorScheme)
             }
         }
-        .overlay(alignment: .leading) {
+        .overlay {
             if let attr = activeAttribution {
-                Capsule()
-                    .fill(attr.agent.lineColor)
-                    .frame(width: 3)
-                    .padding(.vertical, 10)
-                    .padding(.leading, 4)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(attr.agent.lineColor.opacity(colorScheme == .dark ? 0.35 : 0.28), lineWidth: 1)
             }
         }
     }
@@ -603,19 +603,30 @@ private struct WYSIWYGBlockView: View {
             }
 
         case .bullet:
-            HStack(alignment: .top, spacing: 10) {
-                Circle()
-                    .fill(Color.mtInk2)
-                    .frame(width: 5.5, height: 5.5)
-                    .padding(.top, 9)
-
-                TextField("List item", text: $block.text, axis: .vertical)
+            // Inside an agent card, omit redundant bullet dot so it reads like clean prose
+            if activeAttribution != nil {
+                TextField("Write…", text: $block.text, axis: .vertical)
                     .font(.body)
                     .foregroundStyle(Color.mtInk)
                     .lineSpacing(4)
                     .focused(focusedBlock, equals: block.id)
                     .onChange(of: block.text) { _, _ in onMutated() }
                     .onTapGesture { onFocus() }
+            } else {
+                HStack(alignment: .top, spacing: 10) {
+                    Circle()
+                        .fill(Color.mtInk2)
+                        .frame(width: 5.5, height: 5.5)
+                        .padding(.top, 9)
+
+                    TextField("List item", text: $block.text, axis: .vertical)
+                        .font(.body)
+                        .foregroundStyle(Color.mtInk)
+                        .lineSpacing(4)
+                        .focused(focusedBlock, equals: block.id)
+                        .onChange(of: block.text) { _, _ in onMutated() }
+                        .onTapGesture { onFocus() }
+                }
             }
 
         case .quote:

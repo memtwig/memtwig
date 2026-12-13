@@ -4,6 +4,7 @@ struct EpisodesScreen: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
     @Binding var showingProfile: Bool
+    let onAddEpisode: () -> Void
 
     @State private var expandedBlocks: [String: [EpisodeSpan]] = [:]
     @State private var loadingBlocks: Set<String> = []
@@ -50,6 +51,24 @@ struct EpisodesScreen: View {
                 .padding(.bottom, 110)
             }
             .background(Color.mtCanvas.ignoresSafeArea())
+            .overlay(alignment: .bottomTrailing) {
+                Button {
+                    Haptics.medium()
+                    onAddEpisode()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.mtCTAInk)
+                        .frame(width: 56, height: 56)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(Color.mtCTA)
+                .clipShape(Circle())
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.14), radius: 14, y: 6)
+                .padding(.trailing, 20)
+                .padding(.bottom, 16)
+                .accessibilityLabel("Log an episode")
+            }
             .navigationTitle("Episodes")
             .navigationBarTitleDisplayMode(.large)
             .refreshable {

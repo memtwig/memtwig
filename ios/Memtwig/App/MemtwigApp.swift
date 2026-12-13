@@ -76,11 +76,15 @@ struct MainTabView: View {
             Tab("Notes", systemImage: "doc.text", value: AppTab.notes) {
                 NotesHomeView(
                     showingProfile: $showingProfile,
-                    pendingOpenPath: $pendingCreatedNotePath
+                    pendingOpenPath: $pendingCreatedNotePath,
+                    onNewNote: { showingCapture = true }
                 )
             }
             Tab("Episodes", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90", value: AppTab.episodes) {
-                EpisodesScreen(showingProfile: $showingProfile)
+                EpisodesScreen(
+                    showingProfile: $showingProfile,
+                    onAddEpisode: { showingAddEpisode = true }
+                )
             }
             Tab("Curator", systemImage: "sparkles", value: AppTab.curator) {
                 CuratorScreen(showingProfile: $showingProfile)
@@ -90,9 +94,6 @@ struct MainTabView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory {
-            bottomAccessory
-        }
         .sheet(isPresented: $showingProfile) {
             AccountSheetView()
         }
@@ -104,111 +105,6 @@ struct MainTabView: View {
         }
         .sheet(isPresented: $showingAddEpisode) {
             AddEpisodeSheet(scope: store.episodeScope)
-        }
-    }
-
-    @ViewBuilder
-    private var bottomAccessory: some View {
-        switch selectedTab {
-        case .notes, .search:
-            HStack(spacing: 14) {
-                Button {
-                    Haptics.light()
-                    showingCapture = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.mtCTAInk)
-                        .frame(width: 34, height: 34)
-                        .background(Color.mtCTA, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("New note")
-
-                Spacer(minLength: 4)
-
-                Button {
-                    Haptics.light()
-                    showingCapture = true
-                } label: {
-                    Image(systemName: "mic")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Color.mtInk2)
-                        .frame(width: 36, height: 36)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Voice note")
-
-                Button {
-                    Haptics.light()
-                    showingCapture = true
-                } label: {
-                    Image(systemName: "camera")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Color.mtInk2)
-                        .frame(width: 36, height: 36)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Photo note")
-            }
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 42)
-
-        case .episodes:
-            HStack(spacing: 12) {
-                Button {
-                    Haptics.light()
-                    showingAddEpisode = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.mtCTAInk)
-                        .frame(width: 34, height: 34)
-                        .background(Color.mtCTA, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Log an episode")
-
-                Text("Today")
-                    .font(.system(.subheadline, design: .rounded, weight: .medium))
-                    .foregroundStyle(Color.mtInk2)
-
-                Spacer()
-            }
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 42)
-
-        case .curator:
-            if let job = store.activeCuratorJob {
-                HStack(spacing: 10) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(job.status == "running" ? "Curator is tidying your vault…" : "Curator queued…")
-                        .font(.system(.subheadline, design: .rounded, weight: .medium))
-                        .foregroundStyle(Color.mtInk)
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 42)
-            } else {
-                HStack {
-                    Button {
-                        Haptics.light()
-                        showingCapture = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 16, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color.mtCTAInk)
-                            .frame(width: 34, height: 34)
-                            .background(Color.mtCTA, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("New note")
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .frame(maxWidth: .infinity, minHeight: 42)
-            }
         }
     }
 }

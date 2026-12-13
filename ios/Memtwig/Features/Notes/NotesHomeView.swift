@@ -15,6 +15,7 @@ struct NotesHomeView: View {
 
     @Binding var showingProfile: Bool
     @Binding var pendingOpenPath: String?
+    let onNewNote: () -> Void
 
     @State private var selectedFilter: NotesFilter = .all
     @State private var selectedFolder: String? = nil
@@ -169,6 +170,29 @@ struct NotesHomeView: View {
                 .padding(.bottom, 100)
             }
             .background(Color.mtCanvas.ignoresSafeArea())
+            .overlay(alignment: .bottomTrailing) {
+                Button {
+                    Haptics.medium()
+                    onNewNote()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.mtCTAInk)
+                        .frame(width: 56, height: 56)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(Color.mtCTA)
+                .clipShape(Circle())
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.14), radius: 14, y: 6)
+                .contextMenu {
+                    Button { onNewNote() } label: { Label("New note", systemImage: "square.and.pencil") }
+                    Button { onNewNote() } label: { Label("Voice note", systemImage: "mic") }
+                    Button { onNewNote() } label: { Label("Photo note", systemImage: "camera") }
+                }
+                .padding(.trailing, 20)
+                .padding(.bottom, 16)
+                .accessibilityLabel("New note")
+            }
             .navigationTitle(selectedFolderTitle)
             .navigationBarTitleDisplayMode(.large)
             .navigationDestination(for: String.self) { path in
