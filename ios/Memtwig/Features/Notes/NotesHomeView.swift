@@ -23,6 +23,7 @@ struct NotesHomeView: View {
     @State private var selectedFilter: NotesFilter = .all
     @State private var selectedFolder: String? = nil
     @State private var noteAction: NoteAction?
+    @State private var showingProposals = false
     @State private var showingHistory = false
     @State private var showingFolders = false
     @State private var navigationPath = NavigationPath()
@@ -212,6 +213,28 @@ struct NotesHomeView: View {
         NavigationStack(path: $navigationPath) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: MTSpace.group) {
+                    if !store.proposals.isEmpty {
+                        Button {
+                            Haptics.light()
+                            showingProposals = true
+                        } label: {
+                            HStack {
+                                Label("Proposals", systemImage: "tray.full")
+                                Spacer()
+                                Text(store.proposals.count, format: .number)
+                                    .monospacedDigit()
+                                    .padding(.horizontal, 10).padding(.vertical, 3)
+                                    .background(Color.mtCTA, in: Capsule())
+                                    .foregroundStyle(Color.mtCTAInk)
+                                Image(systemName: "chevron.right").font(.caption)
+                            }
+                            .mtRounded(.subheadline)
+                            .foregroundStyle(Color.mtInk)
+                            .padding(.horizontal, 8)
+                        }
+                        .buttonStyle(.glass)
+                        .padding(.horizontal, MTSpace.screen)
+                    }
                     // Active background meeting return banner
                     if meetingRecorder.isActiveInBackground {
                         Button {
@@ -354,9 +377,14 @@ struct NotesHomeView: View {
                 NoteEditorScreen(notePath: path)
             }
             .refreshable {
-                await store.loadNotes()
+                async let notes: () = store.loadNotes()
+                async let proposals: () = store.loadProposals()
+                _ = await (notes, proposals)
             }
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Proposals", systemImage: "tray.full") { showingProposals = true }
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         Haptics.light()
@@ -379,6 +407,7 @@ struct NotesHomeView: View {
                 }
             }
             .sheet(item: $noteAction) { NoteActionSheet(action: $0) }
+            .sheet(isPresented: $showingProposals) { ProposalsSheet() }
             .sheet(isPresented: $showingHistory) { ActivityHistorySheet() }
             .sheet(isPresented: $showingFolders) {
                 FoldersSheet(

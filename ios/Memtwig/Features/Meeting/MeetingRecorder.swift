@@ -151,7 +151,7 @@ final class MeetingRecorder {
         if phase == .recording { startLiveActivity() }
     }
 
-    func pause() { stop(review: false) }
+    func pause() { _ = stop(review: false) }
 
     func resume() async {
         guard phase == .paused, !busy else { return }
@@ -175,14 +175,14 @@ final class MeetingRecorder {
         updateLiveActivity()
     }
 
-    func endMeeting() { stop(review: true) }
+    func endMeeting() { _ = stop(review: true) }
 
-    private func stop(review: Bool) {
-        guard !busy, isActiveInBackground else { return }
+    private func stop(review: Bool) -> Task<Void, Never>? {
+        guard !busy, isActiveInBackground else { return nil }
         busy = true
         stopCapture()
         checkpoint()
-        Task {
+        return Task {
             await consumer?.value
             consumer = nil
             phase = review || suspended ? .review : .paused
@@ -466,7 +466,7 @@ final class MeetingRecorder {
     private func currentSnippet() -> String {
         let p = livePartial.trimmingCharacters(in: .whitespacesAndNewlines)
         if !p.isEmpty { return String(p.suffix(120)) }
-        return segments.last?.text ?? ""
+        return String((segments.last?.text ?? "").suffix(120))
     }
 
     private func makeActivityState() -> MeetingActivityAttributes.ContentState {
@@ -482,10 +482,26 @@ final class MeetingRecorder {
     private func startLiveActivity() {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         endLiveActivity()
-        let attrs = MeetingActivityAttributes(title: title)
+        let attrs = MeetingActivityAttributes(title: title, session: UUID().uuidString)
         let content = ActivityContent(state: makeActivityState(), staleDate: nil)
         if let created = try? Activity.request(attributes: attrs, content: content, pushType: nil) {
-            liveActivityID = created.id
+            let id = created.id
+            liveActivityID = id
+            MeetingCommand.send = { [weak self] session, command in
+                guard session == attrs.session else { return }
+                await MeetingCommandCenter.shared.submit { [weak self] in
+                    guard let self, self.liveActivityID == id, !self.busy, self.isActiveInBackground else { return }
+                    switch command {
+                    case .pause:
+                        guard self.phase == .recording else { return }
+                        await self.stop(review: false)?.value
+                    case .resume:
+                        await self.resume()
+                    case .highlight:
+                        self.markHighlight()
+                    }
+                }
+            }
         }
     }
 
@@ -500,6 +516,7 @@ final class MeetingRecorder {
     private func endLiveActivity() {
         guard let id = liveActivityID else { return }
         liveActivityID = nil
+        MeetingCommand.send = nil
         let state = makeActivityState()
         Task.detached {
             await Self.applyActivityEnd(id: id, state: state)

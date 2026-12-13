@@ -15,6 +15,8 @@ enum MemtwigAPIError: LocalizedError, Sendable {
             return "Your session expired. Sign in again."
         case let .serverError(status, code, message):
             switch code {
+            case "proposal_stale": return "This note has changed. Ask the agent for a new proposal."
+            case "proposal_closed", "proposal_not_found": return "This proposal is no longer open."
             case "already_exists": return "That name is already in use. Choose another."
             case "invalid_path": return "Choose a different file or folder name."
             case "already_reverted": return "This change was already undone."
@@ -388,5 +390,21 @@ extension MemtwigAPI {
     func graph() async throws -> NoteGraph {
         let data = try await performRaw(method: "GET", path: "/api/v1/graph")
         return try decode(NoteGraph.self, from: data)
+    }
+}
+
+extension MemtwigAPI {
+    func listProposals() async throws -> [AgentProposal] {
+        let data = try await performRaw(method: "GET", path: "/api/v1/proposals")
+        return try decode(ProposalInbox.self, from: data).proposals
+    }
+
+    func previewProposal(_ id: String) async throws -> ProposalPreview {
+        let data = try await performRaw(method: "GET", path: "/api/v1/proposals/\(id)")
+        return try decode(ProposalPreview.self, from: data)
+    }
+
+    func decideProposal(_ id: String, decision: ProposalDecision) async throws {
+        _ = try await performRaw(method: "POST", path: "/api/v1/proposals/\(id)/\(decision.rawValue)")
     }
 }

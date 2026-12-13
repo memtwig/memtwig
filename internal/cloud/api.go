@@ -197,6 +197,9 @@ func (s *CloudServer) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/onboarding/bootstrap-prompt", s.handleBootstrapPrompt)
 	s.mux.HandleFunc("/api/v1/onboarding/magic-prompt", s.handleMagicPrompt)
 	s.mux.HandleFunc("/api/v1/bootstrap/paste", s.handleBootstrapPaste)
+	s.mux.HandleFunc("GET /api/v1/proposals", s.handleProposals)
+	s.mux.HandleFunc("GET /api/v1/proposals/{id}", s.handleProposals)
+	s.mux.HandleFunc("POST /api/v1/proposals/{id}/{action}", s.handleProposalDecision)
 	s.mux.HandleFunc("/api/v1/history", s.handleHistory)
 	s.mux.HandleFunc("/api/v1/undo/", s.handleUndo)
 

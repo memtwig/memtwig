@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -56,10 +57,12 @@ struct MeetingLiveActivity: Widget {
                     Text(context.state.lastSnippet)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(1)
                 }
+                MeetingControls(session: context.attributes.session, paused: context.state.isPaused)
             }
-            .padding(16)
+            .fontDesign(.rounded)
+            .padding(12)
             .widgetURL(URL(string: "memtwig://meeting"))
             .activityBackgroundTint(Color.black.opacity(0.72))
             .activitySystemActionForegroundColor(amber)
@@ -93,21 +96,24 @@ struct MeetingLiveActivity: Widget {
                 }
 
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack(spacing: 10) {
-                        Text(context.state.lastSnippet.isEmpty
-                             ? (context.state.isPaused ? "Meeting paused · tap to resume" : "Recording transcript on-device…")
-                             : context.state.lastSnippet)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                        Spacer(minLength: 4)
-                        if context.state.highlightCount > 0 {
-                            Label("\(context.state.highlightCount)", systemImage: "star.fill")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(amber)
+                    VStack(spacing: 6) {
+                        HStack(spacing: 10) {
+                            Text(context.state.lastSnippet.isEmpty
+                                 ? (context.state.isPaused ? "Meeting paused" : "Recording transcript on-device…")
+                                 : context.state.lastSnippet)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if context.state.highlightCount > 0 {
+                                Label("\(context.state.highlightCount)", systemImage: "star.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(amber)
+                            }
                         }
+                        .padding(.top, 4)
+                        MeetingControls(session: context.attributes.session, paused: context.state.isPaused)
                     }
-                    .padding(.top, 4)
                 }
             } compactLeading: {
                 Image(systemName: context.state.isPaused ? "pause.fill" : "waveform")
@@ -140,5 +146,32 @@ struct MeetingLiveActivity: Widget {
         let m = seconds / 60
         let s = seconds % 60
         return String(format: "%d:%02d", m, s)
+    }
+}
+
+private struct MeetingControls: View {
+    let session: String
+    let paused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if paused {
+                Button(intent: ResumeMeetingIntent(session: session)) {
+                    Label("Resume", systemImage: "play.fill").frame(maxWidth: .infinity)
+                }
+            } else {
+                Button(intent: MeetingControlIntent(session: session)) {
+                    Label("Pause", systemImage: "pause.fill").frame(maxWidth: .infinity)
+                }
+            }
+            Button(intent: MeetingControlIntent(session: session, highlight: true)) {
+                Label("Highlight", systemImage: "star.fill").frame(maxWidth: .infinity)
+            }
+            .tint(Color(red: 232/255, green: 169/255, blue: 98/255))
+        }
+        .buttonStyle(.glass)
+        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
     }
 }

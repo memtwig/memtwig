@@ -5,5 +5,6 @@ import WidgetKit
 struct MemtwigWidgetsBundle: WidgetBundle {
     var body: some Widget {
         MeetingLiveActivity()
+        CaptureWidget()
     }
 }

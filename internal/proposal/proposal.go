@@ -557,6 +557,19 @@ func FormatDiff(vaultRoot string, p Proposal) string {
 // based on a longest-common-subsequence table (notes are small).
 func lineDiff(a, b []string, ctx int) string {
 	n, m := len(a), len(b)
+	// Bound the quadratic LCS table for large notes served over HTTP.
+	// Keep every line visible even when we cannot compute minimal hunks.
+	if n+1 > 2_000_000/(m+1) {
+		var out strings.Builder
+		fmt.Fprintf(&out, "@@ -1,%d +1,%d @@\n", n, m)
+		for _, line := range a {
+			out.WriteString("- " + line + "\n")
+		}
+		for _, line := range b {
+			out.WriteString("+ " + line + "\n")
+		}
+		return out.String()
+	}
 	lcs := make([][]int, n+1)
 	for i := range lcs {
 		lcs[i] = make([]int, m+1)

@@ -11,4 +11,5 @@ struct MeetingActivityAttributes: ActivityAttributes {
     }
 
     var title: String
+    var session: String
 }

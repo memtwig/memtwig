@@ -4,27 +4,24 @@ import SwiftUI
 struct MemtwigApp: App {
     @State private var store = AppStore()
     @Environment(\.scenePhase) private var phase
-    @State private var showingMeetingFromDeepLink = false
 
     var body: some Scene {
         WindowGroup {
-            RootView(
-                showingMeetingFromDeepLink: $showingMeetingFromDeepLink
-            )
-            .environment(store)
-            .task {
-                await store.bootstrap()
-            }
-            .onChange(of: phase) { _, value in
-                if value == .active { Task { await store.reconnect() } }
-            }
-            .onOpenURL { url in
-                if url.scheme == "memtwig", url.host == "meeting" {
-                    showingMeetingFromDeepLink = true
-                    return
+            RootView()
+                .environment(store)
+                .task {
+                    await store.bootstrap()
                 }
-                Task { await store.handleIncomingURL(url) }
-            }
+                .onChange(of: phase) { _, value in
+                    if value == .active { Task { await store.reconnect() } }
+                }
+                .onOpenURL { url in
+                    if url.scheme == "memtwig", url.host == "meeting" {
+                        CaptureRouter.shared.pending = .meeting
+                        return
+                    }
+                    Task { await store.handleIncomingURL(url) }
+                }
         }
     }
 }
@@ -32,7 +29,6 @@ struct MemtwigApp: App {
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("didOnboard") private var didOnboard = false
-    @Binding var showingMeetingFromDeepLink: Bool
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -55,10 +51,8 @@ struct RootView: View {
                     }
 
                 case .signedIn:
-                    MainTabView(
-                        showingMeetingFromDeepLink: $showingMeetingFromDeepLink
-                    )
-                    .id(store.scope)
+                    MainTabView()
+                        .id(store.scope)
                 }
             }
 
@@ -83,7 +77,6 @@ enum AppTab: Hashable {
 struct MainTabView: View {
     @Environment(AppStore.self) private var store
     @State private var meetingRecorder = MeetingRecorder()
-    @Binding var showingMeetingFromDeepLink: Bool
 
     @State private var selectedTab: AppTab = .notes
     @State private var showingProfile = false
@@ -144,17 +137,24 @@ struct MainTabView: View {
             AddEpisodeSheet(scope: store.episodeScope)
         }
         .onAppear {
-            if meetingRecorder.restore(scope: store.scope) || showingMeetingFromDeepLink {
-                showingMeetingFromDeepLink = false
-                showingMeeting = true
-            }
+            let recovered = meetingRecorder.restore(scope: store.scope)
+            if CaptureRouter.shared.pending != nil { openCapture() }
+            else if recovered { showingMeeting = true }
         }
         .onDisappear { meetingRecorder.suspend() }
-        .onChange(of: showingMeetingFromDeepLink) { _, open in
-            if open {
-                showingMeetingFromDeepLink = false
-                showingMeeting = true
-            }
+        .onChange(of: CaptureRouter.shared.pending) { _, _ in openCapture() }
+    }
+
+    private func openCapture() {
+        guard let destination = CaptureRouter.shared.pending else { return }
+        CaptureRouter.shared.pending = nil
+        selectedTab = .notes
+        switch destination {
+        case .note: showingCapture = true
+        case .voice:
+            if meetingRecorder.isActiveInBackground { showingMeeting = true }
+            else { showingVoiceNote = true }
+        case .meeting: showingMeeting = true
         }
     }
 }

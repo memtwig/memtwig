@@ -207,3 +207,12 @@ func TestRejectingFreshProposalBlocksRepropose(t *testing.T) {
 		t.Fatal("a change rejected on merit must not reopen")
 	}
 }
+
+func TestLargeDiffKeepsEveryLine(t *testing.T) {
+	a := strings.Split(strings.Repeat("before\n", 1500)+"last", "\n")
+	b := strings.Split(strings.Repeat("after\n", 1500)+"end", "\n")
+	got := lineDiff(a, b, 2)
+	if strings.Count(got, "- before\n") != 1500 || strings.Count(got, "+ after\n") != 1500 || !strings.Contains(got, "- last\n") || !strings.HasSuffix(got, "+ end\n") {
+		t.Fatal("incomplete large diff")
+	}
+}

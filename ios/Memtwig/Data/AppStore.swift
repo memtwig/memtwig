@@ -25,6 +25,11 @@ final class AppStore {
     var notesError: String?
     var pinnedPaths: Set<String> = []
 
+    private(set) var proposals: [AgentProposal] = []
+    private(set) var proposalsError: String?
+    private(set) var proposalsLoading = false
+    private var proposalsRequest = UUID()
+
     // Episodes
     var episodeScope = "default"
     var episodeScopes: [String] = ["default"]
@@ -170,6 +175,10 @@ final class AppStore {
         me = nil
         notes = []
         folders = []
+        proposalsRequest = UUID()
+        proposals = []
+        proposalsError = nil
+        proposalsLoading = false
         episodeSpans = []
         curatorRuns = []
         activeCuratorJob = nil
@@ -185,7 +194,44 @@ final class AppStore {
         async let n: () = loadNotes()
         async let e: () = loadEpisodes()
         async let c: () = loadCurator()
-        _ = await (n, e, c)
+        async let p: () = loadProposals()
+        _ = await (n, e, c, p)
+    }
+
+    func loadProposals() async {
+        let request = UUID()
+        proposalsRequest = request
+        proposalsLoading = true
+        proposalsError = nil
+        defer { if proposalsRequest == request { proposalsLoading = false } }
+        do {
+            let items = try await api.listProposals()
+            guard proposalsRequest == request else { return }
+            proposals = items
+        } catch {
+            guard proposalsRequest == request, !Task.isCancelled else { return }
+            proposalsError = error.localizedDescription
+            handlePossibleAuthError(error)
+        }
+    }
+
+    func decide(_ proposal: AgentProposal, _ decision: ProposalDecision) async throws {
+        let account = scope
+        guard !account.isEmpty else { throw DraftError.noAccount }
+        if decision == .approve {
+            guard drafts[proposal.path] == nil else { throw DraftError.occupied }
+            guard !deleting.contains(proposal.path) else { throw DraftError.pendingDelete }
+        }
+        try await api.decideProposal(proposal.id, decision: decision)
+        guard scope == account else { return }
+        proposalsRequest = UUID()
+        proposalsLoading = false
+        proposalsError = nil
+        proposals.removeAll { $0.id == proposal.id }
+        if decision == .approve {
+            vaultChange = VaultChange()
+            Task { await loadNotes() }
+        }
     }
 
     struct VaultChange: Equatable {
