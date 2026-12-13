@@ -16,6 +16,7 @@ struct NotesHomeView: View {
     @Binding var showingProfile: Bool
     @Binding var pendingOpenPath: String?
     let onNewNote: () -> Void
+    let onVoiceNote: () -> Void
 
     @State private var selectedFilter: NotesFilter = .all
     @State private var selectedFolder: String? = nil
@@ -171,27 +172,42 @@ struct NotesHomeView: View {
             }
             .background(Color.mtCanvas.ignoresSafeArea())
             .overlay(alignment: .bottomTrailing) {
-                Button {
-                    Haptics.medium()
-                    onNewNote()
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.mtCTAInk)
-                        .frame(width: 56, height: 56)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(Color.mtCTA)
-                .clipShape(Circle())
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.14), radius: 14, y: 6)
-                .contextMenu {
-                    Button { onNewNote() } label: { Label("New note", systemImage: "square.and.pencil") }
-                    Button { onNewNote() } label: { Label("Voice note", systemImage: "mic") }
-                    Button { onNewNote() } label: { Label("Photo note", systemImage: "camera") }
+                HStack(spacing: 10) {
+                    Button {
+                        Haptics.medium()
+                        onVoiceNote()
+                    } label: {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(Color.mtInk)
+                            .frame(width: 48, height: 48)
+                    }
+                    .buttonStyle(.glass)
+                    .clipShape(Circle())
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.10), radius: 12, y: 5)
+                    .accessibilityLabel("Voice note")
+
+                    Button {
+                        Haptics.medium()
+                        onNewNote()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 22, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Color.mtCTAInk)
+                            .frame(width: 56, height: 56)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(Color.mtCTA)
+                    .clipShape(Circle())
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.14), radius: 14, y: 6)
+                    .contextMenu {
+                        Button { onNewNote() } label: { Label("New note", systemImage: "square.and.pencil") }
+                        Button { onVoiceNote() } label: { Label("Voice note", systemImage: "mic") }
+                    }
+                    .accessibilityLabel("New note")
                 }
                 .padding(.trailing, 20)
                 .padding(.bottom, 16)
-                .accessibilityLabel("New note")
             }
             .navigationTitle(selectedFolderTitle)
             .navigationBarTitleDisplayMode(.large)

@@ -68,6 +68,7 @@ struct MainTabView: View {
     @State private var selectedTab: AppTab = .notes
     @State private var showingProfile = false
     @State private var showingCapture = false
+    @State private var showingVoiceNote = false
     @State private var showingAddEpisode = false
     @State private var pendingCreatedNotePath: String?
 
@@ -77,7 +78,8 @@ struct MainTabView: View {
                 NotesHomeView(
                     showingProfile: $showingProfile,
                     pendingOpenPath: $pendingCreatedNotePath,
-                    onNewNote: { showingCapture = true }
+                    onNewNote: { showingCapture = true },
+                    onVoiceNote: { showingVoiceNote = true }
                 )
             }
             Tab("Episodes", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90", value: AppTab.episodes) {
@@ -99,6 +101,12 @@ struct MainTabView: View {
         }
         .sheet(isPresented: $showingCapture) {
             CaptureSheet { createdPath in
+                selectedTab = .notes
+                pendingCreatedNotePath = createdPath
+            }
+        }
+        .sheet(isPresented: $showingVoiceNote) {
+            VoiceNoteSheet { createdPath in
                 selectedTab = .notes
                 pendingCreatedNotePath = createdPath
             }

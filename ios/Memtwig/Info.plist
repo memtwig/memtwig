@@ -35,6 +35,10 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Memtwig uses your microphone to transcribe voice notes into text on your device.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Memtwig uses on-device speech recognition to turn your voice into notes or episodes.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
