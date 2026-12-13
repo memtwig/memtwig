@@ -1024,7 +1024,7 @@ func cmdHook() *cobra.Command {
 	var event string
 	cmd := &cobra.Command{
 		Use:   "hook <claude|codex|antigravity|pi>",
-		Short: "Run per-turn prefetch, correction-nudge, or session-start identity hook",
+		Short: "Run per-turn prefetch, correction-nudge, or session-start memory hook",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := config.Load(cfgPath)

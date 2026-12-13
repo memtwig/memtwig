@@ -4,7 +4,9 @@
 version = 1
 
 [identity]
-soul_file = "~/.config/memtwig/SOUL.md"
+# Leave soul_file empty so each harness keeps its own SOUL.md / AGENTS.md;
+# memtwig only injects its compact memory protocol, vault map, and episodic timeline.
+# soul_file = "~/.config/memtwig/SOUL.md"
 inject_on_session_start = true
 
 # ---------------------------------------------------------------------------

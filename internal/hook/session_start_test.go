@@ -12,6 +12,21 @@ import (
 	"github.com/memtwig/memtwig/internal/hook"
 )
 
+func TestRunSessionStartDefaultUsesProtocolWithoutSoul(t *testing.T) {
+	cfg := config.Default()
+
+	var out bytes.Buffer
+	if err := hook.RunSessionStart("claude", cfg, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Memtwig Memory Protocol") {
+		t.Fatalf("expected default memory protocol, got %s", out.String())
+	}
+	if strings.Contains(out.String(), "Identity & Rules") {
+		t.Fatalf("default config must not inject SOUL.md identity, got %s", out.String())
+	}
+}
+
 func TestRunSessionStartInjectsSoulFile(t *testing.T) {
 	tmp := t.TempDir()
 	soul := filepath.Join(tmp, "SOUL.md")

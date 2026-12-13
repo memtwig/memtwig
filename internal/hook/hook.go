@@ -35,8 +35,10 @@ const defaultSessionProtocol = `## Memtwig Memory Protocol
 - Use memory_propose on propose/org vaults or any note with an owner:/proprietario: header; use memory_decide for confirmed decisions.
 - Write dated entries ([YYYY-MM-DD · source]), keep live notes under ~8 KB (archive stale facts append-only), and never write secrets or tokens.`
 
-// RunSessionStart injects the configured identity/SOUL.md file at session start when enabled,
-// falling back to defaultSessionProtocol when SOUL.md is absent so fresh installs still teach the LLM.
+// RunSessionStart injects defaultSessionProtocol (plus the optional L0 vault map and episodic
+// timeline) at session start when enabled, leaving each harness's own SOUL.md / AGENTS.md intact.
+// When identity.soul_file is explicitly configured and readable, it is injected instead of
+// defaultSessionProtocol (legacy opt-in).
 // The output is prefix-stable: no clock values, and the optional L0 vault map is sorted and
 // timestamp-free, so the session prefix stays byte-identical across turns (KV-cache safe).
 func RunSessionStart(harness string, cfg *config.Config, w io.Writer) error {

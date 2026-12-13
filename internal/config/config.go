@@ -266,7 +266,7 @@ func Default() *Config {
 	return &Config{
 		Version: 1,
 		Identity: IdentityConfig{
-			SoulFile:             "~/.config/memtwig/SOUL.md",
+			SoulFile:             "",
 			InjectOnSessionStart: true,
 		},
 		Embeddings: EmbeddingsConfig{

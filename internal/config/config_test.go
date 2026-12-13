@@ -11,7 +11,7 @@ func TestDefault(t *testing.T) {
 	if cfg.Version != 1 {
 		t.Fatalf("expected Version=1, got %d", cfg.Version)
 	}
-	if cfg.Identity.SoulFile != "~/.config/memtwig/SOUL.md" || !cfg.Identity.InjectOnSessionStart {
+	if cfg.Identity.SoulFile != "" || !cfg.Identity.InjectOnSessionStart {
 		t.Fatalf("unexpected Identity defaults: %+v", cfg.Identity)
 	}
 	if cfg.Embeddings.Provider != "none" || cfg.Embeddings.Model != "bge-m3" || cfg.Embeddings.TimeoutMS != 3000 || cfg.Embeddings.CosineThreshold != 0.45 {

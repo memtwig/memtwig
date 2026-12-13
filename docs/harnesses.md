@@ -96,7 +96,7 @@ memtwig install pi
 This wires pi in two places:
 
 1. **MCP server**: adds `mcpServers.memtwig` (`command: "<bin>"`, `args: ["mcp"]`) to `~/.pi/agent/mcp.json`, so the `memory_*` tools are available to the agent.
-2. **Hooks**: writes the extension `~/.pi/agent/extensions/memtwig.ts`, which runs `memtwig hook pi --event session-start` once per session (identity / `SOUL.md` block) and `memtwig hook pi` before every user prompt (gated memory prefetch + correction nudge). The returned context is injected as a hidden `memtwig` custom message. Run `/reload` in pi (or start a new session) after installing.
+2. **Hooks**: writes the extension `~/.pi/agent/extensions/memtwig.ts`, which runs `memtwig hook pi --event session-start` once per session (compact memory protocol, vault map, and episodic timeline; optional `identity.soul_file` only if explicitly set) and `memtwig hook pi` before every user prompt (gated memory prefetch + correction nudge). The returned context is injected as a hidden `memtwig` custom message. Run `/reload` in pi (or start a new session) after installing.
 
 The `pi` hook adapter reads `prompt`, `cwd`, and `session_id` from a JSON payload on stdin and returns `{"additionalContext": "..."}` (or `{}` when nothing is relevant).
 
