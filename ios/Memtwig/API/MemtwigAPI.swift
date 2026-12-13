@@ -1,0 +1,327 @@
+import Foundation
+
+enum MemtwigAPIError: LocalizedError, Sendable {
+    case invalidURL
+    case unauthorized
+    case serverError(status: Int, code: String, message: String?)
+    case decodingError(String)
+    case networkError(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL:
+            return "Indirizzo server non valido."
+        case .unauthorized:
+            return "Sessione scaduta. Accedi di nuovo."
+        case let .serverError(status, code, message):
+            if let message, !message.isEmpty { return message }
+            return "\(code) (HTTP \(status))"
+        case let .decodingError(detail):
+            return "Risposta non leggibile: \(detail)"
+        case let .networkError(detail):
+            return detail
+        }
+    }
+}
+
+actor MemtwigAPI {
+    static let defaultBaseURL = "https://app.memtwig.com"
+
+    private let session: URLSession
+    private var baseURLString: String
+    private var sessionCookieHeader: String?
+    private var bearerToken: String?
+
+    init() {
+        let config = URLSessionConfiguration.default
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.timeoutIntervalForRequest = 25
+        config.timeoutIntervalForResource = 60
+        self.session = URLSession(configuration: config)
+        self.baseURLString = KeychainStore.read(.baseURL) ?? Self.defaultBaseURL
+        self.sessionCookieHeader = KeychainStore.read(.sessionCookie)
+        self.bearerToken = KeychainStore.read(.bearerToken)
+    }
+
+    var currentBaseURL: String { baseURLString }
+    var hasStoredCredentials: Bool {
+        (sessionCookieHeader?.isEmpty == false) || (bearerToken?.isEmpty == false)
+    }
+
+    func setBaseURL(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !trimmed.isEmpty else { return }
+        baseURLString = trimmed
+        KeychainStore.save(trimmed, for: .baseURL)
+    }
+
+    func setBearerToken(_ token: String) {
+        let clean = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        bearerToken = clean
+        sessionCookieHeader = nil
+        KeychainStore.delete(.sessionCookie)
+        KeychainStore.save(clean, for: .bearerToken)
+    }
+
+    func clearCredentials() {
+        sessionCookieHeader = nil
+        bearerToken = nil
+        KeychainStore.clearAuth()
+    }
+
+    private func originHeader() -> String? {
+        guard let u = URL(string: baseURLString), let scheme = u.scheme, let host = u.host else {
+            return nil
+        }
+        if let port = u.port {
+            return "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
+    }
+
+    private func makeURL(path: String, query: [URLQueryItem] = []) throws -> URL {
+        guard var comps = URLComponents(string: baseURLString + path) else {
+            throw MemtwigAPIError.invalidURL
+        }
+        if !query.isEmpty {
+            comps.queryItems = query
+        }
+        guard let url = comps.url else {
+            throw MemtwigAPIError.invalidURL
+        }
+        return url
+    }
+
+    private func performRaw(
+        method: String,
+        path: String,
+        query: [URLQueryItem] = [],
+        body: Data? = nil,
+        captureCookie: Bool = false
+    ) async throws -> Data {
+        let url = try makeURL(path: path, query: query)
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let origin = originHeader() {
+            req.setValue(origin, forHTTPHeaderField: "Origin")
+        }
+        if let bearerToken, !bearerToken.isEmpty {
+            req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        } else if let sessionCookieHeader, !sessionCookieHeader.isEmpty {
+            req.setValue(sessionCookieHeader, forHTTPHeaderField: "Cookie")
+        }
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+        }
+
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw MemtwigAPIError.networkError(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw MemtwigAPIError.networkError("Risposta HTTP non valida.")
+        }
+
+        if captureCookie, let fields = http.allHeaderFields as? [String: String] {
+            let cookies = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
+            if let sessionCookie = cookies.first(where: { $0.name.contains("memtwig_session") }) {
+                let header = "\(sessionCookie.name)=\(sessionCookie.value)"
+                self.sessionCookieHeader = header
+                self.bearerToken = nil
+                KeychainStore.delete(.bearerToken)
+                KeychainStore.save(header, for: .sessionCookie)
+            }
+        }
+
+        if http.statusCode == 401 {
+            throw MemtwigAPIError.unauthorized
+        }
+
+        guard (200 ..< 300).contains(http.statusCode) else {
+            let errBody = try? JSONDecoder().decode(APIErrorBody.self, from: data)
+            throw MemtwigAPIError.serverError(
+                status: http.statusCode,
+                code: errBody?.error ?? "http_\(http.statusCode)",
+                message: errBody?.message
+            )
+        }
+
+        return data
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw MemtwigAPIError.decodingError(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Auth
+
+    func fetchAuthConfig() async throws -> AuthConfigResponse {
+        let data = try await performRaw(method: "GET", path: "/api/v1/auth/config")
+        return try decode(AuthConfigResponse.self, from: data)
+    }
+
+    func requestMagicLink(email: String, inviteCode: String?) async throws {
+        var payload: [String: String] = ["email": email.trimmingCharacters(in: .whitespacesAndNewlines)]
+        if let code = inviteCode?.trimmingCharacters(in: .whitespacesAndNewlines), !code.isEmpty {
+            payload["invite_code"] = code
+        }
+        let body = try JSONEncoder().encode(payload)
+        _ = try await performRaw(method: "POST", path: "/api/v1/auth/magic-link/request", body: body)
+    }
+
+    func verifyMagicLink(tokenOrURL: String) async throws {
+        let token = Self.extractMagicToken(from: tokenOrURL)
+        let body = try JSONEncoder().encode(["token": token])
+        _ = try await performRaw(
+            method: "POST",
+            path: "/api/v1/auth/magic-link/verify",
+            body: body,
+            captureCookie: true
+        )
+    }
+
+    func fetchMe() async throws -> AuthMeResponse {
+        let data = try await performRaw(method: "GET", path: "/api/v1/auth/me")
+        return try decode(AuthMeResponse.self, from: data)
+    }
+
+    func logout() async {
+        _ = try? await performRaw(method: "POST", path: "/api/v1/auth/logout")
+        clearCredentials()
+    }
+
+    nonisolated static func extractMagicToken(from raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let comps = URLComponents(string: trimmed),
+           let token = comps.queryItems?.first(where: { $0.name == "token" })?.value,
+           !token.isEmpty
+        {
+            return token
+        }
+        return trimmed
+    }
+
+    // MARK: - Notes
+
+    func listNotes() async throws -> NotesListResponse {
+        let data = try await performRaw(method: "GET", path: "/api/v1/notes")
+        return try decode(NotesListResponse.self, from: data)
+    }
+
+    func fetchNote(path: String) async throws -> NoteDetail {
+        let data = try await performRaw(
+            method: "GET",
+            path: "/api/v1/note",
+            query: [URLQueryItem(name: "path", value: path)]
+        )
+        return try decode(NoteDetail.self, from: data)
+    }
+
+    func saveNote(path: String, content: String) async throws -> NoteDetail {
+        struct PutReq: Encodable {
+            let path: String
+            let content: String
+        }
+        let body = try JSONEncoder().encode(PutReq(path: path, content: content))
+        let data = try await performRaw(method: "PUT", path: "/api/v1/note", body: body)
+        return try decode(NoteDetail.self, from: data)
+    }
+
+    func deleteNote(path: String) async throws {
+        _ = try await performRaw(
+            method: "DELETE",
+            path: "/api/v1/note",
+            query: [URLQueryItem(name: "path", value: path)]
+        )
+    }
+
+    // MARK: - Search
+
+    func search(query: String, limit: Int = 25) async throws -> SearchResponse {
+        let data = try await performRaw(
+            method: "GET",
+            path: "/api/v1/search",
+            query: [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "n", value: String(limit)),
+            ]
+        )
+        return try decode(SearchResponse.self, from: data)
+    }
+
+    // MARK: - Episodes
+
+    func fetchEpisodes(scope: String = "default", budget: Int = 30) async throws -> EpisodesTimelineResponse {
+        let data = try await performRaw(
+            method: "GET",
+            path: "/api/v1/episodes",
+            query: [
+                URLQueryItem(name: "scope", value: scope),
+                URLQueryItem(name: "budget", value: String(budget)),
+            ]
+        )
+        return try decode(EpisodesTimelineResponse.self, from: data)
+    }
+
+    func addEpisode(scope: String = "default", date: String, text: String) async throws {
+        struct AddReq: Encodable {
+            let scope: String
+            let date: String
+            let text: String
+        }
+        let body = try JSONEncoder().encode(AddReq(scope: scope, date: date, text: text))
+        _ = try await performRaw(method: "POST", path: "/api/v1/episodes", body: body)
+    }
+
+    func zoomEpisode(scope: String = "default", start: Int, end: Int) async throws -> EpisodeZoomResponse {
+        let data = try await performRaw(
+            method: "GET",
+            path: "/api/v1/episodes/zoom",
+            query: [
+                URLQueryItem(name: "scope", value: scope),
+                URLQueryItem(name: "start", value: String(start)),
+                URLQueryItem(name: "end", value: String(end)),
+            ]
+        )
+        return try decode(EpisodeZoomResponse.self, from: data)
+    }
+
+    func forgetEpisode(scope: String = "default", idx: Int) async throws {
+        struct ForgetReq: Encodable {
+            let scope: String
+            let idx: Int
+        }
+        let body = try JSONEncoder().encode(ForgetReq(scope: scope, idx: idx))
+        _ = try await performRaw(method: "POST", path: "/api/v1/episodes/forget", body: body)
+    }
+
+    // MARK: - Curator
+
+    func fetchCuratorRuns(limit: Int = 20) async throws -> CuratorRunsResponse {
+        let data = try await performRaw(
+            method: "GET",
+            path: "/api/v1/curator/runs",
+            query: [URLQueryItem(name: "limit", value: String(limit))]
+        )
+        return try decode(CuratorRunsResponse.self, from: data)
+    }
+
+    func triggerCuratorRun() async throws {
+        _ = try await performRaw(method: "POST", path: "/api/v1/curator/run")
+    }
+
+    func revertLatestCuratorRun() async throws {
+        _ = try await performRaw(method: "POST", path: "/api/v1/curator/revert")
+    }
+}
