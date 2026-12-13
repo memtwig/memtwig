@@ -3,17 +3,26 @@ import SwiftUI
 @main
 struct MemtwigApp: App {
     @State private var store = AppStore()
+    @State private var meetingRecorder = MeetingRecorder()
+    @State private var showingMeetingFromDeepLink = false
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(store)
-                .task {
-                    await store.bootstrap()
+            RootView(
+                meetingRecorder: meetingRecorder,
+                showingMeetingFromDeepLink: $showingMeetingFromDeepLink
+            )
+            .environment(store)
+            .task {
+                await store.bootstrap()
+            }
+            .onOpenURL { url in
+                if url.scheme == "memtwig", url.host == "meeting" {
+                    showingMeetingFromDeepLink = true
+                    return
                 }
-                .onOpenURL { url in
-                    Task { await store.handleIncomingURL(url) }
-                }
+                Task { await store.handleIncomingURL(url) }
+            }
         }
     }
 }
@@ -21,6 +30,8 @@ struct MemtwigApp: App {
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("didOnboard") private var didOnboard = false
+    let meetingRecorder: MeetingRecorder
+    @Binding var showingMeetingFromDeepLink: Bool
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -43,7 +54,10 @@ struct RootView: View {
                     }
 
                 case .signedIn:
-                    MainTabView()
+                    MainTabView(
+                        meetingRecorder: meetingRecorder,
+                        showingMeetingFromDeepLink: $showingMeetingFromDeepLink
+                    )
                 }
             }
 
@@ -65,10 +79,14 @@ enum AppTab: Hashable {
 
 struct MainTabView: View {
     @Environment(AppStore.self) private var store
+    let meetingRecorder: MeetingRecorder
+    @Binding var showingMeetingFromDeepLink: Bool
+
     @State private var selectedTab: AppTab = .notes
     @State private var showingProfile = false
     @State private var showingCapture = false
     @State private var showingVoiceNote = false
+    @State private var showingMeeting = false
     @State private var showingAddEpisode = false
     @State private var pendingCreatedNotePath: String?
 
@@ -78,8 +96,10 @@ struct MainTabView: View {
                 NotesHomeView(
                     showingProfile: $showingProfile,
                     pendingOpenPath: $pendingCreatedNotePath,
+                    meetingRecorder: meetingRecorder,
                     onNewNote: { showingCapture = true },
-                    onVoiceNote: { showingVoiceNote = true }
+                    onVoiceNote: { showingVoiceNote = true },
+                    onStartMeeting: { showingMeeting = true }
                 )
             }
             Tab("Episodes", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90", value: AppTab.episodes) {
@@ -111,8 +131,20 @@ struct MainTabView: View {
                 pendingCreatedNotePath = createdPath
             }
         }
+        .sheet(isPresented: $showingMeeting) {
+            MeetingSheet(recorder: meetingRecorder) { createdPath in
+                selectedTab = .notes
+                pendingCreatedNotePath = createdPath
+            }
+        }
         .sheet(isPresented: $showingAddEpisode) {
             AddEpisodeSheet(scope: store.episodeScope)
+        }
+        .onChange(of: showingMeetingFromDeepLink) { _, open in
+            if open {
+                showingMeetingFromDeepLink = false
+                showingMeeting = true
+            }
         }
     }
 }

@@ -1,0 +1,1013 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Memtwig for iOS · Meeting Mode mockups</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%231B2636'/%3E%3Cpath d='M15 44.5V28C15 23 18.8 19.5 23.5 19.5C28.2 19.5 32 23 32 28V44.5' stroke='%23F6F3EC' stroke-width='5.2' stroke-linecap='round' fill='none'/%3E%3Cpath d='M32 28C32 23 35.8 19.5 40.5 19.5C45.2 19.5 49 23 49 28V35' stroke='%23F6F3EC' stroke-width='5.2' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='49' cy='43.8' r='4.2' fill='%23E8A962'/%3E%3C/svg%3E">
+<style>
+/* ═════════════ Tokens: same as voice-mockups.html (Tokens.swift · UX-AUDIT.md §2) ═════════════ */
+:root{
+  --sf:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Inter","Segoe UI",system-ui,sans-serif;
+  --rd:"SF Pro Rounded",ui-rounded,"Nunito",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+  --cta:#E8A962; --cta-ink:#1B2636;
+  --ease-spring:cubic-bezier(.32,1.25,.42,1);
+}
+html[data-theme="light"]{
+  color-scheme:light;
+  --page:#EEEAE1; --page-ink:#1B2636; --page-ink2:#5A6270; --page-card:rgba(255,255,255,.62); --page-line:rgba(27,38,54,.08); --page-accent:#8F5212;
+  --canvas:#F6F3EC; --paper:#FBF9F5; --surface:#FFFFFF;
+  --ink:#1B2636; --ink2:#5A6270; --ink3:#646A74; --sep:rgba(27,38,54,.08); --pill:rgba(27,38,54,.055);
+  --amber-ink:#8F5212; --amber-soft:rgba(232,169,98,.22); --rem:#A8342A; --rec:#C9472F;
+  --soft:0 1px 1px rgba(27,38,54,.025),0 10px 28px -16px rgba(27,38,54,.16);
+  --g-bg:rgba(251,249,245,.70); --g-strong:rgba(253,252,249,.92); --g-hi:rgba(255,255,255,.95); --g-lo:rgba(27,38,54,.05); --g-stroke:rgba(27,38,54,.06);
+  --g-shadow:0 14px 34px -10px rgba(27,38,54,.18),0 2px 6px rgba(27,38,54,.05); --g-sel:rgba(27,38,54,.065); --g-ring:#FAF8F3;
+  --vs-bg:rgba(250,248,243,.86); --vs-ring:#F7F4EE;
+  --la-bg:rgba(250,248,243,.74);
+  --dim:rgba(27,38,54,.16); --dim-lg:rgba(27,38,54,.26);
+  --wave-a:#E8A962; --wave-b:#1B2636; --wave-b-op:.13;
+  --wall-dim:0;
+}
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --page:#07090C; --page-ink:#F3EFE7; --page-ink2:#A3A09A; --page-card:rgba(23,28,36,.66); --page-line:rgba(243,239,231,.08); --page-accent:#E8A962;
+  --canvas:#0D1015; --paper:#0F1318; --surface:#171C24;
+  --ink:#F3EFE7; --ink2:#A3A09A; --ink3:#93908A; --sep:rgba(243,239,231,.08); --pill:rgba(243,239,231,.075);
+  --amber-ink:#E8A962; --amber-soft:rgba(232,169,98,.16); --rem:#F39A8C; --rec:#F07A63;
+  --soft:none;
+  --g-bg:rgba(36,41,50,.70); --g-strong:rgba(32,37,46,.92); --g-hi:rgba(255,255,255,.16); --g-lo:rgba(0,0,0,.25); --g-stroke:rgba(255,255,255,.08);
+  --g-shadow:0 14px 34px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3); --g-sel:rgba(255,255,255,.10); --g-ring:#2A303A;
+  --vs-bg:rgba(26,31,40,.86); --vs-ring:#1C2129;
+  --la-bg:rgba(26,31,40,.66);
+  --dim:rgba(0,0,0,.34); --dim-lg:rgba(0,0,0,.52);
+  --wave-a:#E8A962; --wave-b:#9DB4D8; --wave-b-op:.20;
+  --wall-dim:.3;
+}
+
+/* ═════════════ Page chrome (same as voice-mockups.html) ═════════════ */
+*{box-sizing:border-box;margin:0;padding:0}
+html{background:var(--page);transition:background .35s ease}
+body{font-family:var(--sf);color:var(--page-ink);-webkit-font-smoothing:antialiased;line-height:1.45;min-height:100vh;
+  background:radial-gradient(55% 38% at 88% -6%,rgba(232,169,98,.18),transparent 70%),radial-gradient(45% 36% at 0% 100%,rgba(62,154,133,.08),transparent 70%),var(--page);background-attachment:fixed}
+a{color:inherit}
+button{font:inherit;color:inherit}
+.wrap{max-width:1440px;margin:0 auto;padding:0 clamp(16px,4vw,48px)}
+header.site{position:sticky;top:0;z-index:50;backdrop-filter:blur(22px) saturate(170%);-webkit-backdrop-filter:blur(22px) saturate(170%);
+  background:color-mix(in srgb,var(--page) 74%,transparent);border-bottom:.5px solid var(--page-line)}
+.site-in{display:flex;align-items:center;gap:14px;min-height:66px;flex-wrap:wrap;padding-block:10px}
+.brand{display:flex;align-items:center;gap:11px;margin-right:auto;min-width:0}
+.brand svg{width:36px;height:36px;flex:none;border-radius:11px;box-shadow:0 6px 16px -6px rgba(27,38,54,.5)}
+.brand b{font-family:var(--rd);font-weight:600;font-size:17px;display:block}
+.brand span{font-size:12.5px;color:var(--page-ink2);display:block}
+.jump{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;max-width:100%}
+.jump::-webkit-scrollbar{display:none}
+.jump a{font-family:var(--rd);font-size:13px;font-weight:600;text-decoration:none;padding:8px 13px;border-radius:99px;color:var(--page-ink2);white-space:nowrap;background:var(--page-card)}
+.jump a:hover{color:var(--page-ink)}
+.seg{display:inline-flex;padding:3px;border-radius:99px;background:var(--page-card)}
+.seg button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-family:var(--rd);font-size:13.5px;font-weight:600;padding:8px 15px;border-radius:99px;color:var(--page-ink2);transition:all .25s}
+.seg button svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.seg button[aria-pressed="true"]{background:var(--page-ink);color:var(--page)}
+.seg button:focus-visible,.jump a:focus-visible{outline:2px solid var(--amber-ink);outline-offset:2px}
+.hero{padding:clamp(40px,6vw,84px) 0 10px;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:clamp(24px,4vw,64px);align-items:end}
+.hero h1{font-family:var(--rd);font-weight:600;font-size:clamp(36px,5vw,60px);line-height:1.04;letter-spacing:-.025em;margin:0 0 16px}
+.hero p{color:var(--page-ink2);font-size:clamp(15px,1.4vw,17.5px);max-width:58ch}
+.hero code,.sinfo code,.ecap code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+.rules{display:grid;gap:10px}
+.rule{display:flex;gap:14px;align-items:flex-start;padding:15px 18px;border-radius:22px;background:var(--page-card)}
+.rule i{font-style:normal;font-family:var(--rd);font-size:13px;font-weight:600;color:var(--page-accent);padding-top:1px;min-width:18px}
+.rule b{font-family:var(--rd);font-weight:600;font-size:15px;display:block}
+.rule span{font-size:13.5px;color:var(--page-ink2)}
+.screens{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr));gap:clamp(48px,5vw,72px) clamp(20px,3vw,40px);padding:44px 0 72px}
+.shot{display:flex;flex-direction:column;align-items:center;gap:24px;scroll-margin-top:96px;min-width:0}
+.device-wrap{flex:none}
+.cap{width:min(100%,417px)}
+.cap h2{font-family:var(--rd);font-weight:600;font-size:22px;line-height:1.2;letter-spacing:-.015em;margin:0 0 8px;display:flex;gap:10px;align-items:baseline}
+.cap h2 .n,.sec-h .n{font-size:14px;color:var(--page-accent);font-variant-numeric:tabular-nums}
+.cap p{font-size:14.5px;color:var(--page-ink2)}
+.cap ul,.sinfo ul{list-style:none;margin-top:12px;display:grid;gap:8px}
+.cap li,.sinfo li{font-size:13.5px;padding-left:18px;position:relative;color:var(--page-ink)}
+.cap li::before,.sinfo li::before{content:"";position:absolute;left:2px;top:.55em;width:7px;height:7px;border-radius:50%;background:var(--cta)}
+.cap code{font-family:var(--mono);font-size:.92em;overflow-wrap:anywhere}
+.cap .try{display:inline-flex;align-items:center;gap:6px;margin-top:12px;font-family:var(--rd);font-size:13px;font-weight:600;color:var(--page-accent)}
+.cap .seg{margin-top:14px}
+footer{padding:30px 0 52px;border-top:.5px solid var(--page-line);color:var(--page-ink2);font-size:13px;display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
+@media (max-width:860px){.hero{grid-template-columns:1fr}}
+@media (max-width:600px){header.site{position:static}}
+
+/* Section heads (entry + states) */
+.sec{padding:36px 0 8px;scroll-margin-top:96px}
+.sec-h{display:flex;flex-wrap:wrap;gap:14px 24px;align-items:end;justify-content:space-between;margin-bottom:24px}
+.sec-h h2{font-family:var(--rd);font-weight:600;font-size:clamp(26px,3vw,36px);line-height:1.1;letter-spacing:-.02em;display:flex;gap:12px;align-items:baseline}
+.sec-h p{color:var(--page-ink2);font-size:15px;max-width:64ch;margin-top:8px}
+
+/* ═════════════ Device ═════════════ */
+.device{width:417px;height:876px;zoom:var(--s,1);border-radius:68px;padding:12px;position:relative;
+  background:linear-gradient(145deg,#5b5e64 0%,#2c2e33 18%,#1a1b1f 50%,#2e3035 82%,#55585e 100%);
+  box-shadow:0 0 0 1.5px #0b0c0e inset,0 50px 90px -30px rgba(10,14,20,.5),0 18px 36px -18px rgba(10,14,20,.4)}
+.device::before{content:"";position:absolute;inset:4px;border-radius:64px;border:1.5px solid rgba(255,255,255,.07);pointer-events:none}
+.btn-side{position:absolute;width:4px;border-radius:2px;background:linear-gradient(90deg,#3a3c41,#1d1e22)}
+.scr{width:393px;height:852px;border-radius:56px;overflow:hidden;position:relative;background:var(--canvas);color:var(--ink);font-family:var(--sf);
+  font-size:17px;line-height:1.3;isolation:isolate;transition:background .35s ease,color .35s ease;--ring:var(--surface)}
+svg.ic{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+:where(.scr,.stage,.estage) button{all:unset;cursor:pointer;box-sizing:border-box}
+:is(.scr,.stage,.estage) button:focus-visible,.scr [contenteditable]:focus-visible{outline:2px solid var(--amber-ink);outline-offset:2px}
+.di{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:126px;height:37px;border-radius:20px;background:#000;z-index:60}
+.di.mic::after{content:"";position:absolute;right:14px;top:15px;width:7px;height:7px;border-radius:50%;background:#FF9F0A}
+.sb{position:absolute;top:0;left:0;right:0;height:54px;z-index:55;color:var(--ink);pointer-events:none;transition:opacity .25s}
+.sb .t{position:absolute;left:0;width:150px;top:18px;text-align:center;font-weight:600;font-size:17px;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.sb .r{position:absolute;right:0;width:150px;top:21px;display:flex;gap:6px;justify-content:center;align-items:center}
+.sb .r svg{fill:currentColor}
+.home{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:139px;height:5px;border-radius:3px;background:var(--ink);z-index:70;opacity:.9}
+.edge-top{position:absolute;left:0;right:0;top:0;height:112px;z-index:20;pointer-events:none;
+  background:linear-gradient(var(--bg,var(--canvas)) 0%,color-mix(in srgb,var(--bg,var(--canvas)) 84%,transparent) 52%,transparent)}
+.edge-bot{position:absolute;left:0;right:0;bottom:0;height:200px;z-index:20;pointer-events:none;
+  background:linear-gradient(transparent,color-mix(in srgb,var(--bg,var(--canvas)) 80%,transparent) 50%,var(--bg,var(--canvas)) 82%)}
+
+/* Liquid Glass (controls only) */
+.glass{background:var(--g-bg);-webkit-backdrop-filter:blur(22px) saturate(190%);backdrop-filter:blur(22px) saturate(190%);
+  box-shadow:inset 0 1px .5px var(--g-hi),inset 0 -1px 1px var(--g-lo),0 0 0 .5px var(--g-stroke),var(--g-shadow)}
+.top{position:absolute;top:56px;left:16px;right:16px;height:44px;display:flex;align-items:center;gap:10px;z-index:40}
+.top .sp{flex:1}
+.gbtn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--ink);flex:none;--ring:var(--g-ring)}
+.gbtn svg.ic{width:19px;height:19px;stroke-width:2.2}
+.lang{height:36px;border-radius:18px;padding:3px;display:flex;gap:2px;--ring:var(--g-ring)}
+.lang button{width:38px;height:30px;border-radius:15px;display:grid;place-items:center;font-family:var(--rd);font-size:13.5px;font-weight:600;color:var(--ink2);transition:background .2s,color .2s}
+.lang button[aria-pressed="true"]{background:var(--ink);color:var(--canvas)}
+
+/* Shared bits reused from 0.2.2 / 0.2.3 */
+.cards{display:grid;gap:10px;padding:0 16px}
+.nc{background:var(--surface);border-radius:24px;padding:16px 18px 15px;box-shadow:var(--soft)}
+.nc b{display:flex;align-items:center;gap:7px;font-family:var(--rd);font-size:17.5px;line-height:22px;font-weight:600;letter-spacing:-.005em}
+.nc p{font-size:15px;line-height:20px;color:var(--ink2);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.who{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13.5px;font-weight:500;color:var(--ink2);min-width:0}
+.who em{font-style:normal;font-weight:400;color:var(--ink3)}
+.av{--sz:26px;width:var(--sz);height:var(--sz);flex:none;display:inline-grid;place-items:center;border-radius:32%;color:#fff;
+  font-family:var(--rd);font-weight:600;font-size:calc(var(--sz) * .46);line-height:1;position:relative;
+  box-shadow:0 0 0 2px var(--ring),inset 0 1px 0 rgba(255,255,255,.25)}
+.av.h{border-radius:50%}
+.av svg.ic{width:calc(var(--sz) * .58);height:calc(var(--sz) * .58);stroke-width:2.1;color:#fff}
+.x22{--sz:22px}.x26{--sz:26px}.x30{--sz:30px}
+.a-you{background:linear-gradient(150deg,#34496A,#1B2636)}
+html[data-theme="dark"] .a-you{background:linear-gradient(150deg,#4A6188,#2A3B57)}
+.a-claude{background:linear-gradient(150deg,#E28C68,#C25A38)}
+.a-hermes{background:linear-gradient(150deg,#4FAE97,#247763)}
+.a-curator{background:linear-gradient(150deg,#ECAE66,#C9792A)}
+.stack{display:inline-flex;align-items:center}
+.stack .av + .av{margin-left:calc(var(--sz) * -.32)}
+.pill{height:36px;padding:0 15px;border-radius:18px;display:inline-flex;align-items:center;gap:6px;font-family:var(--rd);font-size:15px;font-weight:600;color:var(--ink2);background:var(--pill);transition:background .25s,color .25s;white-space:nowrap}
+.pill svg.ic{width:15px;height:15px;stroke-width:2}
+.lockp .on{display:none}
+.lockp[aria-pressed="true"]{background:var(--amber-soft);color:var(--amber-ink)}
+.lockp[aria-pressed="true"] .on{display:block}.lockp[aria-pressed="true"] .off{display:none}
+.bigbtn{height:56px;border-radius:28px;display:flex;align-items:center;justify-content:center;gap:9px;font-family:var(--rd);font-size:17.5px;font-weight:600;flex:1;white-space:nowrap}
+.bigbtn.prim{background:var(--cta);color:var(--cta-ink);box-shadow:inset 0 1px .5px rgba(255,255,255,.6),inset 0 -2px 4px rgba(0,0,0,.07),0 12px 26px -14px rgba(10,14,20,.30);transition:transform .2s var(--ease-spring)}
+.bigbtn.prim:active{transform:scale(.97)}
+.bigbtn svg.ic{width:18px;height:18px;stroke-width:2.6}
+.gmic{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;color:var(--ink);flex:none}
+.gmic svg.ic{width:22px;height:22px}
+.sq{width:15px;height:15px;border-radius:4.5px;background:currentColor;flex:none}
+@keyframes rec{50%{opacity:.3}}
+
+/* State helpers: body.paused flips every Live Activity render at once */
+.when-pau{display:none}
+body.paused .when-rec{display:none}
+body.paused .when-pau{display:block}
+
+/* ═════════════ 01 · Live Meeting ═════════════ */
+.mt-head{position:absolute;top:108px;left:0;right:0;padding:0 24px;z-index:30}
+.mt-title{font-family:var(--rd);font-size:28px;line-height:34px;font-weight:600;letter-spacing:-.014em;outline:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:8px;caret-color:var(--cta)}
+.mt-title:focus{text-overflow:clip}
+.mt-status{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:15px;color:var(--ink2)}
+.mt-status b{font-family:var(--rd);font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:.005em}
+.live-dot{width:8px;height:8px;border-radius:50%;background:var(--rec);animation:rec 1.8s ease-in-out infinite;flex:none}
+body.paused .live-dot{animation:none;background:var(--ink3)}
+.mt-status .sp{flex:1}
+.mt-hl{display:inline-flex;align-items:center;gap:5px;font-family:var(--rd);font-weight:600;color:var(--amber-ink);font-variant-numeric:tabular-nums}
+.mt-hl svg.ic{width:15px;height:15px}
+.mt-tx{position:absolute;top:172px;bottom:176px;left:0;right:0;overflow-y:auto;overscroll-behavior:contain;padding:30px 24px 26px;z-index:10;scrollbar-width:none;
+  -webkit-mask-image:linear-gradient(transparent 0,#000 34px,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(transparent 0,#000 34px,#000 calc(100% - 20px),transparent)}
+.mt-tx::-webkit-scrollbar{display:none}
+.seg-row{display:grid;grid-template-columns:48px minmax(0,1fr);padding:9px 12px 10px;margin:0 -12px 2px;border-radius:18px;transition:background .45s ease;cursor:pointer}
+.seg-row time{display:flex;flex-direction:column;gap:5px;font-family:var(--rd);font-size:13px;font-weight:600;color:var(--ink3);font-variant-numeric:tabular-nums;padding-top:4px;transition:color .3s}
+.seg-row time svg.ic{width:13px;height:13px;color:var(--amber-ink);opacity:0;transform:scale(.4);transition:opacity .25s,transform .35s var(--ease-spring)}
+.seg-row p{font-size:17px;line-height:25px;color:var(--ink);text-wrap:pretty}
+.seg-row .vol{color:var(--ink3)}
+.seg-row.hl{background:var(--amber-soft)}
+.seg-row.hl time{color:var(--amber-ink)}
+.seg-row.hl time svg.ic{opacity:1;transform:none}
+.pmark{display:flex;justify-content:center;margin:8px 0 10px}
+.pmark span{font-family:var(--rd);font-size:13px;font-weight:600;color:var(--ink3);padding:5px 12px;border-radius:14px;background:var(--pill);font-variant-numeric:tabular-nums}
+.jl{position:absolute;left:50%;bottom:184px;height:36px;padding:0 14px 0 12px;border-radius:18px;display:inline-flex;align-items:center;gap:6px;font-family:var(--rd);font-size:14.5px;font-weight:600;color:var(--ink);z-index:42;
+  opacity:0;pointer-events:none;transform:translate(-50%,8px);transition:opacity .2s,transform .3s var(--ease-spring)}
+.jl.on{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
+.jl svg.ic{width:15px;height:15px;stroke-width:2.3}
+.mt-wave{position:absolute;left:16px;right:16px;bottom:100px;height:52px;width:361px;z-index:30;display:block}
+.mt-ctrls{position:absolute;left:16px;right:16px;bottom:34px;display:flex;gap:10px;align-items:center;z-index:40}
+.cbtn{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;color:var(--ink);flex:none;transition:transform .2s var(--ease-spring)}
+.cbtn svg.ic{width:21px;height:21px}
+.hlbtn{height:56px;padding:0 19px 0 17px;border-radius:28px;display:inline-flex;align-items:center;gap:8px;font-family:var(--rd);font-size:17px;font-weight:600;color:var(--ink);flex:none;transition:transform .2s var(--ease-spring),color .2s}
+.hlbtn svg.ic{width:19px;height:19px;stroke-width:2.1}
+.hlbtn .b{display:none}
+.hlbtn.done{color:var(--amber-ink)}
+.hlbtn.done .a{display:none}.hlbtn.done .b{display:block}
+.cbtn:active,.hlbtn:active{transform:scale(.93)}
+
+/* ═════════════ Dynamic Island (Live Activity) ═════════════ */
+.island{position:absolute;top:11px;left:50%;width:126px;height:37px;margin-left:-63px;border-radius:19px;background:#000;z-index:60;color:#fff;overflow:hidden;cursor:pointer;
+  transition:width .55s var(--ease-spring),height .55s var(--ease-spring),margin-left .55s var(--ease-spring),border-radius .55s var(--ease-spring);
+  box-shadow:0 0 0 .5px rgba(255,255,255,.04)}
+.island[data-state="compact"]{width:208px;margin-left:-104px}
+.island[data-state="minimal"]{width:160px;margin-left:-97px}
+.island[data-state="expanded"]{width:371px;height:160px;margin-left:-185.5px;border-radius:46px;box-shadow:0 18px 40px -14px rgba(0,0,0,.55)}
+.il{position:absolute;inset:0;opacity:0;pointer-events:none;transition:opacity .18s}
+.island[data-state="compact"] .il-c,.island[data-state="minimal"] .il-m,.island[data-state="expanded"] .il-e{opacity:1;pointer-events:auto;transition:opacity .3s .18s}
+.il-c{display:flex;align-items:center;justify-content:space-between;padding:0 13px 0 15px}
+.il-c b{font-family:var(--rd);font-size:14.5px;font-weight:600;color:var(--cta);font-variant-numeric:tabular-nums;letter-spacing:.01em;transition:color .3s}
+body.paused .il-c b{color:rgba(255,255,255,.55)}
+.il-m{display:flex;align-items:center;padding-left:11px}
+.il-m svg.ic{width:19px;height:19px;color:#FF9F0A;stroke-width:2.2}
+.il-dot{position:absolute;top:11px;left:50%;margin-left:69px;width:37px;height:37px;border-radius:50%;background:#000;z-index:60;display:grid;place-items:center;
+  opacity:0;transform:scale(.3);transition:opacity .25s,transform .5s var(--ease-spring);pointer-events:none}
+.island[data-state="minimal"] + .il-dot{opacity:1;transform:none;transition-delay:.15s}
+.bars{display:inline-flex;gap:2.5px;align-items:center;height:16px}
+.bars i{width:3px;height:16px;border-radius:2px;background:var(--cta);transform:scaleY(.35);animation:bar 1.05s ease-in-out infinite}
+.bars i:nth-child(2){animation-delay:-.35s}.bars i:nth-child(3){animation-delay:-.7s}.bars i:nth-child(4){animation-delay:-.2s}.bars i:nth-child(5){animation-delay:-.55s}
+@keyframes bar{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
+.il-pic{display:none;width:15px!important;height:15px!important;color:var(--cta)}
+body.paused .bars{display:none}
+body.paused .il-pic{display:block}
+.il-e{padding:12px 16px 16px 14px;display:flex;flex-direction:column}
+.ie-top{display:flex;justify-content:space-between;align-items:center;height:40px}
+.ie-mk{width:40px;height:40px;border-radius:12px;box-shadow:0 0 0 .5px rgba(255,255,255,.12)}
+.ie-top b{font-family:var(--rd);font-size:28px;line-height:1;font-weight:600;color:var(--cta);font-variant-numeric:tabular-nums;letter-spacing:-.01em;padding-right:4px;transition:color .3s}
+body.paused .ie-top b{color:rgba(255,255,255,.6)}
+.ie-mid{margin-top:7px;padding-left:2px;min-width:0}
+.ie-mid b{display:block;font-family:var(--rd);font-size:16.5px;line-height:20px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ie-mid span{font-size:13.5px;line-height:18px;color:rgba(255,255,255,.62)}
+.ie-bot{margin-top:auto;display:flex;align-items:center;gap:10px}
+.ie-b{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.15);color:#fff;flex:none;transition:transform .2s var(--ease-spring)}
+.ie-b svg.ic{width:19px;height:19px}
+.ie-b.stop,.la-b.stop{background:var(--cta);color:var(--cta-ink)}
+.ie-b:active,.la-b:active{transform:scale(.9)}
+.mwave{flex:1;min-width:0;height:30px;display:flex;align-items:center;justify-content:flex-end;gap:2.5px;overflow:hidden}
+.mwave i{width:3px;height:100%;border-radius:2px;background:var(--cta);flex:none;transform:scaleY(.08);transition:transform .14s linear}
+.scr[data-isl="expanded"] .sb{opacity:0}
+
+/* ═════════════ Wallpaper, Home Screen, Lock Screen ═════════════ */
+.wall{position:absolute;inset:0;z-index:0;
+  background:
+    radial-gradient(80% 42% at 82% 2%,rgba(157,180,216,.42),transparent 70%),
+    radial-gradient(115% 55% at 18% 106%,rgba(232,169,98,.92),transparent 64%),
+    radial-gradient(70% 38% at 104% 78%,rgba(62,154,133,.38),transparent 70%),
+    linear-gradient(176deg,#1C283B 0%,#2C3B55 36%,#5A5867 66%,#B7834F 100%)}
+.wall::after{content:"";position:absolute;inset:0;background:#000;opacity:var(--wall-dim);transition:opacity .35s}
+.on-wall{color:#fff}
+.on-wall .sb{color:#fff}
+.on-wall .sb .t{width:120px}
+.on-wall .sb .r{width:108px}
+.on-wall .home{background:#fff}
+.clear{background:rgba(255,255,255,.16);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);
+  box-shadow:inset 0 1px .5px rgba(255,255,255,.5),inset 0 -1px 1px rgba(0,0,0,.08),0 0 0 .5px rgba(255,255,255,.14),0 8px 20px -10px rgba(0,0,0,.35)}
+html[data-theme="dark"] .clear{background:rgba(255,255,255,.10);box-shadow:inset 0 1px .5px rgba(255,255,255,.28),0 0 0 .5px rgba(255,255,255,.1),0 8px 20px -10px rgba(0,0,0,.5)}
+.wdg{position:absolute;left:24px;right:24px;top:70px;height:156px;border-radius:24px;padding:16px 18px;display:grid;grid-template-columns:86px minmax(0,1fr);gap:12px;z-index:2}
+.wdg .day{font-family:var(--rd);font-size:15px;font-weight:600;color:#FFB089}
+.wdg .num{font-family:var(--rd);font-size:44px;line-height:1;font-weight:600;margin-top:4px;letter-spacing:-.02em}
+.wdg .ev{display:grid;gap:8px;align-content:start;padding-top:2px}
+.wdg .e{display:grid;grid-template-columns:3px minmax(0,1fr);gap:9px;padding:6px 0}
+.wdg .e i{border-radius:2px;background:#FFB089}
+.wdg .e:nth-child(2) i{background:#8FD3C1}
+.wdg .e b{display:block;font-family:var(--rd);font-size:14.5px;font-weight:600;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wdg .e span{font-size:13px;color:rgba(255,255,255,.72);font-variant-numeric:tabular-nums}
+.wlbl{position:absolute;top:231px;left:0;right:0;text-align:center;font-size:11.5px;font-weight:500;color:rgba(255,255,255,.92);z-index:2}
+.app{position:absolute;width:62px;text-align:center;z-index:2}
+.app i{display:grid;place-items:center;width:62px;height:62px;border-radius:17px;color:#fff;font-style:normal}
+.app i svg.ic{width:30px;height:30px;stroke-width:1.6}
+.app span{display:block;margin:5px -12px 0;font-size:11.5px;font-weight:500;color:rgba(255,255,255,.95);text-shadow:0 1px 3px rgba(0,0,0,.25);white-space:nowrap}
+.app .cal{display:flex;flex-direction:column;align-items:center;line-height:1}
+.app .cal small{font-size:10px;font-weight:600;color:#FFB089;letter-spacing:.02em}
+.app .cal b{font-family:var(--rd);font-size:27px;font-weight:500;margin-top:2px}
+.app i.mt svg{width:62px;height:62px}
+.hsearch{position:absolute;left:50%;transform:translateX(-50%);bottom:122px;height:30px;padding:0 13px 0 11px;border-radius:15px;display:flex;gap:5px;align-items:center;font-size:13px;font-weight:600;color:#fff;z-index:2}
+.hsearch svg.ic{width:13px;height:13px;stroke-width:2.4}
+.dock{position:absolute;left:12px;right:12px;bottom:12px;height:94px;border-radius:38px;z-index:2}
+.dock .app{top:16px}
+.lk-ic{position:absolute;top:58px;left:50%;margin-left:-8px;width:16px;height:16px;color:#fff;z-index:2}
+.lk-date{position:absolute;top:82px;left:0;right:0;text-align:center;color:rgba(255,255,255,.9);font-family:var(--rd);font-size:19px;font-weight:600;z-index:2}
+.lk-clock{position:absolute;top:104px;left:0;right:0;text-align:center;color:rgba(255,255,255,.86);font-family:var(--rd);font-size:106px;line-height:1;font-weight:600;letter-spacing:-.025em;font-variant-numeric:tabular-nums;z-index:2;
+  text-shadow:0 1px 0 rgba(255,255,255,.28),0 10px 34px rgba(0,0,0,.2)}
+.lk-b{position:absolute;bottom:44px;width:50px;height:50px;border-radius:50%;display:grid;place-items:center;color:#fff;z-index:2}
+.lk-b svg.ic{width:21px;height:21px}
+.scr.lock .sb .t{visibility:hidden}
+
+/* Lock Screen Live Activity banner (Liquid Glass) */
+.la{position:absolute;left:16px;right:16px;bottom:118px;height:160px;border-radius:28px;padding:14px 14px 14px 14px;display:flex;flex-direction:column;color:var(--ink);z-index:5;
+  background:var(--la-bg);-webkit-backdrop-filter:blur(26px) saturate(180%);backdrop-filter:blur(26px) saturate(180%);
+  box-shadow:inset 0 1px .5px var(--g-hi),inset 0 -1px 1px var(--g-lo),0 0 0 .5px var(--g-stroke),0 20px 44px -20px rgba(0,0,0,.45)}
+.la-top{display:flex;align-items:center;gap:11px;height:40px}
+.la-mk{width:40px;height:40px;border-radius:11px;flex:none;box-shadow:0 4px 10px -4px rgba(10,14,20,.4)}
+.la-t{flex:1;min-width:0}
+.la-t b{display:block;font-family:var(--rd);font-size:16px;line-height:20px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.la-t span{display:block;font-size:13px;line-height:17px;color:var(--ink2);white-space:nowrap}
+.la-time{font-family:var(--rd);font-size:28px;line-height:1;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.01em;padding-right:2px;transition:color .3s}
+body.paused .la-time{color:var(--ink3)}
+.la-q{margin-top:8px;font-size:14.5px;line-height:19px;color:var(--ink2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:38px}
+.la-bot{margin-top:auto;display:flex;align-items:center;gap:8px}
+.la .mwave{height:24px}
+.la-b{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--g-sel);color:var(--ink);flex:none;transition:transform .2s var(--ease-spring),color .2s}
+.la-b svg.ic{width:17px;height:17px;stroke-width:2}
+.la-b .sq,.ie-b .sq{width:13px;height:13px;border-radius:4px}
+.la-b .b{display:none}
+.la-b.done{color:var(--amber-ink)}
+.la-b.done .a{display:none}.la-b.done .b{display:block}
+
+/* ═════════════ 04 · Post-Meeting Review ═════════════ */
+.rvm{position:absolute;inset:0;background:var(--paper);--bg:var(--paper);--ring:var(--paper)}
+.rvm-body{position:absolute;top:104px;left:0;right:0;bottom:184px;overflow-y:auto;overscroll-behavior:contain;padding:4px 24px 40px;scrollbar-width:none;z-index:10;
+  -webkit-mask-image:linear-gradient(#000 calc(100% - 56px),transparent);mask-image:linear-gradient(#000 calc(100% - 56px),transparent)}
+.rvm-body::-webkit-scrollbar{display:none}
+.rv-title-row{display:flex;align-items:baseline;gap:8px}
+.rv-title{font-family:var(--rd);font-size:28px;line-height:34px;font-weight:600;letter-spacing:-.014em;outline:none;min-width:0;border-radius:8px;caret-color:var(--cta)}
+.rv-title-row .lk{display:none;width:16px;height:16px;color:var(--amber-ink)}
+.priv .rv-title-row .lk{display:block}
+.sugg{margin-top:10px;height:32px;padding:0 13px 0 10px;border-radius:16px;display:inline-flex;align-items:center;gap:6px;font-family:var(--rd);font-size:14.5px;font-weight:600;background:var(--amber-soft);color:var(--amber-ink);transition:opacity .25s,transform .25s}
+.sugg svg.ic{width:15px;height:15px;stroke-width:2}
+.sugg.gone{display:none}
+.rv-meta{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--ink3);margin-top:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rv-meta svg.ic{width:14px;height:14px;stroke-width:2}
+.rlbl{display:flex;align-items:center;gap:6px;font-family:var(--rd);font-size:15px;font-weight:600;color:var(--ink2);margin:26px 0 10px}
+.rlbl svg.ic{width:15px;height:15px;color:var(--amber-ink)}
+.hcards{display:grid;gap:10px;margin:0 -8px}
+.hcard{background:var(--surface);border-radius:22px;padding:13px 16px 14px;box-shadow:var(--soft)}
+.hcard time{display:flex;align-items:center;gap:5px;font-family:var(--rd);font-size:13px;font-weight:600;color:var(--amber-ink);font-variant-numeric:tabular-nums}
+.hcard time svg.ic{width:12px;height:12px}
+.hcard p{font-size:16px;line-height:22px;margin-top:4px;color:var(--ink);text-wrap:pretty}
+.rvm .seg-row{cursor:default}
+.more{margin-top:6px;font-family:var(--rd);font-size:15px;font-weight:600;color:var(--amber-ink);display:inline-flex;align-items:center;gap:4px;padding:6px 0}
+.more svg.ic{width:14px;height:14px;stroke-width:2.4}
+.rvm-foot{position:absolute;left:0;right:0;bottom:0;padding:12px 16px 30px;display:grid;gap:12px;z-index:30}
+.dest{display:flex;align-items:center;gap:8px;padding:0 4px}
+.dest .sp{flex:1}
+.dest .pill .chev{width:12px;height:12px;stroke-width:2.6;opacity:.7}
+.dest-p{color:var(--ink)}
+.cur{display:flex;align-items:center;gap:9px;padding:0 6px;font-size:14px;line-height:19px;color:var(--ink2);min-height:22px}
+.cur .av{--ring:var(--paper)}
+.cur .lki{display:none;width:15px;height:15px;color:var(--amber-ink);margin:0 4px 0 3px}
+.priv .cur .av{display:none}.priv .cur .lki{display:block}
+.cta-row{display:flex;gap:10px;align-items:center}
+
+/* ═════════════ Entry tiles ═════════════ */
+.etiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:24px}
+.etile{border-radius:32px;background:var(--page-card);padding:12px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.estage{position:relative;border-radius:24px;overflow:hidden;display:flex;justify-content:center;background:var(--canvas);transition:background .35s}
+.estage-in{position:relative;width:393px;height:340px;zoom:var(--s,1);flex:none;color:var(--ink);font-family:var(--sf);font-size:17px;line-height:1.3;--ring:var(--surface)}
+.ecap{padding:2px 10px 8px}
+.ecap h3,.sinfo h3{font-family:var(--rd);font-weight:600;font-size:18px;line-height:1.25;letter-spacing:-.01em}
+.ecap p{font-size:14px;color:var(--page-ink2);margin-top:4px}
+.fabs{position:absolute;right:20px;display:flex;flex-direction:column;align-items:center;gap:12px;z-index:47}
+.fab-mic{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;color:var(--ink)}
+.fab-mic svg.ic{width:21px;height:21px;stroke-width:1.9}
+.fab-mic.pressed{transform:scale(1.1);box-shadow:inset 0 1px .5px var(--g-hi),0 0 0 .5px var(--g-stroke),0 0 0 6px var(--amber-soft),var(--g-shadow)}
+.fab{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:var(--cta);color:var(--cta-ink);
+  box-shadow:inset 0 1px .5px rgba(255,255,255,.6),inset 0 -2px 3px rgba(0,0,0,.08),0 10px 22px -8px rgba(10,14,20,.32)}
+.fab svg.ic{width:24px;height:24px;stroke-width:2.4}
+.cmenu{position:absolute;right:20px;width:228px;border-radius:26px;padding:6px;z-index:48;background:var(--g-strong);transform-origin:100% 100%}
+.cmenu .row{display:flex;align-items:center;justify-content:space-between;width:100%;height:46px;padding:0 14px;border-radius:20px;font-size:17px;color:var(--ink)}
+.cmenu .row.sel{background:var(--g-sel)}
+.cmenu .row svg.ic{width:20px;height:20px}
+.cmenu .sep{height:.5px;background:var(--sep);margin:2px 14px}
+.scrim{position:absolute;inset:0;background:var(--dim);z-index:46}
+.vsheet{position:absolute;z-index:52;overflow:hidden;--ring:var(--vs-ring);display:flex;flex-direction:column;left:8px;right:8px;border-radius:40px;background:var(--vs-bg);
+  -webkit-backdrop-filter:blur(30px) saturate(180%);backdrop-filter:blur(30px) saturate(180%);
+  box-shadow:inset 0 1px .5px var(--g-hi),0 0 0 .5px var(--g-stroke),0 24px 60px -20px rgba(10,14,20,.45)}
+.grab{width:36px;height:5px;border-radius:3px;background:var(--ink3);opacity:.4;margin:7px auto 0;flex:none}
+.vtop{display:flex;align-items:center;justify-content:space-between;padding:8px 14px 0;height:52px;flex:none}
+.timer{display:inline-flex;align-items:center;gap:8px;font-family:var(--rd);font-size:16px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.timer i{width:8px;height:8px;border-radius:50%;background:var(--cta)}
+.tx{font-family:var(--rd);font-size:25px;line-height:33px;font-weight:500;letter-spacing:-.012em;color:var(--ink);padding:14px 28px 0;text-wrap:pretty}
+.tx .vol{color:var(--ink3)}
+.grow{align-self:center;margin-top:18px;height:42px;padding:0 17px 0 14px;border-radius:21px;display:inline-flex;align-items:center;gap:8px;font-family:var(--rd);font-size:15.5px;font-weight:600;color:var(--ink)}
+.grow svg.ic{width:19px;height:19px}
+.ewave{display:block;width:100%;height:70px;margin-top:10px}
+
+/* ═════════════ Live Activity states (specimens) ═════════════ */
+.sgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,500px),1fr));gap:24px}
+.stile{border-radius:32px;background:var(--page-card);padding:12px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.stage{position:relative;border-radius:24px;overflow:hidden;display:flex;justify-content:center;isolation:isolate}
+.stage-in{position:relative;width:393px;height:var(--h,96px);zoom:var(--s,1);flex:none;color:#fff;font-family:var(--sf);line-height:1.3}
+.stage .la{bottom:auto;top:22px}
+.stage .island{cursor:default}
+.sinfo{padding:2px 10px 10px}
+.sinfo h3{display:flex;align-items:baseline;gap:10px}
+.sinfo h3 small{font-family:var(--sf);font-size:13px;font-weight:500;color:var(--page-ink2)}
+.sinfo ul{margin-top:10px}
+
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<!-- Icon sprite: SF-Symbols-style approximations (24×24) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="mark" viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="#1B2636"/><path d="M15 44.5V28C15 23 18.8 19.5 23.5 19.5C28.2 19.5 32 23 32 28V44.5" stroke="#F6F3EC" stroke-width="5.2" stroke-linecap="round" fill="none"/><path d="M32 28C32 23 35.8 19.5 40.5 19.5C45.2 19.5 49 23 49 28V35" stroke="#F6F3EC" stroke-width="5.2" stroke-linecap="round" fill="none"/><circle cx="49" cy="43.8" r="4.2" fill="#E8A962"/></symbol>
+    <symbol id="mark-clear" viewBox="0 0 64 64"><path d="M15 44.5V28C15 23 18.8 19.5 23.5 19.5C28.2 19.5 32 23 32 28V44.5" stroke="#fff" stroke-width="4.6" stroke-linecap="round" fill="none"/><path d="M32 28C32 23 35.8 19.5 40.5 19.5C45.2 19.5 49 23 49 28V35" stroke="#fff" stroke-width="4.6" stroke-linecap="round" fill="none"/><circle cx="49" cy="43.8" r="4" fill="#E8A962"/></symbol>
+    <symbol id="i-chev-d" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-arrow-d" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.2"/></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7.5 3.8h9a1.5 1.5 0 0 1 1.5 1.5v15l-6-3.9-6 3.9v-15a1.5 1.5 0 0 1 1.5-1.5z"/></symbol>
+    <symbol id="i-bookmark-f" viewBox="0 0 24 24"><path d="M7.5 3.8h9a1.5 1.5 0 0 1 1.5 1.5v15l-6-3.9-6 3.9v-15a1.5 1.5 0 0 1 1.5-1.5z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.2" y="4.8" width="4.2" height="14.4" rx="1.5" fill="currentColor" stroke="none"/><rect x="13.6" y="4.8" width="4.2" height="14.4" rx="1.5" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.6v12.8a1.1 1.1 0 0 0 1.7.93l10-6.4a1.1 1.1 0 0 0 0-1.86l-10-6.4A1.1 1.1 0 0 0 8 5.6z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.8 11a6.2 6.2 0 0 0 12.4 0M12 17.2V21"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.3 19.2c.6-3.3 2.9-5.2 5.7-5.2s5.1 1.9 5.7 5.2"/><circle cx="16.8" cy="9.2" r="2.6"/><path d="M16.4 14.1c2.4.1 4 1.8 4.4 4.6"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.8a2 2 0 0 1 1.5.7l1.4 1.8h6.3a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="3" fill="currentColor"/><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5"/></symbol>
+    <symbol id="i-lock-open" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="3"/><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.3-1.5"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5 13.9 10.1 20.5 12 13.9 13.9 12 20.5 10.1 13.9 3.5 12 10.1 10.1z"/></symbol>
+    <symbol id="i-wand" viewBox="0 0 24 24"><path d="M5 19.5 15 9.5"/><path d="M14.5 3.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z" fill="currentColor"/><path d="M19.5 11l.5 1.1 1.1.5-1.1.5-.5 1.1-.5-1.1-1.1-.5 1.1-.5z" fill="currentColor"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.2"/><path d="M12 13.5V9.6M9.8 2.8h4.4M18.2 6.6l1.2-1.2"/></symbol>
+    <symbol id="i-flash" viewBox="0 0 24 24"><path d="M8.3 3.2h7.4v3.6l-1.9 3.1v9.6a1.3 1.3 0 0 1-1.3 1.3h-1a1.3 1.3 0 0 1-1.3-1.3V9.9L8.3 6.8z"/><path d="M12 13v2.6"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l1.8-2.5h6.4L17 8h3a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.2" r="3.4"/></symbol>
+    <symbol id="i-photos" viewBox="0 0 24 24"><circle cx="12" cy="7.4" r="3.2"/><circle cx="16.4" cy="10.6" r="3.2"/><circle cx="14.7" cy="15.8" r="3.2"/><circle cx="9.3" cy="15.8" r="3.2"/><circle cx="7.6" cy="10.6" r="3.2"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3.5" y="6" width="17" height="12.5" rx="2.5"/><path d="m4.2 7.3 7.8 6 7.8-6"/></symbol>
+    <symbol id="i-maps" viewBox="0 0 24 24"><path d="M9 4.6 3.6 6.6v13l5.4-2 6 2 5.4-2v-13l-5.4 2z"/><path d="M9 4.6v13M15 6.6v13"/></symbol>
+    <symbol id="i-weather" viewBox="0 0 24 24"><path d="M9.5 5.2V3.6M5.1 7 4 5.9M14 7l1.1-1.1"/><path d="M6.4 11.2a3.6 3.6 0 0 1 6.6-2"/><path d="M16.2 19.5H8.2a3.4 3.4 0 1 1 .9-6.7 4.5 4.5 0 0 1 8.6 1.4 2.7 2.7 0 0 1-1.5 5.3z"/></symbol>
+    <symbol id="i-clock2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.4V12l3.2 1.9"/></symbol>
+    <symbol id="i-notes" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2.6"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9.2 17.6V6.4l10-2.1v11"/><circle cx="7" cy="17.6" r="2.3"/><circle cx="17" cy="15.4" r="2.3"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.6"/><circle cx="12" cy="12" r="6.4"/><path d="M12 2.8v2.8M12 18.4v2.8M2.8 12h2.8M18.4 12h2.8M5.5 5.5l2 2M16.5 16.5l2 2M5.5 18.5l2-2M16.5 7.5l2-2"/></symbol>
+    <symbol id="i-msg" viewBox="0 0 24 24"><path d="M12 4.5c4.7 0 8.5 3 8.5 6.8S16.7 18 12 18c-.9 0-1.8-.1-2.6-.3L5 19.5l1.2-3.4C4.5 14.9 3.5 13.2 3.5 11.3 3.5 7.5 7.3 4.5 12 4.5z"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path d="M6.6 3.5h2.6l1.4 4-2 1.3a10.6 10.6 0 0 0 6.6 6.6l1.3-2 4 1.4v2.6a2 2 0 0 1-2.2 2A16 16 0 0 1 4.6 5.7a2 2 0 0 1 2-2.2z"/></symbol>
+    <symbol id="i-safari" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="m15.6 8.4-2.3 4.9-4.9 2.3 2.3-4.9z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></symbol>
+  </defs>
+</svg>
+
+<header class="site">
+  <div class="wrap site-in">
+    <div class="brand">
+      <svg viewBox="0 0 64 64"><use href="#mark"/></svg>
+      <div><b>Memtwig for iOS</b><span>Meeting Mode · v0.3 design · on top of 0.2.3 Voice Notes</span></div>
+    </div>
+    <nav class="jump" aria-label="Screens">
+      <a href="#m0">Entry</a><a href="#m1">Live meeting</a><a href="#m2">Dynamic Island</a><a href="#m3">Lock Screen</a><a href="#m4">Review</a><a href="#m5">All states</a>
+    </nav>
+    <div class="seg" role="group" aria-label="Appearance">
+      <button type="button" data-set="light" aria-pressed="true"><svg><use href="#i-sun"/></svg>Light</button>
+      <button type="button" data-set="dark" aria-pressed="false"><svg><use href="#i-moon"/></svg>Dark</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div>
+      <h1>Meetings, kept as words.</h1>
+      <p>Meeting Mode listens for as long as the meeting lasts, on the iPhone, in short on-device segments, with the screen locked. A Live Activity keeps the time and the controls in the Dynamic Island and on the Lock Screen. When it ends, the vault gets a clean transcript in <code>meetings/</code> with the highlighted moments on top. Never the audio.</p>
+    </div>
+    <div class="rules">
+      <div class="rule"><i>01</i><div><b>Nothing new on Home</b><span>Long-press the glass mic and pick Meeting, or let a long voice note become one.</span></div></div>
+      <div class="rule"><i>02</i><div><b>Keeps listening, screen off</b><span>Segmented on-device transcription in the background. Time and controls live in the Island and on the Lock Screen.</span></div></div>
+      <div class="rule"><i>03</i><div><b>Mark, don't type</b><span>One tap on Highlight while people talk. Highlights open the review and sit on top of the saved note.</span></div></div>
+    </div>
+  </section>
+
+  <!-- ═════════════ 00 ENTRY ═════════════ -->
+  <section class="sec" id="m0">
+    <div class="sec-h"><div><h2><span class="n">00</span>Entry</h2><p>No new button, no new tab. Tap on the glass mic still means a quick voice note; a meeting is one long-press away, or a quiet upgrade once you're already talking.</p></div></div>
+    <div class="etiles">
+      <div class="etile">
+        <div class="estage"><div class="estage-in">
+          <div class="cards" style="padding-top:22px">
+            <div class="nc"><b>Weekly review</b><p>Wins, misses and what is next for the iOS app.</p>
+              <div class="who"><span class="stack"><span class="av a-hermes x22">H</span><span class="av h a-you x22">V</span></span>Hermes<em>· 12m</em></div></div>
+            <div class="nc"><b>Episodic memory</b><p>Recent in full, older as short summaries.</p>
+              <div class="who"><span class="stack"><span class="av a-claude x22">C</span><span class="av h a-you x22">V</span></span>Claude<em>· 2h</em></div></div>
+          </div>
+          <div class="scrim"></div>
+          <div class="cmenu glass" style="bottom:150px" role="menu" aria-label="Capture">
+            <div class="row sel" role="menuitem">Meeting<svg class="ic"><use href="#i-people"/></svg></div><div class="sep"></div>
+            <div class="row" role="menuitem">Voice note<svg class="ic"><use href="#i-mic"/></svg></div>
+          </div>
+          <div class="fabs" style="bottom:20px">
+            <span class="fab-mic glass pressed" aria-hidden="true"><svg class="ic"><use href="#i-mic"/></svg></span>
+            <span class="fab" style="opacity:.5" aria-hidden="true"><svg class="ic"><use href="#i-plus"/></svg></span>
+          </div>
+        </div></div>
+        <div class="ecap"><h3>Long-press the mic</h3><p>The glass mic gets the same glass menu as +: Meeting · Voice note. The + menu lists Meeting too. Start meeting is also an App Intent, so the Action button, Control Center and Siri can open it straight into recording.</p></div>
+      </div>
+      <div class="etile">
+        <div class="estage"><div class="estage-in">
+          <div class="cards" style="padding-top:22px">
+            <div class="nc"><b>Weekly review</b><p>Wins, misses and what is next for the iOS app.</p><div class="who"><span class="av a-hermes x22">H</span>Hermes<em>· 12m</em></div></div>
+          </div>
+          <div class="scrim"></div>
+          <div class="vsheet" style="top:20px;bottom:-60px">
+            <div class="grab"></div>
+            <div class="vtop">
+              <span class="gbtn glass" aria-hidden="true"><svg class="ic"><use href="#i-x"/></svg></span>
+              <span class="timer"><i></i>1:04</span>
+              <span class="lang glass" aria-hidden="true"><button type="button" aria-pressed="true" tabindex="-1">EN</button><button type="button" aria-pressed="false" tabindex="-1">IT</button></span>
+            </div>
+            <p class="tx">and the second thing is the onboarding copy, Sara wants it <span class="vol">shorter so maybe</span></p>
+            <button type="button" class="grow glass"><svg class="ic"><use href="#i-people"/></svg>Continue as meeting</button>
+            <svg class="ewave" data-ewave viewBox="0 0 377 70" preserveAspectRatio="none" aria-hidden="true">
+              <path data-w="b" fill="var(--wave-b)" style="fill-opacity:var(--wave-b-op)"/><path data-w="a" fill="var(--wave-a)" fill-opacity=".9"/>
+            </svg>
+          </div>
+        </div></div>
+        <div class="ecap"><h3>Or let it grow</h3><p>After one minute of quick voice a glass capsule offers Continue as meeting. The words so far become the first block, the timer keeps running, the Live Activity starts. No decision before you speak.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="screens">
+
+    <!-- ═════════════ 01 LIVE MEETING ═════════════ -->
+    <article class="shot" id="m1">
+      <div class="device-wrap"><div class="device">
+        <div class="scr" data-mic data-live>
+          <div class="edge-top"></div>
+          <div class="top">
+            <button type="button" class="gbtn glass" data-min aria-label="Minimise, keep recording"><svg class="ic"><use href="#i-chev-d"/></svg></button>
+            <span class="sp"></span>
+            <div class="lang glass" role="group" aria-label="Transcription language">
+              <button type="button" data-lang="en" aria-pressed="true">EN</button>
+              <button type="button" data-lang="it" aria-pressed="false">IT</button>
+            </div>
+          </div>
+          <div class="mt-head">
+            <h1 class="mt-title" contenteditable="true" spellcheck="false" data-live-title aria-label="Meeting title">Meeting · Sun 12:15</h1>
+            <div class="mt-status">
+              <i class="live-dot" aria-hidden="true"></i><b data-clock>14:22</b><span data-word>Recording</span>
+              <span class="sp"></span>
+              <span class="mt-hl" aria-label="Highlights"><svg class="ic"><use href="#i-bookmark-f"/></svg><span data-hlc>3</span></span>
+            </div>
+          </div>
+          <div class="mt-tx" data-tx aria-label="Live transcript"></div>
+          <button type="button" class="jl glass" data-jl><svg class="ic"><use href="#i-arrow-d"/></svg>Live</button>
+          <div class="edge-bot" style="height:230px"></div>
+          <svg class="mt-wave" data-blob viewBox="0 0 361 52" preserveAspectRatio="none" aria-hidden="true">
+            <path data-w="b" fill="var(--wave-b)" style="fill-opacity:var(--wave-b-op)"/><path data-w="a" fill="var(--wave-a)" fill-opacity=".9"/>
+          </svg>
+          <div class="mt-ctrls">
+            <button type="button" class="cbtn glass" data-pause aria-label="Pause"><svg class="ic when-rec"><use href="#i-pause"/></svg><svg class="ic when-pau"><use href="#i-play"/></svg></button>
+            <button type="button" class="hlbtn glass" data-mark><svg class="ic a"><use href="#i-bookmark"/></svg><svg class="ic b"><use href="#i-check"/></svg><span class="a">Highlight</span><span class="b">Marked</span></button>
+            <button type="button" class="bigbtn prim" data-end><span class="sq"></span>End meeting</button>
+          </div>
+        </div>
+      </div></div>
+      <div class="cap">
+        <h2><span class="n">01</span>Live Meeting</h2>
+        <p>A full-screen cover, not a sheet: a meeting can run an hour. The title is editable in place. One line says it's live, for how long, and how many moments are marked. The transcript arrives in clean blocks with quiet timestamps; the words still being recognised stay grey.</p>
+        <ul>
+          <li>Segmented on device with <code>SpeechAnalyzer</code> + <code>SpeechTranscriber</code> (iOS 26). Each block is flushed to disk every 30 s, so a crash or a call loses one block at most. Audio is dropped once transcribed.</li>
+          <li>Highlight marks the block being spoken; tap any older block to mark or unmark it. The count follows in the Island and on the Lock Screen.</li>
+          <li>Pause · Highlight · End meeting in Liquid Glass at thumb height; End meeting is the only amber button. The chevron hands over to the Island and keeps recording. An incoming call auto-pauses.</li>
+        </ul>
+        <div class="try">Tap Highlight or Pause, switch EN / IT, rename it, scroll up</div>
+      </div>
+    </article>
+
+    <!-- ═════════════ 02 DYNAMIC ISLAND ═════════════ -->
+    <article class="shot" id="m2">
+      <div class="device-wrap"><div class="device">
+        <div class="scr on-wall" data-island="expanded" data-isl="expanded" data-frame-isl>
+          <div class="wall"></div>
+          <div class="wdg clear">
+            <div><div class="day">Sunday</div><div class="num">13</div></div>
+            <div class="ev">
+              <div class="e"><i></i><div><b>Beta launch sync</b><span>12:15 – 13:00</span></div></div>
+              <div class="e"><i></i><div><b>Lunch with Sara</b><span>13:30 – 14:30</span></div></div>
+            </div>
+          </div>
+          <div class="wlbl">Calendar</div>
+          <div data-apps></div>
+          <div class="hsearch clear"><svg class="ic"><use href="#i-search"/></svg>Search</div>
+          <div class="dock clear" data-dock></div>
+        </div>
+      </div></div>
+      <div class="cap">
+        <h2><span class="n">02</span>Dynamic Island</h2>
+        <p>Swipe home and the meeting keeps going (<code>UIBackgroundModes</code> audio + ActivityKit). The Island only says two things: it is live, and for how long. Tap opens the Live Meeting; long-press expands.</p>
+        <ul>
+          <li>Compact: amber live waveform leading, elapsed time trailing. <code>Text(timerInterval:)</code> ticks on its own, with no push updates.</li>
+          <li>Minimal: when another Live Activity (here a Timer) shares the Island, Memtwig shrinks to a detached amber waveform.</li>
+          <li>Expanded: title, status and highlight count, live waveform, Pause and Stop as <code>LiveActivityIntent</code> buttons that work without opening the app.</li>
+        </ul>
+        <div class="seg" role="group" aria-label="Island state">
+          <button type="button" data-isl-set="compact" aria-pressed="false">Compact</button>
+          <button type="button" data-isl-set="minimal" aria-pressed="false">Minimal</button>
+          <button type="button" data-isl-set="expanded" aria-pressed="true">Expanded</button>
+        </div>
+      </div>
+    </article>
+
+    <!-- ═════════════ 03 LOCK SCREEN ═════════════ -->
+    <article class="shot" id="m3">
+      <div class="device-wrap"><div class="device">
+        <div class="scr on-wall lock" data-lock>
+          <div class="wall"></div>
+          <svg class="ic lk-ic" aria-hidden="true"><use href="#i-lock"/></svg>
+          <div class="lk-date">Sunday, December 13</div>
+          <div class="lk-clock" data-now>12:29</div>
+          <div data-la></div>
+          <span class="lk-b clear" style="left:46px" aria-hidden="true"><svg class="ic"><use href="#i-flash"/></svg></span>
+          <span class="lk-b clear" style="right:46px" aria-hidden="true"><svg class="ic"><use href="#i-camera"/></svg></span>
+        </div>
+      </div></div>
+      <div class="cap">
+        <h2><span class="n">03</span>Lock Screen Live Activity</h2>
+        <p>The meeting with the phone face down on the table: a Liquid Glass banner over the wallpaper with the Memtwig mark, the title, live time, and the last finished sentence, so a glance is enough to know it is still hearing the room.</p>
+        <ul>
+          <li>Only finalised words reach the banner, never the grey guess. Content updates are throttled to one every few seconds to stay inside the ActivityKit budget.</li>
+          <li>Highlight, Pause and Stop are App Intents that run without unlocking. Stop ends recording and keeps a draft: nothing is saved until you review it.</li>
+          <li>Live Activities last up to 8 h; recording is not tied to them and keeps going until End meeting.</li>
+        </ul>
+        <div class="try">Tap the bookmark, Pause or Stop on the banner</div>
+      </div>
+    </article>
+
+    <!-- ═════════════ 04 POST-MEETING REVIEW ═════════════ -->
+    <article class="shot" id="m4">
+      <div class="device-wrap"><div class="device">
+        <div class="scr" data-time="12:54" data-review>
+          <div class="rvm">
+            <div class="edge-top"></div>
+            <div class="top"><button type="button" class="gbtn glass" aria-label="Discard"><svg class="ic"><use href="#i-x"/></svg></button></div>
+            <div class="rvm-body">
+              <div class="rv-title-row"><h1 class="rv-title" contenteditable="true" spellcheck="false" data-rv-title aria-label="Meeting title">Meeting · Sun 12:15</h1><svg class="ic lk"><use href="#i-lock"/></svg></div>
+              <button type="button" class="sugg" data-sugg><svg class="ic"><use href="#i-sparkle"/></svg>Beta launch sync</button>
+              <div class="rv-meta"><svg class="ic"><use href="#i-mic"/></svg>Sun, Dec 13 · 12:15 – 12:54 · 38 min</div>
+              <div class="rlbl"><svg class="ic"><use href="#i-bookmark-f"/></svg>4 highlights</div>
+              <div class="hcards">
+                <div class="hcard"><time><span>04:10</span></time><p>Decision: the public beta ships on January 8, after the Curator review, not before.</p></div>
+                <div class="hcard"><time><span>09:58</span></time><p>Action item for me: write the App Store privacy note. Audio never leaves the phone.</p></div>
+                <div class="hcard"><time><span>12:20</span></time><p>Hermes drafts the changelog from this week's episodes.</p></div>
+                <div class="hcard"><time><span>31:47</span></time><p>Next sync is Thursday at ten, same call.</p></div>
+              </div>
+              <div class="rlbl">Transcript</div>
+              <div data-rv-tx></div>
+              <button type="button" class="more">Full transcript<svg class="ic"><use href="#i-chev-r"/></svg></button>
+            </div>
+            <div class="edge-bot" style="height:250px"></div>
+            <div class="rvm-foot">
+              <div class="dest">
+                <button type="button" class="pill dest-p" data-dest aria-label="Folder"><svg class="ic"><use href="#i-folder"/></svg><span data-destname>meetings</span><svg class="ic chev"><use href="#i-chev-d"/></svg></button>
+                <span class="sp"></span>
+                <button type="button" class="pill lockp" data-priv aria-pressed="false"><svg class="ic off"><use href="#i-lock-open"/></svg><svg class="ic on"><use href="#i-lock"/></svg>Private</button>
+              </div>
+              <div class="cur"><span class="av a-curator x22"><svg class="ic"><use href="#i-wand"/></svg></span><svg class="ic lki"><use href="#i-lock"/></svg><span data-curline>Curator can pull out decisions and action items.</span></div>
+              <div class="cta-row">
+                <button type="button" class="gmic glass" data-resume aria-label="Resume recording"><svg class="ic"><use href="#i-mic"/></svg></button>
+                <button type="button" class="bigbtn prim" data-save>Save meeting</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div></div>
+      <div class="cap">
+        <h2><span class="n">04</span>Post-Meeting Review</h2>
+        <p>After End meeting the cover turns into a calm review: highlights first, then a clean preview of the transcript. All of it is editable text; there is no audio to manage.</p>
+        <ul>
+          <li>The default title stays <code>Meeting · Sun 12:15</code>; an on-device suggestion (Foundation Models) sits under it, one tap to use.</li>
+          <li>Saves one note in <code>meetings/</code> with highlights on top. Private moves it to <code>private/</code> and keeps it out of agents and Curator.</li>
+          <li>Once saved, Curator can extract decisions and action items as Suggestions with Keep / Revert. The glass mic resumes recording into the same meeting.</li>
+        </ul>
+        <div class="try">Use the suggestion, toggle Private, tap Save meeting</div>
+      </div>
+    </article>
+
+  </section>
+
+  <!-- ═════════════ 05 ALL LIVE ACTIVITY STATES ═════════════ -->
+  <section class="sec" id="m5" style="padding-bottom:72px">
+    <div class="sec-h">
+      <div><h2><span class="n">05</span>Live Activity, four presentations</h2><p>One <code>ActivityAttributes</code> with a <code>ContentState</code> of start date, paused-at, highlight count and last sentence; four layouts. All at 1:1 point size on the same wallpaper, all driven by the live meeting above.</p></div>
+      <div class="seg" role="group" aria-label="Meeting state">
+        <button type="button" data-pset="rec" aria-pressed="true">Recording</button>
+        <button type="button" data-pset="pau" aria-pressed="false">Paused</button>
+      </div>
+    </div>
+    <div class="sgrid">
+      <div class="stile">
+        <div class="stage"><div class="wall"></div><div class="stage-in on-wall" style="--h:96px" data-spec="compact"></div></div>
+        <div class="sinfo"><h3>Compact <small>208 × 37 pt</small></h3>
+          <ul><li>Leading: five amber bars that move with the room; a pause glyph when paused.</li><li>Trailing: elapsed time in amber, white at 55% when paused.</li><li>Tap opens the Live Meeting; long-press expands.</li></ul></div>
+      </div>
+      <div class="stile">
+        <div class="stage"><div class="wall"></div><div class="stage-in on-wall" style="--h:96px" data-spec="minimal"></div></div>
+        <div class="sinfo"><h3>Minimal <small>37 pt detached</small></h3>
+          <ul><li>Shown when another app's activity shares the Island (Timer, leading).</li><li>Memtwig keeps only the amber bars, the one sign that it is still listening.</li><li>The system picks who gets compact; Memtwig sets a low <code>relevanceScore</code> so a call or a timer wins.</li></ul></div>
+      </div>
+      <div class="stile">
+        <div class="stage"><div class="wall"></div><div class="stage-in on-wall" style="--h:196px" data-spec="expanded"></div></div>
+        <div class="sinfo"><h3>Expanded <small>371 × 160 pt</small></h3>
+          <ul><li>Leading: Memtwig mark. Trailing: elapsed time. Center: title, status and highlight count.</li><li>Bottom: waveform from the last seconds, Pause / Resume and Stop.</li><li>Buttons are <code>LiveActivityIntent</code>s; Stop keeps a draft for review.</li></ul></div>
+      </div>
+      <div class="stile">
+        <div class="stage"><div class="wall"></div><div class="stage-in on-wall" style="--h:204px" data-spec="lock"></div></div>
+        <div class="sinfo"><h3>Lock Screen banner <small>361 × 160 pt</small></h3>
+          <ul><li>Liquid Glass that follows Light and Dark, ink text, amber only on Stop and the waveform.</li><li>Last finished sentence, two lines at most, then the status line.</li><li>Highlight, Pause and Stop with <code>authenticationPolicy = .alwaysAllowed</code>, so no Face ID mid-meeting.</li></ul></div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>Memtwig · iOS Meeting Mode · companion to <a href="./UX-AUDIT.md">UX-AUDIT.md</a>, <a href="./voice-mockups.html">voice-mockups.html</a> and <a href="./mockups.html">mockups.html</a></span>
+    <span>Frames 393 × 852 pt. SF Pro and SF Pro Rounded render on Apple devices; elsewhere system fonts stand in.</span>
+  </footer>
+</main>
+
+<script>
+(function(){
+  const $$ = (sel, el) => Array.from((el || document).querySelectorAll(sel));
+  const ic = id => '<svg class="ic"><use href="#i-' + id + '"/></svg>';
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const pad = n => String(n).padStart(2, '0');
+  const fmt = s => { const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + pad(m) : pad(m)) + ':' + pad(s % 60); };
+  const go = id => document.getElementById(id).scrollIntoView({behavior: reduce ? 'auto' : 'smooth', block: 'start'});
+
+  // ── 1. Shared meeting state: every Live Activity render reads from here ──
+  const START = 12 * 3600 + 15 * 60;              // meeting started 12:15
+  const M = { secs: 14 * 60 + 22, paused: false, hl: 3, title: 'Meeting · Sun 12:15',
+              last: "And Hermes can draft the changelog from this week's episodes, so nobody writes it by hand." };
+  const nowStr = () => { const t = START + M.secs, h = Math.floor(t / 3600) % 24; return (((h + 11) % 12) + 1) + ':' + pad(Math.floor(t % 3600 / 60)); };
+  function render(){
+    document.body.classList.toggle('paused', M.paused);
+    $$('[data-clock]').forEach(el => el.textContent = fmt(M.secs));
+    $$('[data-now]').forEach(el => el.textContent = nowStr());
+    $$('[data-hlc]').forEach(el => el.textContent = M.hl);
+    $$('[data-hlw]').forEach(el => el.textContent = M.hl + (M.hl === 1 ? ' highlight' : ' highlights'));
+    $$('[data-word]').forEach(el => el.textContent = M.paused ? 'Paused' : 'Recording');
+    $$('[data-last]').forEach(el => el.textContent = '\u201C' + M.last + '\u201D');
+    $$('[data-mtitle]').forEach(el => el.textContent = M.title);
+    $$('[data-pause]').forEach(b => b.setAttribute('aria-label', M.paused ? 'Resume' : 'Pause'));
+    $$('[data-pset]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.pset === 'pau') === M.paused)));
+  }
+
+  // ── 2. Scaffolding: islands, banners, status bars, home screen, device buttons ──
+  const pauseIc = '<svg class="ic when-rec"><use href="#i-pause"/></svg><svg class="ic when-pau"><use href="#i-play"/></svg>';
+  const islandHTML = st => '<div class="island" data-state="' + st + '" role="group" aria-label="Memtwig meeting, Live Activity">'
+    + '<div class="il il-c"><span class="bars"><i></i><i></i><i></i><i></i><i></i></span><svg class="ic il-pic"><use href="#i-pause"/></svg><b data-clock>14:22</b></div>'
+    + '<div class="il il-m"><svg class="ic"><use href="#i-timer"/></svg></div>'
+    + '<div class="il il-e"><div class="ie-top"><svg class="ie-mk" viewBox="0 0 64 64"><use href="#mark"/></svg><b data-clock>14:22</b></div>'
+    + '<div class="ie-mid"><b data-mtitle>Meeting · Sun 12:15</b><span><span data-word>Recording</span> · <span data-hlw>3 highlights</span></span></div>'
+    + '<div class="ie-bot"><span class="mwave" data-mwave></span><button type="button" class="ie-b" data-pause aria-label="Pause">' + pauseIc + '</button>'
+    + '<button type="button" class="ie-b stop" data-stop aria-label="Stop meeting"><span class="sq"></span></button></div></div>'
+    + '</div><div class="il-dot" aria-hidden="true"><span class="bars"><i></i><i></i><i></i><i></i></span><svg class="ic il-pic"><use href="#i-pause"/></svg></div>';
+  const laHTML = () => '<div class="la" role="group" aria-label="Memtwig meeting, Live Activity">'
+    + '<div class="la-top"><svg class="la-mk" viewBox="0 0 64 64"><use href="#mark"/></svg><div class="la-t"><b data-mtitle>Meeting · Sun 12:15</b><span><span data-word>Recording</span> · <span data-hlw>3 highlights</span></span></div><b class="la-time" data-clock>14:22</b></div>'
+    + '<p class="la-q" data-last></p>'
+    + '<div class="la-bot"><span class="mwave" data-mwave></span>'
+    + '<button type="button" class="la-b" data-mark aria-label="Highlight"><svg class="ic a"><use href="#i-bookmark"/></svg><svg class="ic b"><use href="#i-check"/></svg></button>'
+    + '<button type="button" class="la-b" data-pause aria-label="Pause">' + pauseIc + '</button>'
+    + '<button type="button" class="la-b stop" data-stop aria-label="Stop meeting"><span class="sq"></span></button></div></div>';
+  const sbIcons = '<svg width="19" height="12" viewBox="0 0 19 12"><rect x="0" y="8" width="3.2" height="4" rx="1"/><rect x="5" y="5.5" width="3.2" height="6.5" rx="1"/><rect x="10" y="3" width="3.2" height="9" rx="1"/><rect x="15" y="0" width="3.2" height="12" rx="1"/></svg>'
+    + '<svg width="17" height="12" viewBox="0 0 17 12"><path d="M8.5 2.2c2.4 0 4.6.9 6.3 2.5l1.2-1.2A10.6 10.6 0 0 0 8.5.5 10.6 10.6 0 0 0 1 3.5l1.2 1.2a9 9 0 0 1 6.3-2.5zm0 3.4c1.5 0 2.9.6 3.9 1.5l1.2-1.2a7.3 7.3 0 0 0-10.2 0l1.2 1.2c1-.9 2.4-1.5 3.9-1.5zm0 3.4c.6 0 1.1.2 1.5.6L8.5 11 7 9.6c.4-.4.9-.6 1.5-.6z"/></svg>'
+    + '<svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.8" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="15" height="9" rx="2.4"/><path d="M25 4.5v4c.8-.3 1.4-1.1 1.4-2s-.6-1.7-1.4-2z" opacity=".45"/></svg>';
+  const sbHTML = time => '<div class="sb"><span class="t"' + (time ? '' : ' data-now') + '>' + (time || '12:29') + '</span><span class="r">' + sbIcons + '</span></div>';
+
+  $$('.scr').forEach(s => {
+    const isl = s.dataset.island;
+    s.insertAdjacentHTML('afterbegin', (isl ? islandHTML(isl) : '<div class="di' + (s.hasAttribute('data-mic') ? ' mic' : '') + '"></div>') + sbHTML(s.dataset.time));
+    s.insertAdjacentHTML('beforeend', '<div class="home"></div>');
+  });
+  $$('[data-la]').forEach(el => el.outerHTML = laHTML());
+  $$('[data-spec]').forEach(st => {
+    const k = st.dataset.spec;
+    st.innerHTML = k === 'lock' ? laHTML() : sbHTML() + islandHTML(k);
+  });
+  $$('.device').forEach(d => d.insertAdjacentHTML('afterbegin',
+    '<span class="btn-side" style="left:-3px;top:150px;height:30px"></span><span class="btn-side" style="left:-3px;top:205px;height:58px"></span>' +
+    '<span class="btn-side" style="left:-3px;top:275px;height:58px"></span><span class="btn-side" style="right:-3px;top:230px;height:92px"></span>'));
+
+  // Home Screen (iOS 26 clear icons) behind the Island
+  const X = [27, 119.33, 211.67, 304];
+  const apps = [
+    ['cal','Calendar'],['photos','Photos'],['camera','Camera'],['mail','Mail'],
+    ['memtwig','Memtwig'],['notes','Notes'],['weather','Weather'],['clock2','Clock'],
+    ['maps','Maps'],['music','Music'],['gear','Settings'],['msg','Messages']
+  ];
+  const appIc = a => a === 'cal' ? '<i class="clear cal"><small>SUN</small><b>13</b></i>'
+    : a === 'memtwig' ? '<i class="clear mt"><svg viewBox="0 0 64 64"><use href="#mark-clear"/></svg></i>'
+    : '<i class="clear">' + ic(a) + '</i>';
+  $$('[data-apps]').forEach(el => el.outerHTML = apps.map((a, i) =>
+    '<div class="app" style="left:' + X[i % 4] + 'px;top:' + (264 + Math.floor(i / 4) * 100) + 'px" aria-hidden="true">' + appIc(a[0]) + '<span>' + a[1] + '</span></div>').join(''));
+  const dg = (369 - 4 * 62) / 5;
+  $$('[data-dock]').forEach(el => el.innerHTML = ['phone','safari','msg','music'].map((a, i) =>
+    '<div class="app" style="left:' + (dg + i * (62 + dg)).toFixed(1) + 'px" aria-hidden="true"><i class="clear">' + ic(a) + '</i></div>').join(''));
+
+  // ── 3. Theme ──
+  const root = document.documentElement, segBtns = $$('.seg button[data-set]');
+  function setTheme(t){ root.dataset.theme = t; segBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.set === t))); try { localStorage.setItem('mt-theme', t); } catch(e) {} }
+  let initial = 'light';
+  try { initial = localStorage.getItem('mt-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch(e) {}
+  const q = new URLSearchParams(location.search).get('theme');
+  if (q === 'light' || q === 'dark') initial = q;
+  setTheme(initial);
+  segBtns.forEach(b => b.addEventListener('click', () => setTheme(b.dataset.set)));
+
+  // ── 4. Frame 01: live transcript engine ──
+  const live = document.querySelector('[data-live]');
+  const tx = live.querySelector('[data-tx]'), jl = live.querySelector('[data-jl]');
+  const T0 = [
+    [12, "Okay, let's start. Quick check on where the beta is before we talk about launch dates.", 0],
+    [105, "TestFlight 0.2.3 went out on Friday. Voice notes work offline, and Marco already tried them in Italian on the train.", 0],
+    [250, "Decision: the public beta ships on January 8, after the Curator review, not before.", 1],
+    [392, "Sara wants Meeting Mode in that build too, as long as the Live Activity holds up on the Lock Screen.", 0],
+    [598, "Action item for me: write the App Store privacy note. Audio never leaves the phone, only text goes to the vault.", 1],
+    [740, "And Hermes can draft the changelog from this week's episodes, so nobody writes it by hand.", 1]
+  ];
+  const pools = {
+    en: ["Then we watch crash reports for two days before opening the waitlist.",
+         "If the Island timer drifts after an hour in the background, that's a blocker.",
+         "Let's keep the waitlist email to one line and the TestFlight link.",
+         "Marco also asked for a way to mark moments without unlocking the phone.",
+         "I'll check battery use on a sixty-minute recording tonight.",
+         "Next sync is Thursday at ten, same call."],
+    it: ["Poi guardiamo i crash per due giorni prima di aprire la waitlist.",
+         "Se il timer della Island sbaglia dopo un'ora in background, è un blocco.",
+         "La mail della waitlist resta di una riga, con il link di TestFlight.",
+         "Marco chiede anche di segnare i momenti senza sbloccare il telefono.",
+         "Stasera controllo la batteria su una registrazione di sessanta minuti.",
+         "Ci risentiamo giovedì alle dieci, stessa call."]
+  };
+  const rowHTML = (t, text, hl) => '<div class="seg-row' + (hl ? ' hl' : '') + '" tabindex="0"><time><span>' + fmt(t) + '</span><svg class="ic"><use href="#i-bookmark-f"/></svg></time><p>' + esc(text) + '</p></div>';
+  tx.innerHTML = T0.map(r => rowHTML(r[0], r[1], r[2])).join('');
+  // the review frame reuses the first blocks as its preview
+  $$('[data-rv-tx]').forEach(el => el.innerHTML = T0.slice(0, 5).map(r => rowHTML(r[0], r[1], r[2])).join(''));
+
+  let lang = 'en', idx = { en: 0, it: 0 }, speaking = true, gap = 0, pauseAt = 0;
+  const cur = { row: null, p: null, base: '', words: [], shown: 0, n: 0 };
+  function newRow(at){
+    tx.insertAdjacentHTML('beforeend', rowHTML(at, '', 0));
+    cur.row = tx.lastElementChild; cur.p = cur.row.querySelector('p'); cur.base = ''; cur.n = 0;
+    while (tx.querySelectorAll('.seg-row').length > 16) tx.firstElementChild.remove();
+  }
+  function startSentence(text, forceRow){
+    if (forceRow || !cur.row || cur.n >= 2) newRow(M.secs);
+    cur.words = text.split(' '); cur.shown = 0;
+  }
+  function paint(){
+    const near = tx.scrollHeight - tx.scrollTop - tx.clientHeight < 48;
+    const vol = cur.shown < cur.words.length ? Math.min(2, cur.shown) : 0;
+    const fin = cur.words.slice(0, cur.shown - vol).join(' '), v = cur.words.slice(cur.shown - vol, cur.shown).join(' ');
+    cur.p.innerHTML = esc(cur.base) + (cur.base && (fin || v) ? ' ' : '') + esc(fin) + (v ? (fin ? ' ' : '') + '<span class="vol">' + esc(v) + '</span>' : '');
+    if (near) tx.scrollTop = tx.scrollHeight;
+  }
+  function finishSentence(partial){
+    const s = cur.words.slice(0, cur.shown).join(' ');
+    if (s) { cur.base = (cur.base ? cur.base + ' ' : '') + s; cur.n++; M.last = s + (partial ? '…' : ''); }
+    cur.words = []; cur.shown = 0; paint(); render();
+  }
+  newRow(842);
+  startSentence("So the plan is simple: we send the build to Marco on Friday, then open the waitlist on Monday.");
+  cur.shown = reduce ? cur.words.length - 2 : 9;
+  paint();
+  const toBottom = () => { tx.scrollTop = tx.scrollHeight; };
+  toBottom(); requestAnimationFrame(toBottom); (document.fonts ? document.fonts.ready : Promise.resolve()).then(toBottom);
+
+  if (!reduce) setInterval(() => {
+    if (M.paused) return;
+    if (gap > 0) { gap--; return; }
+    if (!cur.words.length) { speaking = true; startSentence(pools[lang][idx[lang]++ % pools[lang].length]); return; }
+    if (cur.shown < cur.words.length) { cur.shown++; speaking = true; paint(); }
+    else { finishSentence(false); speaking = false; gap = 5; }
+  }, 270);
+  if (!reduce) setInterval(() => { if (!M.paused) { M.secs++; render(); } }, 1000);
+
+  tx.addEventListener('scroll', () => jl.classList.toggle('on', tx.scrollHeight - tx.scrollTop - tx.clientHeight > 80));
+  jl.addEventListener('click', () => tx.scrollTo({ top: tx.scrollHeight, behavior: reduce ? 'auto' : 'smooth' }));
+
+  function markCurrent(){
+    let target = cur.row && (cur.base || cur.shown) ? cur.row : null;
+    if (!target) { const rows = $$('.seg-row', tx); target = rows[rows.length - (cur.row && rows.length > 1 ? 2 : 1)]; }
+    if (target && !target.classList.contains('hl')) { target.classList.add('hl'); M.hl++; render(); }
+  }
+  tx.addEventListener('click', e => {
+    const row = e.target.closest('.seg-row'); if (!row) return;
+    const on = row.classList.toggle('hl'); M.hl = Math.max(0, M.hl + (on ? 1 : -1)); render();
+  });
+  tx.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('seg-row')) { e.preventDefault(); e.target.click(); } });
+
+  function setPaused(p){
+    if (p === M.paused) return;
+    if (p) {
+      if (cur.words.length) finishSentence(true);
+      pauseAt = Date.now(); speaking = false;
+      tx.insertAdjacentHTML('beforeend', '<div class="pmark" data-pm><span>Paused at ' + fmt(M.secs) + '</span></div>');
+      tx.scrollTop = tx.scrollHeight;
+    } else {
+      const pm = tx.querySelector('[data-pm]:last-of-type');
+      const d = Math.max(1, Math.round((Date.now() - pauseAt) / 1000));
+      if (pm) { pm.removeAttribute('data-pm'); pm.firstElementChild.textContent = 'Paused · ' + (d < 60 ? d + ' s' : Math.round(d / 60) + ' min'); }
+      cur.row = null; gap = 2;
+    }
+    M.paused = p; render();
+  }
+
+  $$('[data-lang]', live).forEach(b => b.addEventListener('click', () => {
+    lang = b.dataset.lang;
+    $$('[data-lang]', live).forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  }));
+  const titleEl = live.querySelector('[data-live-title]');
+  titleEl.addEventListener('input', () => { M.title = titleEl.textContent.trim() || 'Meeting · Sun 12:15'; $$('[data-mtitle]').forEach(el => el.textContent = M.title); });
+  titleEl.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); titleEl.blur(); } });
+  titleEl.addEventListener('blur', () => { titleEl.scrollLeft = 0; });
+
+  // ── 5. Global Live Activity actions (any frame, any specimen) ──
+  function flash(b){ b.classList.remove('done'); void b.offsetWidth; b.classList.add('done'); clearTimeout(b._t); b._t = setTimeout(() => b.classList.remove('done'), 1300); }
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-pause],[data-stop],[data-end],[data-mark],[data-pset],[data-min],[data-resume]');
+    if (!b) return;
+    if (b.matches('[data-pause]')) setPaused(!M.paused);
+    else if (b.matches('[data-pset]')) setPaused(b.dataset.pset === 'pau');
+    else if (b.matches('[data-mark]')) { markCurrent(); flash(b); }
+    else if (b.matches('[data-min]')) { setIsland('compact'); go('m2'); }
+    else if (b.matches('[data-resume]')) { setPaused(false); go('m1'); }
+    else { const rt = document.querySelector('[data-rv-title]'); if (rt && M.title !== 'Meeting · Sun 12:15') rt.textContent = M.title; go('m4'); }
+  });
+
+  // ── 6. Frame 02: island state switcher ──
+  const fScr = document.querySelector('[data-frame-isl]'), fIsl = fScr.querySelector('.island');
+  function setIsland(st){
+    fIsl.dataset.state = st; fScr.dataset.isl = st;
+    $$('[data-isl-set]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.islSet === st)));
+  }
+  $$('[data-isl-set]').forEach(b => b.addEventListener('click', () => setIsland(b.dataset.islSet)));
+  fIsl.addEventListener('click', e => { if (e.target.closest('button')) return; setIsland(fIsl.dataset.state === 'expanded' ? 'compact' : 'expanded'); });
+
+  // ── 7. Waveforms: organic blob (in-app) + scrolling bars (Island, Lock Screen) ──
+  let level = .5, target = .5, nextSyl = 0;
+  function blob(t, amp, f, ph, W, Mid){
+    const pts = [];
+    for (let x = 0; x <= W; x += 7) {
+      const u = x / W, env = Math.pow(Math.sin(Math.PI * u), 1.5);
+      const v = Math.sin(u * f * 6.283 + t * 2.1 + ph) * .55 + Math.sin(u * f * 2.7 * 6.283 - t * 3.3 + ph) * .3 + Math.sin(u * 1.3 * 6.283 + t * .9) * .15;
+      pts.push([x, (1.2 + (Math.abs(v) * .7 + .3) * amp) * env]);
+    }
+    const up = pts.map(p => [p[0], Mid - p[1]]), down = pts.slice().reverse().map(p => [p[0], Mid + p[1]]);
+    const path = a => a.reduce((d, p, i) => { if (!i) return d + 'M' + p[0] + ' ' + p[1].toFixed(1); const m = [(a[i-1][0] + p[0]) / 2, (a[i-1][1] + p[1]) / 2]; return d + 'Q' + a[i-1][0] + ' ' + a[i-1][1].toFixed(1) + ' ' + m[0] + ' ' + m[1].toFixed(1); }, '');
+    return path(up.concat(down)) + 'Z';
+  }
+  const bw = live.querySelector('[data-blob]'), ba = bw.querySelector('[data-w="a"]'), bb = bw.querySelector('[data-w="b"]');
+  const ew = document.querySelector('[data-ewave]');
+  if (ew) { ew.querySelector('[data-w="a"]').setAttribute('d', blob(1.3, 24, 2.2, 0, 377, 35)); ew.querySelector('[data-w="b"]').setAttribute('d', blob(1.0, 29, 1.4, 1.7, 377, 35)); }
+  function frame(now){
+    if (now > nextSyl) { target = (M.paused || !speaking) ? .02 : (Math.random() < .16 ? .06 : .35 + Math.random() * .65); nextSyl = now + 80 + Math.random() * 170; }
+    level += (target - level) * (target > level ? .32 : .1);
+    const t = now / 1000;
+    ba.setAttribute('d', blob(t, 2 + level * 18, 2.2, 0, 361, 26));
+    bb.setAttribute('d', blob(t * .8, 3 + level * 21, 1.4, 1.7, 361, 26));
+    if (!reduce) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  const waves = $$('[data-mwave]').map(el => { el.innerHTML = '<i></i>'.repeat(44); return { bars: $$('i', el), vals: Array.from({length: 44}, () => .1 + Math.random() * .7) }; });
+  function tickBars(){
+    waves.forEach(w => {
+      w.vals.shift();
+      w.vals.push(M.paused ? .08 : Math.max(.1, Math.min(1, level * (.55 + Math.random() * .7) + (speaking ? .08 : 0))));
+      w.bars.forEach((b, i) => { b.style.transform = 'scaleY(' + w.vals[i].toFixed(2) + ')'; });
+    });
+  }
+  tickBars();
+  if (!reduce) setInterval(tickBars, 120);
+
+  // ── 8. Frame 04: review ──
+  const rv = document.querySelector('[data-review] .rvm');
+  const rvTitle = rv.querySelector('[data-rv-title]'), sugg = rv.querySelector('[data-sugg]');
+  const priv = rv.querySelector('[data-priv]'), destName = rv.querySelector('[data-destname]'), curLine = rv.querySelector('[data-curline]');
+  const folders = ['meetings', 'work/meetings', 'inbox']; let fi = 0, isPriv = false;
+  sugg.addEventListener('click', () => { rvTitle.textContent = sugg.textContent.trim(); sugg.classList.add('gone'); });
+  rvTitle.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); rvTitle.blur(); } });
+  function syncPriv(){
+    rv.classList.toggle('priv', isPriv);
+    priv.setAttribute('aria-pressed', String(isPriv));
+    destName.textContent = isPriv ? 'private' : folders[fi];
+    curLine.textContent = isPriv ? 'Agents and Curator won\u2019t read this meeting.' : 'Curator can pull out decisions and action items.';
+  }
+  priv.addEventListener('click', () => { isPriv = !isPriv; syncPriv(); });
+  rv.querySelector('[data-dest]').addEventListener('click', () => { if (isPriv) return; fi = (fi + 1) % folders.length; syncPriv(); });
+  const save = rv.querySelector('[data-save]');
+  save.addEventListener('click', () => { save.innerHTML = ic('check') + 'Saved'; setTimeout(() => { save.textContent = 'Save meeting'; }, 1400); });
+
+  // ── 9. Fit devices and stages to their column ──
+  function fit(){
+    $$('.device-wrap').forEach(w => { const s = Math.min(1, w.parentElement.clientWidth / 417); w.firstElementChild.style.setProperty('--s', s.toFixed(4)); });
+    $$('.stage-in, .estage-in').forEach(el => { const s = Math.min(1, el.parentElement.clientWidth / 393); el.style.setProperty('--s', s.toFixed(4)); });
+  }
+  fit(); addEventListener('resize', fit);
+  render();
+})();
+</script>
+</body>
+</html>

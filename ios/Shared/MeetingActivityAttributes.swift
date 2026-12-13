@@ -1,0 +1,14 @@
+import ActivityKit
+import Foundation
+
+struct MeetingActivityAttributes: ActivityAttributes {
+    public struct ContentState: Codable, Hashable {
+        var isPaused: Bool
+        var elapsedSeconds: Int
+        var timerStart: Date
+        var highlightCount: Int
+        var lastSnippet: String
+    }
+
+    var title: String
+}

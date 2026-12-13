@@ -15,8 +15,10 @@ struct NotesHomeView: View {
 
     @Binding var showingProfile: Bool
     @Binding var pendingOpenPath: String?
+    let meetingRecorder: MeetingRecorder
     let onNewNote: () -> Void
     let onVoiceNote: () -> Void
+    let onStartMeeting: () -> Void
 
     @State private var selectedFilter: NotesFilter = .all
     @State private var selectedFolder: String? = nil
@@ -86,6 +88,46 @@ struct NotesHomeView: View {
         NavigationStack(path: $navigationPath) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: MTSpace.group) {
+                    // Active background meeting return banner
+                    if meetingRecorder.isActiveInBackground {
+                        Button {
+                            Haptics.light()
+                            onStartMeeting()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: meetingRecorder.phase == .paused ? "pause.circle.fill" : "waveform")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(Color.mtCTAInk)
+                                    .frame(width: 30, height: 30)
+                                    .background(Color.mtCTA, in: Circle())
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(meetingRecorder.title)
+                                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                                        .foregroundStyle(Color.mtInk)
+                                        .lineLimit(1)
+                                    Text(meetingRecorder.phase == .paused ? "Meeting paused · tap to resume" : "Recording in background")
+                                        .font(.caption)
+                                        .foregroundStyle(Color.mtInk2)
+                                }
+                                Spacer()
+                                Text(meetingRecorder.formattedDuration)
+                                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.mtAmberInk)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .background(Color.mtSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .strokeBorder(Color.mtCTA.opacity(0.45), lineWidth: 1)
+                            )
+                            .mtCardShadow(colorScheme)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, MTSpace.cardInset)
+                    }
+
                     // Calm multiplayer presence strip (only shown when agents wrote today)
                     if let activity = todayAgentActivity, selectedFolder == nil {
                         Button {
@@ -185,6 +227,10 @@ struct NotesHomeView: View {
                     .buttonStyle(.glass)
                     .clipShape(Circle())
                     .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.10), radius: 12, y: 5)
+                    .contextMenu {
+                        Button { onVoiceNote() } label: { Label("Quick voice note", systemImage: "mic") }
+                        Button { onStartMeeting() } label: { Label("Start meeting", systemImage: "waveform") }
+                    }
                     .accessibilityLabel("Voice note")
 
                     Button {
@@ -202,7 +248,8 @@ struct NotesHomeView: View {
                     .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.14), radius: 14, y: 6)
                     .contextMenu {
                         Button { onNewNote() } label: { Label("New note", systemImage: "square.and.pencil") }
-                        Button { onVoiceNote() } label: { Label("Voice note", systemImage: "mic") }
+                        Button { onVoiceNote() } label: { Label("Quick voice note", systemImage: "mic") }
+                        Button { onStartMeeting() } label: { Label("Start meeting", systemImage: "waveform") }
                     }
                     .accessibilityLabel("New note")
                 }

@@ -9,8 +9,8 @@ configs:
   Release: release
 settings:
   base:
-    MARKETING_VERSION: "0.2.3"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "7"
     SWIFT_VERSION: "6.0"
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -30,6 +30,10 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: Memtwig
+      - path: Shared
+    dependencies:
+      - target: MemtwigWidgets
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.memtwig.app
@@ -37,11 +41,26 @@ targets:
         GENERATE_INFOPLIST_FILE: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  MemtwigWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: MemtwigWidgets
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.memtwig.app.widgets
+        INFOPLIST_FILE: MemtwigWidgets/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+        SKIP_INSTALL: "YES"
 schemes:
   Memtwig:
     build:
       targets:
         Memtwig: all
+        MemtwigWidgets: all
     run:
       config: Debug
     archive:
