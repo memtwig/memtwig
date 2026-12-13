@@ -7,8 +7,8 @@ struct OnboardingView: View {
 
     private let slides: [OnboardingSlide] = [
         OnboardingSlide(
-            title: "Your notes and your AI agents. One shared brain.",
-            subtitle: "Claude, Hermes, Codex and Gemini read and write the same notes you do."
+            title: "Your notes & AI agents.\nOne shared brain.",
+            subtitle: "Claude, Hermes, Codex, and Gemini read and write the same notes you do."
         ),
         OnboardingSlide(
             title: "See what your agents write and remember.",

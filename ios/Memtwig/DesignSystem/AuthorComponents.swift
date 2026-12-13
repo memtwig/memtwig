@@ -146,75 +146,45 @@ struct ProviderLogoGlyph: View {
     var body: some View {
         switch agent {
         case .claude:
-            // Anthropic / Claude starburst rays
-            Canvas { ctx, sz in
-                let c = CGPoint(x: sz.width / 2, y: sz.height / 2)
-                let outer = min(sz.width, sz.height) * 0.45
-                let inner = outer * 0.22
-                let rays = 10
-                for i in 0 ..< rays {
-                    let angle = (Double(i) / Double(rays)) * .pi * 2 - .pi / 2
-                    var p = Path()
-                    p.move(to: CGPoint(x: c.x + cos(angle) * inner, y: c.y + sin(angle) * inner))
-                    p.addLine(to: CGPoint(x: c.x + cos(angle) * outer, y: c.y + sin(angle) * outer))
-                    ctx.stroke(
-                        p,
-                        with: .color(.white),
-                        style: StrokeStyle(lineWidth: max(1.4, sz.width * 0.115), lineCap: .round)
-                    )
-                }
-            }
-            .frame(width: size, height: size)
+            Image("LogoClaude")
+                .resizable()
+                .renderingMode(.template)
+                .scaledToFit()
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
 
         case .gemini:
-            // Google Gemini 4-point concave sparkle star
-            Canvas { ctx, sz in
-                let w = sz.width
-                let h = sz.height
-                let cx = w / 2
-                let cy = h / 2
-                let r = min(w, h) * 0.46
-                var p = Path()
-                p.move(to: CGPoint(x: cx, y: cy - r))
-                p.addQuadCurve(to: CGPoint(x: cx + r, y: cy), control: CGPoint(x: cx + r * 0.14, y: cy - r * 0.14))
-                p.addQuadCurve(to: CGPoint(x: cx, y: cy + r), control: CGPoint(x: cx + r * 0.14, y: cy + r * 0.14))
-                p.addQuadCurve(to: CGPoint(x: cx - r, y: cy), control: CGPoint(x: cx - r * 0.14, y: cy + r * 0.14))
-                p.addQuadCurve(to: CGPoint(x: cx, y: cy - r), control: CGPoint(x: cx - r * 0.14, y: cy - r * 0.14))
-                p.closeSubpath()
-                ctx.fill(p, with: .color(.white))
-            }
-            .frame(width: size, height: size)
+            Image("LogoGemini")
+                .resizable()
+                .renderingMode(.template)
+                .scaledToFit()
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
 
         case .codex:
-            // OpenAI hexagonal blossom knot
-            Canvas { ctx, sz in
-                let c = CGPoint(x: sz.width / 2, y: sz.height / 2)
-                let r = min(sz.width, sz.height) * 0.25
-                let offset = r * 0.85
-                let lw = max(1.2, sz.width * 0.09)
-                for i in 0 ..< 6 {
-                    let a = (Double(i) / 6.0) * .pi * 2
-                    let pc = CGPoint(x: c.x + cos(a) * offset, y: c.y + sin(a) * offset)
-                    let rect = CGRect(x: pc.x - r, y: pc.y - r, width: r * 2, height: r * 2)
-                    ctx.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(0.95)), lineWidth: lw)
-                }
-            }
-            .frame(width: size, height: size)
+            Image("LogoOpenAI")
+                .resizable()
+                .renderingMode(.template)
+                .scaledToFit()
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
 
         case .hermes:
-            // Hermes winged feather / swift mark
-            Image(systemName: "wind")
-                .font(.system(size: size * 0.62, weight: .bold))
+            Image("LogoHermes")
+                .resizable()
+                .renderingMode(.template)
+                .scaledToFit()
                 .foregroundStyle(.white)
+                .frame(width: size * 1.12, height: size * 1.12)
 
         case .curator:
             Image(systemName: "sparkles")
-                .font(.system(size: size * 0.6, weight: .semibold))
+                .font(.system(size: size * 0.72, weight: .semibold))
                 .foregroundStyle(.white)
 
         case .other:
             Image(systemName: "cpu")
-                .font(.system(size: size * 0.56, weight: .semibold))
+                .font(.system(size: size * 0.68, weight: .semibold))
                 .foregroundStyle(.white)
         }
     }
