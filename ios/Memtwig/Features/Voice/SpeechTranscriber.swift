@@ -71,13 +71,13 @@ final class SpeechTranscriber {
             elapsedSeconds = 0
         }
 
-        let speechOK = await requestSpeechAuthorization()
+        let speechOK = await Self.requestSpeechAuthorization()
         guard speechOK else {
             state = .permissionDenied("Enable Speech Recognition in Settings to transcribe voice notes.")
             return
         }
 
-        let micOK = await requestMicAuthorization()
+        let micOK = await Self.requestMicAuthorization()
         guard micOK else {
             state = .permissionDenied("Enable Microphone access in Settings to record voice notes.")
             return
@@ -122,15 +122,12 @@ final class SpeechTranscriber {
                 request.requiresOnDeviceRecognition = true
             }
 
-            let inputNode = engine.inputNode
-            let format = inputNode.outputFormat(forBus: 0)
-            let box = AudioBufferSink(request: request) { [weak self] rms in
+            // Install tap in a nonisolated helper so Swift 6 NEVER injects a MainActor
+            // executor assertion onto CoreAudio's realtime audio thread!
+            Self.installAudioTap(on: engine, request: request) { [weak self] rms in
                 Task { @MainActor [weak self] in
                     self?.pushLevel(rms)
                 }
-            }
-            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-                box.handle(buffer)
             }
 
             engine.prepare()
@@ -149,10 +146,9 @@ final class SpeechTranscriber {
                 }
             }
 
-            recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
-                let text = result?.bestTranscription.formattedString
-                let isFinal = result?.isFinal ?? false
-                let errDesc = error?.localizedDescription
+            // Start recognition task in a nonisolated helper so Speech's background callback
+            // NEVER triggers a Swift 6 MainActor runtime crash!
+            recognitionTask = Self.beginRecognitionTask(recognizer: recognizer, request: request) { [weak self] text, isFinal, hadError in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     if let text, !text.isEmpty {
@@ -162,7 +158,7 @@ final class SpeechTranscriber {
                             self.transcript = self.committedPrefix + " " + text
                         }
                     }
-                    if isFinal || errDesc != nil {
+                    if isFinal || hadError {
                         if self.state == .recording {
                             self.stopEngineOnly()
                             self.state = .review
@@ -197,7 +193,7 @@ final class SpeechTranscriber {
         levels.append(clamped)
     }
 
-    private func requestSpeechAuthorization() async -> Bool {
+    private nonisolated static func requestSpeechAuthorization() async -> Bool {
         await withCheckedContinuation { cont in
             SFSpeechRecognizer.requestAuthorization { status in
                 cont.resume(returning: status == .authorized)
@@ -205,8 +201,47 @@ final class SpeechTranscriber {
         }
     }
 
-    private func requestMicAuthorization() async -> Bool {
+    private nonisolated static func requestMicAuthorization() async -> Bool {
         await AVAudioApplication.requestRecordPermission()
+    }
+
+    private nonisolated static func installAudioTap(
+        on engine: AVAudioEngine,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        onLevel: @escaping @Sendable (CGFloat) -> Void
+    ) {
+        let inputNode = engine.inputNode
+        inputNode.removeTap(onBus: 0)
+        let outFormat = inputNode.outputFormat(forBus: 0)
+        let format: AVAudioFormat? = (outFormat.sampleRate > 0 && outFormat.channelCount > 0) ? outFormat : nil
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            request.append(buffer)
+            guard let channelData = buffer.floatChannelData?[0] else { return }
+            let count = Int(buffer.frameLength)
+            guard count > 0 else { return }
+            var sum: Float = 0
+            var i = 0
+            while i < count {
+                let s = channelData[i]
+                sum += s * s
+                i += 4
+            }
+            let rms = sqrt(sum / Float(max(1, count / 4)))
+            onLevel(CGFloat(rms))
+        }
+    }
+
+    private nonisolated static func beginRecognitionTask(
+        recognizer: SFSpeechRecognizer,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        onUpdate: @escaping @Sendable (String?, Bool, Bool) -> Void
+    ) -> SFSpeechRecognitionTask {
+        recognizer.recognitionTask(with: request) { result, error in
+            let text = result?.bestTranscription.formattedString
+            let isFinal = result?.isFinal ?? false
+            let hadError = error != nil
+            onUpdate(text, isFinal, hadError)
+        }
     }
 }
 

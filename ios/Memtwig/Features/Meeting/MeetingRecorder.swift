@@ -102,17 +102,13 @@ final class MeetingRecorder {
         currentSegmentStartSeconds = 0
         lastActivitySyncSeconds = 0
 
-        let speechOK = await withCheckedContinuation { cont in
-            SFSpeechRecognizer.requestAuthorization { status in
-                cont.resume(returning: status == .authorized)
-            }
-        }
+        let speechOK = await Self.requestSpeechAuthorization()
         guard speechOK else {
             phase = .permissionDenied("Enable Speech Recognition in Settings to transcribe meetings.")
             return
         }
 
-        let micOK = await AVAudioApplication.requestRecordPermission()
+        let micOK = await Self.requestMicAuthorization()
         guard micOK else {
             phase = .permissionDenied("Enable Microphone access in Settings to record meetings.")
             return
@@ -272,22 +268,15 @@ final class MeetingRecorder {
         self.recognitionRequest = request
         self.currentSegmentStartSeconds = elapsedSeconds
 
-        let inputNode = engine.inputNode
-        inputNode.removeTap(onBus: 0)
-        let format = inputNode.outputFormat(forBus: 0)
-        let sink = MeetingAudioSink(request: request) { [weak self] rms in
+        // Install audio tap & start recognition in nonisolated helpers so Swift 6
+        // never injects MainActor executor assertions on CoreAudio/Speech threads.
+        Self.installAudioTap(on: engine, request: request) { [weak self] rms in
             Task { @MainActor [weak self] in
                 self?.pushLevel(rms)
             }
         }
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            sink.handle(buffer)
-        }
 
-        recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            let text = result?.bestTranscription.formattedString
-            let isFinal = result?.isFinal ?? false
-            let hadError = error != nil
+        recognitionTask = Self.beginRecognitionTask(recognizer: recognizer, request: request) { [weak self] text, isFinal, hadError in
             Task { @MainActor [weak self] in
                 guard let self, self.phase == .recording else { return }
                 if let text, !text.isEmpty {
@@ -385,6 +374,56 @@ final class MeetingRecorder {
         let state = makeActivityState()
         Task.detached {
             await Self.applyActivityEnd(id: id, state: state)
+        }
+    }
+
+    private nonisolated static func requestSpeechAuthorization() async -> Bool {
+        await withCheckedContinuation { cont in
+            SFSpeechRecognizer.requestAuthorization { status in
+                cont.resume(returning: status == .authorized)
+            }
+        }
+    }
+
+    private nonisolated static func requestMicAuthorization() async -> Bool {
+        await AVAudioApplication.requestRecordPermission()
+    }
+
+    private nonisolated static func installAudioTap(
+        on engine: AVAudioEngine,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        onLevel: @escaping @Sendable (CGFloat) -> Void
+    ) {
+        let inputNode = engine.inputNode
+        inputNode.removeTap(onBus: 0)
+        let outFormat = inputNode.outputFormat(forBus: 0)
+        let format: AVAudioFormat? = (outFormat.sampleRate > 0 && outFormat.channelCount > 0) ? outFormat : nil
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            request.append(buffer)
+            guard let ch = buffer.floatChannelData?[0] else { return }
+            let count = Int(buffer.frameLength)
+            guard count > 0 else { return }
+            var sum: Float = 0
+            var i = 0
+            while i < count {
+                let s = ch[i]
+                sum += s * s
+                i += 4
+            }
+            onLevel(CGFloat(sqrt(sum / Float(max(1, count / 4)))))
+        }
+    }
+
+    private nonisolated static func beginRecognitionTask(
+        recognizer: SFSpeechRecognizer,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        onUpdate: @escaping @Sendable (String?, Bool, Bool) -> Void
+    ) -> SFSpeechRecognitionTask {
+        recognizer.recognitionTask(with: request) { result, error in
+            let text = result?.bestTranscription.formattedString
+            let isFinal = result?.isFinal ?? false
+            let hadError = error != nil
+            onUpdate(text, isFinal, hadError)
         }
     }
 
