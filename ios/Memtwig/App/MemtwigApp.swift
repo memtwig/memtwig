@@ -111,45 +111,72 @@ struct MainTabView: View {
     private var bottomAccessory: some View {
         switch selectedTab {
         case .notes, .search:
-            Button {
-                Haptics.light()
-                showingCapture = true
-            } label: {
-                HStack(spacing: 8) {
+            HStack(spacing: 14) {
+                Button {
+                    Haptics.light()
+                    showingCapture = true
+                } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.mtAmberInk)
-                    Text("New note")
-                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .foregroundStyle(Color.mtInk)
-                    Spacer()
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.mtCTAInk)
+                        .frame(width: 34, height: 34)
+                        .background(Color.mtCTA, in: Circle())
                 }
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 40)
+                .buttonStyle(.plain)
+                .accessibilityLabel("New note")
+
+                Spacer(minLength: 4)
+
+                Button {
+                    Haptics.light()
+                    showingCapture = true
+                } label: {
+                    Image(systemName: "mic")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Color.mtInk2)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Voice note")
+
+                Button {
+                    Haptics.light()
+                    showingCapture = true
+                } label: {
+                    Image(systemName: "camera")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Color.mtInk2)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Photo note")
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 42)
 
         case .episodes:
-            Button {
-                Haptics.light()
-                showingAddEpisode = true
-            } label: {
-                HStack(spacing: 8) {
+            HStack(spacing: 12) {
+                Button {
+                    Haptics.light()
+                    showingAddEpisode = true
+                } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.mtAmberInk)
-                    Text("Log an episode")
-                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        .foregroundStyle(Color.mtInk)
-                    Spacer()
-                    Text("Today")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.mtInk3)
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.mtCTAInk)
+                        .frame(width: 34, height: 34)
+                        .background(Color.mtCTA, in: Circle())
                 }
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 40)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Log an episode")
+
+                Text("Today")
+                    .font(.system(.subheadline, design: .rounded, weight: .medium))
+                    .foregroundStyle(Color.mtInk2)
+
+                Spacer()
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 42)
 
         case .curator:
             if let job = store.activeCuratorJob {
@@ -162,25 +189,25 @@ struct MainTabView: View {
                     Spacer()
                 }
                 .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 40)
+                .frame(maxWidth: .infinity, minHeight: 42)
             } else {
-                Button {
-                    Haptics.light()
-                    showingCapture = true
-                } label: {
-                    HStack(spacing: 8) {
+                HStack {
+                    Button {
+                        Haptics.light()
+                        showingCapture = true
+                    } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color.mtAmberInk)
-                        Text("New note")
-                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                            .foregroundStyle(Color.mtInk)
-                        Spacer()
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.mtCTAInk)
+                            .frame(width: 34, height: 34)
+                            .background(Color.mtCTA, in: Circle())
                     }
-                    .padding(.horizontal, 16)
-                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("New note")
+                    Spacer()
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 42)
             }
         }
     }

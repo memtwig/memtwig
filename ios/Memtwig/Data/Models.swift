@@ -381,18 +381,44 @@ enum MarkdownStripper {
 }
 
 enum AuthorInference {
-    /// Extracts `[YYYY-MM-DD · source]` tag if present in a line/text.
+    /// Extracts ANY `[YYYY-MM-DD · source]` tags anywhere in a line, returning the most recent agent/date and clean human prose.
     static func extractTag(from line: String) -> (date: String, source: String, agent: Author.Agent, cleanLine: String)? {
-        let pattern = #"^\s*(?:[-*]\s+)?\[(\d{4}-\d{2}-\d{2})\s*[·•-]\s*([^\]]+)\]\s*(.*)$"#
-        guard let re = try? NSRegularExpression(pattern: pattern),
-              let m = re.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
-              let rDate = Range(m.range(at: 1), in: line),
-              let rSrc = Range(m.range(at: 2), in: line),
-              let rRest = Range(m.range(at: 3), in: line)
-        else { return nil }
-        let src = String(line[rSrc]).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let agent = Author.Agent.match(src) else { return nil }
-        return (String(line[rDate]), src, agent, String(line[rRest]))
+        let pattern = #"\[(\d{4}-\d{2}-\d{2})\s*[·•-]\s*([^\]]+)\]\s*"#
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let matches = re.matches(in: line, range: NSRange(line.startIndex..., in: line))
+        guard !matches.isEmpty else { return nil }
+
+        var matchedDate = ""
+        var matchedSrc = ""
+        var matchedAgent: Author.Agent?
+
+        for m in matches.reversed() {
+            if let rDate = Range(m.range(at: 1), in: line),
+               let rSrc = Range(m.range(at: 2), in: line)
+            {
+                let d = String(line[rDate])
+                let src = String(line[rSrc]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if matchedDate.isEmpty {
+                    matchedDate = d
+                    matchedSrc = src
+                }
+                if matchedAgent == nil, let a = Author.Agent.match(src) {
+                    matchedAgent = a
+                    matchedDate = d
+                    matchedSrc = src
+                }
+            }
+        }
+
+        let stripped = re.stringByReplacingMatches(
+            in: line,
+            range: NSRange(line.startIndex..., in: line),
+            withTemplate: ""
+        )
+        .replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+        .trimmingCharacters(in: .whitespaces)
+
+        return (matchedDate, matchedSrc, matchedAgent ?? .other, stripped)
     }
 
     static func primaryAgent(in text: String) -> Author.Agent? {

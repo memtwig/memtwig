@@ -54,98 +54,110 @@ struct NoteEditorScreen: View {
                         .foregroundStyle(Color.mtCTAInk)
                 }
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        // Borderless Apple Notes–style rounded title
-                        TextField("Title", text: $document.title, axis: .vertical)
-                            .font(.system(size: 30, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.mtInk)
-                            .onChange(of: document.title) { _, _ in scheduleAutosave() }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            // Borderless Apple Notes–style rounded title
+                            TextField("Title", text: $document.title, axis: .vertical)
+                                .font(.system(size: 30, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color.mtInk)
+                                .onChange(of: document.title) { _, _ in scheduleAutosave() }
 
-                        // Calm metadata row + "Agent edits" toggle
-                        HStack(spacing: 12) {
-                            if let detail, !detail.updated.isEmpty {
-                                Text("Edited \(NoteDayGroup.relativeLabel(from: detail.updated))")
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.mtInk3)
-                            }
-                            if let detail, !detail.inAIContext {
-                                Label("Private", systemImage: "lock.fill")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Color.mtAmberInk)
-                            }
-                            if isSaving {
-                                ProgressView().controlSize(.mini)
-                            } else if justSaved {
-                                Label("Saved", systemImage: "checkmark")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(Color.mtAdd)
-                                    .transition(.opacity)
-                            }
-
-                            Spacer()
-
-                            if !document.agentsInDocument.isEmpty {
-                                Button {
-                                    Haptics.light()
-                                    withAnimation(.snappy(duration: 0.2)) {
-                                        showAgentEdits.toggle()
-                                    }
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        Circle()
-                                            .fill(showAgentEdits ? Color.mtCTA : Color.mtInk3.opacity(0.4))
-                                            .frame(width: 7, height: 7)
-                                        Text("Agent edits")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(showAgentEdits ? Color.mtInk : Color.mtInk3)
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Color.mtPill, in: Capsule())
+                            // Calm metadata row + "Agent edits" toggle
+                            HStack(spacing: 12) {
+                                if let detail, !detail.updated.isEmpty {
+                                    Text("Edited \(NoteDayGroup.relativeLabel(from: detail.updated))")
+                                        .font(.footnote)
+                                        .foregroundStyle(Color.mtInk3)
                                 }
-                                .buttonStyle(.plain)
+                                if let detail, !detail.inAIContext {
+                                    Label("Private", systemImage: "lock.fill")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Color.mtAmberInk)
+                                }
+                                if isSaving {
+                                    ProgressView().controlSize(.mini)
+                                } else if justSaved {
+                                    Label("Saved", systemImage: "checkmark")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(Color.mtAdd)
+                                        .transition(.opacity)
+                                }
+
+                                Spacer()
+
+                                if !document.agentsInDocument.isEmpty {
+                                    Button {
+                                        Haptics.light()
+                                        withAnimation(.snappy(duration: 0.2)) {
+                                            showAgentEdits.toggle()
+                                        }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Circle()
+                                                .fill(showAgentEdits ? Color.mtCTA : Color.mtInk3.opacity(0.4))
+                                                .frame(width: 7, height: 7)
+                                            Text("Agent edits")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(showAgentEdits ? Color.mtInk : Color.mtInk3)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color.mtPill, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
-                        }
-                        .padding(.bottom, 6)
+                            .padding(.bottom, 6)
 
-                        if let errorMessage {
-                            Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                                .font(.footnote)
-                                .foregroundStyle(Color.mtRemove)
-                        }
-
-                        // Native WYSIWYG blocks (zero Markdown symbols)
-                        ForEach($document.blocks) { $block in
-                            WYSIWYGBlockView(
-                                block: $block,
-                                showAgentEdits: showAgentEdits,
-                                isEditing: isEditing,
-                                focusedBlock: $focusedBlock,
-                                onFocus: { activeBlockID = block.id },
-                                onMutated: {
-                                    applyInstantShortcuts(for: block.id)
-                                    scheduleAutosave()
-                                },
-                                onKeep: { keepAgentBlock(id: block.id) },
-                                onRevert: { revertAgentBlock(id: block.id) },
-                                onOpenLink: { target in openWikilink(target) }
-                            )
-                        }
-
-                        // Tap empty space below blocks to append & start writing like Apple Notes
-                        Color.clear
-                            .frame(height: 140)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                appendBlock(.paragraph)
+                            if let errorMessage {
+                                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                                    .font(.footnote)
+                                    .foregroundStyle(Color.mtRemove)
                             }
+
+                            // Native WYSIWYG blocks (zero Markdown symbols)
+                            ForEach($document.blocks) { $block in
+                                WYSIWYGBlockView(
+                                    block: $block,
+                                    showAgentEdits: showAgentEdits,
+                                    isEditing: isEditing,
+                                    focusedBlock: $focusedBlock,
+                                    onFocus: { activeBlockID = block.id },
+                                    onMutated: {
+                                        applyInstantShortcuts(for: block.id)
+                                        scheduleAutosave()
+                                    },
+                                    onKeep: { keepAgentBlock(id: block.id) },
+                                    onRevert: { revertAgentBlock(id: block.id) },
+                                    onOpenLink: { target in openWikilink(target) }
+                                )
+                                .id(block.id)
+                            }
+
+                            // Generous tap area & keyboard clearance so bottom blocks always scroll well above keyboard
+                            Color.clear
+                                .frame(height: 280)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    appendBlock(.paragraph)
+                                }
+                        }
+                        .padding(.horizontal, MTSpace.screen)
+                        .padding(.top, 12)
+                        .padding(.bottom, 60)
                     }
-                    .padding(.horizontal, MTSpace.screen)
-                    .padding(.top, 12)
-                    .padding(.bottom, 40)
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: focusedBlock) { _, newID in
+                        guard let id = newID else { return }
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(120))
+                            withAnimation(.snappy(duration: 0.25)) {
+                                proxy.scrollTo(id, anchor: .center)
+                            }
+                        }
+                    }
                 }
-                .scrollDismissesKeyboard(.interactively)
             }
         }
         .navigationBarTitleDisplayMode(.inline)

@@ -31,7 +31,7 @@ struct NotesHomeView: View {
             if let folder = selectedFolder {
                 if folder == "__root__" {
                     if !note.folder.isEmpty { return false }
-                } else if note.folder != folder {
+                } else if note.folder != folder && !note.folder.hasPrefix(folder + "/") {
                     return false
                 }
             }
@@ -184,7 +184,6 @@ struct NotesHomeView: View {
                         showingFolders = true
                     } label: {
                         Label("Folders", systemImage: "folder")
-                            .labelStyle(.iconOnly)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -199,9 +198,9 @@ struct NotesHomeView: View {
             }
             .sheet(isPresented: $showingFolders) {
                 FoldersSheet(
+                    notes: store.notes,
                     folders: availableFolders,
-                    selectedFolder: $selectedFolder,
-                    totalNotes: store.notes.count
+                    selectedFolder: $selectedFolder
                 )
             }
             .onChange(of: pendingOpenPath) { _, newPath in
@@ -339,53 +338,120 @@ private struct MultiplayerNoteCard: View {
     }
 }
 
+private struct FolderTreeNode: Identifiable {
+    let id: String // full path like "progetti/memtwig"
+    let name: String
+    let count: Int
+    var children: [FolderTreeNode]
+
+    var isPrivate: Bool {
+        id == "private" || id.hasPrefix("private/")
+    }
+
+    static func build(from folders: [String], notes: [NoteSummary]) -> [FolderTreeNode] {
+        var allPaths = Set(folders.filter { !$0.isEmpty })
+        for n in notes where !n.folder.isEmpty {
+            allPaths.insert(n.folder)
+            var parts = n.folder.split(separator: "/").map(String.init)
+            while parts.count > 1 {
+                parts.removeLast()
+                allPaths.insert(parts.joined(separator: "/"))
+            }
+        }
+
+        func countFor(_ prefix: String) -> Int {
+            notes.filter { $0.folder == prefix || $0.folder.hasPrefix(prefix + "/") }.count
+        }
+
+        func childrenOf(_ parent: String?) -> [FolderTreeNode] {
+            let direct = allPaths.filter { path in
+                if let parent {
+                    guard path.hasPrefix(parent + "/") else { return false }
+                    let rest = String(path.dropFirst(parent.count + 1))
+                    return !rest.contains("/")
+                } else {
+                    return !path.contains("/")
+                }
+            }.sorted()
+
+            return direct.map { path in
+                let name = path.split(separator: "/").last.map(String.init) ?? path
+                return FolderTreeNode(
+                    id: path,
+                    name: name,
+                    count: countFor(path),
+                    children: childrenOf(path)
+                )
+            }
+        }
+
+        return childrenOf(nil)
+    }
+}
+
 private struct FoldersSheet: View {
+    let notes: [NoteSummary]
     let folders: [String]
     @Binding var selectedFolder: String?
-    let totalNotes: Int
     @Environment(\.dismiss) private var dismiss
+
+    private var tree: [FolderTreeNode] {
+        FolderTreeNode.build(from: folders, notes: notes)
+    }
+
+    private var rootCount: Int {
+        notes.filter { $0.folder.isEmpty }.count
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                Button {
-                    selectedFolder = nil
-                    dismiss()
-                } label: {
-                    HStack {
-                        Label("All notes", systemImage: "tray.full")
-                            .foregroundStyle(Color.mtInk)
-                        Spacer()
-                        Text("\(totalNotes)")
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(Color.mtInk3)
-                        if selectedFolder == nil {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(Color.mtAmberInk)
+                Section {
+                    Button {
+                        Haptics.light()
+                        selectedFolder = nil
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Label("All notes", systemImage: "tray.full")
+                                .foregroundStyle(Color.mtInk)
+                            Spacer()
+                            Text("\(notes.count)")
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(Color.mtInk3)
+                            if selectedFolder == nil {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(Color.mtAmberInk)
+                            }
+                        }
+                    }
+
+                    if rootCount > 0 {
+                        Button {
+                            Haptics.light()
+                            selectedFolder = "__root__"
+                            dismiss()
+                        } label: {
+                            HStack {
+                                Label("Vault root", systemImage: "doc.text")
+                                    .foregroundStyle(Color.mtInk)
+                                Spacer()
+                                Text("\(rootCount)")
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(Color.mtInk3)
+                                if selectedFolder == "__root__" {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Color.mtAmberInk)
+                                }
+                            }
                         }
                     }
                 }
 
-                if !folders.isEmpty {
+                if !tree.isEmpty {
                     Section("Folders") {
-                        ForEach(folders, id: \.self) { folder in
-                            Button {
-                                selectedFolder = folder
-                                dismiss()
-                            } label: {
-                                HStack {
-                                    Label(
-                                        folder,
-                                        systemImage: folder.hasPrefix("private") ? "lock.fill" : "folder"
-                                    )
-                                    .foregroundStyle(Color.mtInk)
-                                    Spacer()
-                                    if selectedFolder == folder {
-                                        Image(systemName: "checkmark")
-                                            .foregroundStyle(Color.mtAmberInk)
-                                    }
-                                }
-                            }
+                        ForEach(tree) { node in
+                            FolderTreeRow(node: node, selectedFolder: $selectedFolder, dismiss: dismiss)
                         }
                     }
                 }
@@ -399,6 +465,52 @@ private struct FoldersSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+private struct FolderTreeRow: View {
+    let node: FolderTreeNode
+    @Binding var selectedFolder: String?
+    let dismiss: DismissAction
+    @State private var isExpanded = false
+
+    var body: some View {
+        if node.children.isEmpty {
+            rowButton
+        } else {
+            DisclosureGroup(isExpanded: $isExpanded) {
+                ForEach(node.children) { child in
+                    FolderTreeRow(node: child, selectedFolder: $selectedFolder, dismiss: dismiss)
+                }
+            } label: {
+                rowButton
+            }
+        }
+    }
+
+    private var rowButton: some View {
+        Button {
+            Haptics.light()
+            selectedFolder = node.id
+            dismiss()
+        } label: {
+            HStack {
+                Label(
+                    node.name,
+                    systemImage: node.isPrivate ? "lock.fill" : "folder.fill"
+                )
+                .foregroundStyle(node.isPrivate ? Color.mtAmberInk : Color.mtInk)
+                Spacer()
+                Text("\(node.count)")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(Color.mtInk3)
+                if selectedFolder == node.id {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(Color.mtAmberInk)
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
 
