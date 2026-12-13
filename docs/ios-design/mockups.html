@@ -1,0 +1,1218 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Memtwig for iOS · v0.2 design mockups (v2: airy + multiplayer)</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%231B2636'/%3E%3Cpath d='M15 44.5V28C15 23 18.8 19.5 23.5 19.5C28.2 19.5 32 23 32 28V44.5' stroke='%23F6F3EC' stroke-width='5.2' stroke-linecap='round' fill='none'/%3E%3Cpath d='M32 28C32 23 35.8 19.5 40.5 19.5C45.2 19.5 49 23 49 28V35' stroke='%23F6F3EC' stroke-width='5.2' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='49' cy='43.8' r='4.2' fill='%23E8A962'/%3E%3C/svg%3E">
+<!-- Optional web fallbacks. On Apple devices SF Pro / SF Pro Rounded are used and these never load. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Nunito:wght@600;700&display=swap">
+<style>
+/* ═════════════════════ Tokens (mirror UX-AUDIT.md §2, v2) ═════════════════════ */
+:root{
+  --sf:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Inter","Segoe UI",system-ui,sans-serif;
+  --rd:"SF Pro Rounded",ui-rounded,"Nunito",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+  --cta:#E8A962; --cta-ink:#1B2636;
+}
+html[data-theme="light"]{
+  color-scheme:light;
+  --page:#EEEAE1; --page-ink:#1B2636; --page-ink2:#5A6270; --page-card:rgba(255,255,255,.62); --page-line:rgba(27,38,54,.08); --page-accent:#8F5212;
+  --canvas:#F6F3EC; --paper:#FBF9F5; --surface:#FFFFFF; --raised:#F0ECE4;
+  --ink:#1B2636; --ink2:#5A6270; --ink3:#646A74; --sep:rgba(27,38,54,.08); --pill:rgba(27,38,54,.055); --code:#F3EFE7;
+  --amber-ink:#8F5212; --amber-soft:rgba(232,169,98,.22); --dot-off:rgba(27,38,54,.16);
+  --add:#386347; --rem:#A8342A;
+  --soft:0 1px 1px rgba(27,38,54,.025),0 10px 28px -16px rgba(27,38,54,.16);
+  /* agents: ink = label text (≥4.5:1 on surface), line = signature line, soft = block wash */
+  --c-claude:#A4492B; --l-claude:#D97757; --s-claude:rgba(217,119,87,.075); --x-claude:rgba(217,119,87,.20);
+  --c-hermes:#2B6E5F; --l-hermes:#3E9A85; --s-hermes:rgba(62,154,133,.075); --x-hermes:rgba(62,154,133,.20);
+  --c-gemini:#3F55C9; --l-gemini:#6276EE; --s-gemini:rgba(98,118,238,.075);
+  --c-codex:#3C4656;  --l-codex:#5E6A80;  --s-codex:rgba(94,106,128,.075);
+  --c-cur:#8F5212;    --l-cur:#E0973F;    --s-cur:rgba(224,151,63,.09);
+  --g-bg:rgba(251,249,245,.70); --g-strong:rgba(253,252,249,.90); --g-hi:rgba(255,255,255,.95); --g-lo:rgba(27,38,54,.05); --g-stroke:rgba(27,38,54,.06);
+  --g-shadow:0 14px 34px -10px rgba(27,38,54,.18),0 2px 6px rgba(27,38,54,.05); --g-sel:rgba(27,38,54,.065); --g-ring:#FAF8F3;
+  --kb-bg:rgba(222,218,210,.80); --key:#FFFFFF; --key2:rgba(166,170,178,.55); --key-ink:#0B0D10; --key-shadow:0 1px 0 rgba(0,0,0,.18);
+  --dim:rgba(27,38,54,.26);
+  --ill-card:#FFFFFF; --ill-card2:#F1ECE2; --ill-line:rgba(27,38,54,.16); --ill-text:rgba(27,38,54,.13); --ill-strong:rgba(27,38,54,.78);
+  --ill-shadow:rgba(27,38,54,.20); --ill-ring:#F6F3EC; --ill-glow:rgba(232,169,98,.30); --ill-safe:rgba(232,169,98,.10); --ill-shackle:#1B2636; --ill-ink:#1B2636;
+}
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --page:#07090C; --page-ink:#F3EFE7; --page-ink2:#A3A09A; --page-card:rgba(23,28,36,.66); --page-line:rgba(243,239,231,.08); --page-accent:#E8A962;
+  --canvas:#0D1015; --paper:#0F1318; --surface:#171C24; --raised:#1E2530;
+  --ink:#F3EFE7; --ink2:#A3A09A; --ink3:#93908A; --sep:rgba(243,239,231,.08); --pill:rgba(243,239,231,.075); --code:#1B212B;
+  --amber-ink:#E8A962; --amber-soft:rgba(232,169,98,.16); --dot-off:rgba(243,239,231,.18);
+  --add:#7EB08E; --rem:#F39A8C;
+  --soft:none;
+  --c-claude:#F2A88B; --l-claude:#E08A66; --s-claude:rgba(224,138,102,.09); --x-claude:rgba(224,138,102,.22);
+  --c-hermes:#86D1BE; --l-hermes:#4FB39B; --s-hermes:rgba(79,179,155,.09); --x-hermes:rgba(79,179,155,.22);
+  --c-gemini:#AAB7FF; --l-gemini:#7D8FF5; --s-gemini:rgba(125,143,245,.10);
+  --c-codex:#C4CBD7;  --l-codex:#8693A8;  --s-codex:rgba(134,147,168,.10);
+  --c-cur:#F0BF7E;    --l-cur:#E8A962;    --s-cur:rgba(232,169,98,.10);
+  --g-bg:rgba(36,41,50,.70); --g-strong:rgba(32,37,46,.92); --g-hi:rgba(255,255,255,.16); --g-lo:rgba(0,0,0,.25); --g-stroke:rgba(255,255,255,.08);
+  --g-shadow:0 14px 34px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3); --g-sel:rgba(255,255,255,.10); --g-ring:#2A303A;
+  --kb-bg:rgba(32,35,40,.86); --key:rgba(255,255,255,.22); --key2:rgba(255,255,255,.11); --key-ink:#FFFFFF; --key-shadow:0 1px 0 rgba(0,0,0,.35);
+  --dim:rgba(0,0,0,.52);
+  --ill-card:#1E2430; --ill-card2:#161B23; --ill-line:rgba(243,239,231,.16); --ill-text:rgba(243,239,231,.14); --ill-strong:rgba(243,239,231,.82);
+  --ill-shadow:rgba(0,0,0,.55); --ill-ring:#0D1015; --ill-glow:rgba(232,169,98,.20); --ill-safe:rgba(232,169,98,.07); --ill-shackle:#D3D8E0; --ill-ink:#F3EFE7;
+}
+
+/* ═════════════════════ Page chrome ═════════════════════ */
+*{box-sizing:border-box;margin:0;padding:0}
+html{background:var(--page);transition:background .35s ease}
+body{font-family:var(--sf);color:var(--page-ink);-webkit-font-smoothing:antialiased;line-height:1.45;min-height:100vh;
+  background:radial-gradient(55% 38% at 88% -6%,rgba(232,169,98,.18),transparent 70%),radial-gradient(45% 36% at 0% 100%,rgba(62,154,133,.08),transparent 70%),var(--page);background-attachment:fixed}
+a{color:inherit}
+button{font:inherit;color:inherit}
+.wrap{max-width:1440px;margin:0 auto;padding:0 clamp(16px,4vw,48px)}
+header.site{position:sticky;top:0;z-index:50;backdrop-filter:blur(22px) saturate(170%);-webkit-backdrop-filter:blur(22px) saturate(170%);
+  background:color-mix(in srgb,var(--page) 74%,transparent);border-bottom:.5px solid var(--page-line)}
+.site-in{display:flex;align-items:center;gap:14px;min-height:66px;flex-wrap:wrap;padding-block:10px}
+.brand{display:flex;align-items:center;gap:11px;margin-right:auto;min-width:0}
+.brand svg{width:36px;height:36px;flex:none;border-radius:11px;box-shadow:0 6px 16px -6px rgba(27,38,54,.5)}
+.brand b{font-family:var(--rd);font-weight:600;font-size:17px;display:block}
+.brand span{font-size:12.5px;color:var(--page-ink2);display:block}
+.jump{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;max-width:100%}
+.jump::-webkit-scrollbar{display:none}
+.jump a{font-family:var(--rd);font-size:13px;font-weight:600;text-decoration:none;padding:8px 13px;border-radius:99px;color:var(--page-ink2);white-space:nowrap;background:var(--page-card)}
+.jump a:hover{color:var(--page-ink)}
+.seg{display:inline-flex;padding:3px;border-radius:99px;background:var(--page-card)}
+.seg button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-family:var(--rd);font-size:13.5px;font-weight:600;padding:8px 15px;border-radius:99px;color:var(--page-ink2);transition:all .25s}
+.seg button svg{width:15px;height:15px}
+.seg button[aria-pressed="true"]{background:var(--page-ink);color:var(--page)}
+.seg button:focus-visible,.jump a:focus-visible{outline:2px solid var(--amber-ink);outline-offset:2px}
+
+.hero{padding:clamp(40px,6vw,84px) 0 30px;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:clamp(24px,4vw,64px);align-items:end}
+.hero h1{font-family:var(--rd);font-weight:600;font-size:clamp(36px,5vw,60px);line-height:1.04;letter-spacing:-.025em;margin:0 0 16px}
+.hero p{color:var(--page-ink2);font-size:clamp(15px,1.4vw,17.5px);max-width:58ch}
+.rules{display:grid;gap:10px}
+.rule{display:flex;gap:14px;align-items:flex-start;padding:15px 18px;border-radius:22px;background:var(--page-card)}
+.rule i{font-style:normal;font-family:var(--rd);font-size:13px;font-weight:600;color:var(--page-accent);padding-top:1px;min-width:18px}
+.rule b{font-family:var(--rd);font-weight:600;font-size:15px;display:block}
+.rule span{font-size:13.5px;color:var(--page-ink2)}
+
+.tokens{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:8px 0}
+.tok{border-radius:20px;overflow:hidden;background:var(--page-card);display:flex;align-items:center;gap:12px;padding:10px 12px}
+.tok .sw{width:38px;height:38px;border-radius:13px;flex:none;box-shadow:inset 0 0 0 .5px var(--page-line)}
+.tok b{font-family:var(--rd);font-weight:600;font-size:13px;display:block}
+.tok code{font-family:var(--mono);font-size:11px;color:var(--page-ink2)}
+html[data-theme="light"] .d-only, html[data-theme="dark"] .l-only{display:none}
+
+.screens{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr));gap:clamp(48px,5vw,72px) clamp(20px,3vw,40px);padding:44px 0 72px}
+.shot{display:flex;flex-direction:column;align-items:center;gap:24px;scroll-margin-top:96px;min-width:0}
+.device-wrap{flex:none}
+.cap{width:min(100%,417px)}
+.cap h2{font-family:var(--rd);font-weight:600;font-size:22px;line-height:1.2;letter-spacing:-.015em;margin:0 0 8px;display:flex;gap:10px;align-items:baseline}
+.cap h2 .n{font-size:14px;color:var(--page-accent);font-variant-numeric:tabular-nums}
+.cap p{font-size:14.5px;color:var(--page-ink2)}
+.cap ul{list-style:none;margin-top:12px;display:grid;gap:8px}
+.cap li{font-size:13.5px;padding-left:18px;position:relative;color:var(--page-ink)}
+.cap li::before{content:"";position:absolute;left:2px;top:.55em;width:7px;height:7px;border-radius:50%;background:var(--cta)}
+.cap .fix{margin-top:14px;font-size:12.5px;color:var(--page-ink2);padding:10px 14px;border-radius:16px;background:var(--page-card)}
+.cap .fix b{color:var(--page-ink);font-family:var(--rd);font-weight:600}
+.cap code{font-family:var(--mono);font-size:.92em;overflow-wrap:anywhere}
+.cap .try{display:inline-flex;align-items:center;gap:6px;margin-top:12px;font-family:var(--rd);font-size:13px;font-weight:600;color:var(--page-accent)}
+footer{padding:30px 0 52px;border-top:.5px solid var(--page-line);color:var(--page-ink2);font-size:13px;display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
+@media (max-width:860px){.hero{grid-template-columns:1fr}}
+@media (max-width:600px){header.site{position:static}}
+
+/* ═════════════════════ Device ═════════════════════ */
+.device{width:417px;height:876px;zoom:var(--s,1);border-radius:68px;padding:12px;position:relative;
+  background:linear-gradient(145deg,#5b5e64 0%,#2c2e33 18%,#1a1b1f 50%,#2e3035 82%,#55585e 100%);
+  box-shadow:0 0 0 1.5px #0b0c0e inset,0 50px 90px -30px rgba(10,14,20,.5),0 18px 36px -18px rgba(10,14,20,.4)}
+.device::before{content:"";position:absolute;inset:4px;border-radius:64px;border:1.5px solid rgba(255,255,255,.07);pointer-events:none}
+.btn-side{position:absolute;width:4px;border-radius:2px;background:linear-gradient(90deg,#3a3c41,#1d1e22)}
+.scr{width:393px;height:852px;border-radius:56px;overflow:hidden;position:relative;background:var(--canvas);color:var(--ink);font-family:var(--sf);
+  font-size:17px;line-height:1.3;isolation:isolate;transition:background .35s ease,color .35s ease;--ring:var(--surface)}
+.scr svg.ic{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+:where(.scr) button{all:unset;cursor:pointer;box-sizing:border-box}
+.scr button:focus-visible,.scr [role="button"]:focus-visible{outline:2px solid var(--amber-ink);outline-offset:2px}
+.di{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:126px;height:37px;border-radius:20px;background:#000;z-index:60}
+.sb{position:absolute;top:0;left:0;right:0;height:54px;z-index:55;color:var(--ink);pointer-events:none}
+.sb .t{position:absolute;left:0;width:150px;top:18px;text-align:center;font-weight:600;font-size:17px;letter-spacing:-.01em}
+.sb .r{position:absolute;right:0;width:150px;top:21px;display:flex;gap:6px;justify-content:center;align-items:center}
+.sb .r svg{fill:currentColor}
+.home{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:139px;height:5px;border-radius:3px;background:var(--ink);z-index:70;opacity:.9}
+.edge-top{position:absolute;left:0;right:0;top:0;height:112px;z-index:20;pointer-events:none;
+  background:linear-gradient(var(--bgc,var(--canvas)) 0%,color-mix(in srgb,var(--bgc,var(--canvas)) 84%,transparent) 52%,transparent)}
+.edge-bot{position:absolute;left:0;right:0;bottom:0;height:200px;z-index:20;pointer-events:none;
+  background:linear-gradient(transparent,color-mix(in srgb,var(--bgc,var(--canvas)) 80%,transparent) 55%,var(--bgc,var(--canvas)) 92%)}
+
+/* Liquid Glass (controls only) */
+.glass{background:var(--g-bg);-webkit-backdrop-filter:blur(22px) saturate(190%);backdrop-filter:blur(22px) saturate(190%);
+  box-shadow:inset 0 1px .5px var(--g-hi),inset 0 -1px 1px var(--g-lo),0 0 0 .5px var(--g-stroke),var(--g-shadow)}
+.top{position:absolute;top:56px;left:16px;right:16px;height:44px;display:flex;align-items:center;gap:10px;z-index:40}
+.top .sp{flex:1}
+.gbtn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--ink);flex:none}
+.gcap{height:44px;border-radius:22px;display:flex;align-items:center;padding:0 4px;color:var(--ink);--ring:var(--g-ring)}
+.gcap > span{width:40px;height:44px;display:grid;place-items:center}
+.gprim{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--cta-ink);background:var(--cta);
+  box-shadow:inset 0 1px .5px rgba(255,255,255,.6),inset 0 -2px 3px rgba(0,0,0,.08),0 8px 18px -8px rgba(10,14,20,.28)}
+
+/* Tab bar + accessory (iOS 26) */
+.tabbar{position:absolute;left:16px;right:90px;bottom:26px;height:62px;border-radius:31px;display:flex;padding:4px;z-index:45}
+.tab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;font-weight:600;letter-spacing:.01em;border-radius:27px;color:var(--ink)}
+.tab svg.ic{width:24px;height:24px}
+.tab.on{background:var(--g-sel);color:var(--amber-ink)}
+.tsearch{position:absolute;right:16px;bottom:26px;width:62px;height:62px;border-radius:50%;display:grid;place-items:center;z-index:45;color:var(--ink)}
+.acc{position:absolute;left:16px;right:16px;bottom:98px;height:52px;border-radius:26px;display:flex;align-items:center;gap:10px;padding:0 7px 0 7px;z-index:45}
+.acc .plus{width:38px;height:38px;border-radius:50%;background:var(--cta);color:var(--cta-ink);display:grid;place-items:center;flex:none;box-shadow:inset 0 1px .5px rgba(255,255,255,.55)}
+.acc .plus svg.ic{width:19px;height:19px;stroke-width:2.4}
+.acc .ph{flex:1;font-size:16px;color:var(--ink2)}
+.acc .ico{width:38px;height:38px;display:grid;place-items:center;color:var(--ink2)}
+.acc .chip{font-family:var(--rd);font-size:13.5px;font-weight:600;padding:7px 12px;border-radius:99px;background:var(--g-sel);color:var(--ink);margin-right:2px}
+
+/* Shared content */
+.content{position:absolute;inset:0;padding-top:104px;overflow:hidden}
+.lt{font-family:var(--rd);font-size:34px;line-height:40px;font-weight:600;letter-spacing:-.012em;padding:0 24px}
+.lbl{font-family:var(--rd);font-size:15px;font-weight:600;color:var(--ink2);padding:26px 24px 10px}
+.mono{font-family:var(--mono)}
+.pills{display:flex;gap:8px;padding:20px 20px 0}
+.pill{height:36px;padding:0 16px;border-radius:18px;display:inline-flex;align-items:center;gap:6px;font-family:var(--rd);font-size:15px;font-weight:600;color:var(--ink2);background:var(--pill);transition:background .25s,color .25s;white-space:nowrap}
+.pill svg.ic{width:14px;height:14px}
+.pill[aria-pressed="true"]{background:var(--ink);color:var(--canvas)}
+.strip{display:flex;align-items:center;gap:12px;margin:18px 20px 0;padding:10px 14px 10px 10px;border-radius:24px;background:var(--surface);box-shadow:var(--soft);width:calc(100% - 40px)}
+.strip p{flex:1;min-width:0;font-size:15px;line-height:20px;color:var(--ink2)}
+.strip b{color:var(--ink);font-weight:600}
+.strip > svg.ic{width:16px;height:16px;color:var(--ink3);stroke-width:2.2}
+.bigbtn{height:56px;border-radius:28px;display:flex;align-items:center;justify-content:center;gap:9px;font-family:var(--rd);font-size:17.5px;font-weight:600;width:100%}
+.bigbtn.prim{background:var(--cta);color:var(--cta-ink);box-shadow:inset 0 1px .5px rgba(255,255,255,.6),inset 0 -2px 4px rgba(0,0,0,.07),0 12px 26px -14px rgba(10,14,20,.30)}
+.bigbtn.gl{color:var(--ink)}
+.bigbtn svg.ic{width:22px;height:22px}
+.txtbtn{font-family:var(--rd);font-size:15.5px;font-weight:600;color:var(--amber-ink);text-align:center;display:block;width:100%;padding:8px}
+
+/* Avatars: people are circles, agents are squircles (app-icon shape) */
+.av{--sz:26px;width:var(--sz);height:var(--sz);flex:none;display:inline-grid;place-items:center;border-radius:32%;color:#fff;
+  font-family:var(--rd);font-weight:600;font-size:calc(var(--sz) * .46);line-height:1;letter-spacing:0;position:relative;
+  box-shadow:0 0 0 2px var(--ring),inset 0 1px 0 rgba(255,255,255,.25)}
+.av.h{border-radius:50%}
+.av svg.ic{width:calc(var(--sz) * .56);height:calc(var(--sz) * .56);stroke:#fff;stroke-width:2;color:#fff}
+.x18{--sz:18px}.x20{--sz:20px}.x22{--sz:22px}.x26{--sz:26px}.x30{--sz:30px}.x34{--sz:34px}.x44{--sz:44px}.x64{--sz:64px}
+.a-you{background:linear-gradient(150deg,#34496A,#1B2636)}
+html[data-theme="dark"] .a-you{background:linear-gradient(150deg,#4A6188,#2A3B57)}
+.a-claude{background:linear-gradient(150deg,#E28C68,#C25A38)}
+.a-hermes{background:linear-gradient(150deg,#4FAE97,#247763)}
+.a-gemini{background:linear-gradient(150deg,#7C8FF8,#4A5FDB)}
+.a-codex{background:linear-gradient(150deg,#6C788E,#384252)}
+.a-cur{background:linear-gradient(150deg,#ECAE66,#C9792A)}
+.stack{display:inline-flex;align-items:center}
+.stack .av + .av{margin-left:calc(var(--sz) * -.32)}
+.stack .av:nth-child(1){z-index:3}.stack .av:nth-child(2){z-index:2}.stack .av:nth-child(3){z-index:1}
+.typing{position:absolute;right:-8px;bottom:-6px;height:13px;padding:0 3px;border-radius:7px;background:var(--surface);display:flex;gap:2px;align-items:center;box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.typing i{width:3px;height:3px;border-radius:50%;background:var(--ink2);animation:typ 1.2s infinite ease-in-out}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes typ{0%,60%,100%{opacity:.35;transform:none}30%{opacity:1;transform:translateY(-1.5px)}}
+.who{display:flex;align-items:center;gap:9px;margin-top:12px;font-size:13.5px;color:var(--ink2);min-width:0}
+.who em{font-style:normal;color:var(--ink3)}
+
+/* ── 01 Onboarding ── */
+.s-ob{--bgc:var(--canvas)}
+.ob-glow{position:absolute;inset:0;opacity:0;transition:opacity .7s ease;z-index:0}
+.ob-glow.on{opacity:1}
+.ob-glow.g1{background:radial-gradient(75% 42% at 50% 30%,rgba(232,169,98,.26),transparent 72%)}
+.ob-glow.g2{background:radial-gradient(75% 42% at 50% 30%,var(--x-claude),transparent 72%)}
+.ob-glow.g3{background:radial-gradient(75% 42% at 50% 30%,var(--x-hermes),transparent 72%)}
+.ob-skip{position:absolute;top:58px;right:18px;height:38px;padding:0 16px;border-radius:19px;font-family:var(--rd);font-size:15px;font-weight:600;color:var(--ink);z-index:6;display:grid;place-items:center}
+.ob-view{position:absolute;left:0;right:0;top:100px;height:560px;overflow:hidden;z-index:2;touch-action:pan-y;cursor:grab}
+.ob-track{display:flex;width:1179px;height:100%;transition:transform .6s cubic-bezier(.22,.8,.24,1)}
+.ob-slide{width:393px;flex:none;padding:0 30px;text-align:center}
+.ill{width:300px;height:280px;display:block;margin:18px auto 0;overflow:visible}
+.ill .t{font-family:var(--rd);font-weight:600;fill:#fff;text-anchor:middle;dominant-baseline:central}
+.ill .orb{fill:none;stroke:var(--ill-line);stroke-width:1.5;stroke-dasharray:2 7;stroke-linecap:round}
+.ill .lnk{fill:none;stroke:var(--ill-line);stroke-width:2;stroke-dasharray:1 6;stroke-linecap:round}
+.ill .card{fill:var(--ill-card)} .ill .card2{fill:var(--ill-card2)} .ill .tx{fill:var(--ill-text)} .ill .ts{fill:var(--ill-strong)}
+.ill .ring{fill:none;stroke:var(--ill-ring);stroke-width:4}
+.ob-slide h2{font-family:var(--rd);font-size:31px;line-height:36px;font-weight:600;letter-spacing:-.018em;margin-top:40px;text-wrap:balance}
+.ob-slide p{font-size:17px;line-height:24px;color:var(--ink2);margin:14px auto 0;max-width:310px;text-wrap:pretty}
+.ob-dots{position:absolute;left:0;right:0;bottom:136px;display:flex;justify-content:center;gap:4px;z-index:5}
+.ob-dots button{width:24px;height:24px;display:grid;place-items:center}
+.ob-dots button i{display:block;width:8px;height:8px;border-radius:4px;background:var(--dot-off);transition:width .4s cubic-bezier(.22,.8,.24,1),background .3s}
+.ob-dots button[aria-current="true"]{width:36px}
+.ob-dots button[aria-current="true"] i{width:26px;background:var(--ink)}
+.ob-cta{position:absolute;left:24px;right:24px;bottom:50px;z-index:5}
+@media (prefers-reduced-motion:reduce){.ob-track,.ob-glow,.ob-dots button i{transition:none}.typing i,.caret{animation:none}}
+
+/* ── 02 Sign in ── */
+.s-in{--bgc:var(--canvas)}
+.in-glow{position:absolute;inset:0;background:radial-gradient(70% 34% at 50% 18%,rgba(232,169,98,.22),transparent 72%)}
+.in-top{position:absolute;left:0;right:0;top:150px;text-align:center;padding:0 32px;z-index:2;transition:opacity .35s}
+.appicon{width:92px;height:92px;margin:0 auto;border-radius:27px;box-shadow:0 22px 40px -16px rgba(27,38,54,.55),0 0 0 .5px rgba(255,255,255,.08);overflow:hidden}
+.appicon svg{width:92px;height:92px;display:block}
+html[data-theme="dark"] .appicon{box-shadow:0 0 0 1px rgba(243,239,231,.14),0 22px 40px -16px rgba(0,0,0,.8)}
+.in-top h2{font-family:var(--rd);font-size:31px;line-height:36px;font-weight:600;letter-spacing:-.018em;margin-top:30px}
+.in-top p{font-size:17px;line-height:24px;color:var(--ink2);margin-top:10px}
+.in-form{position:absolute;left:24px;right:24px;bottom:40px;z-index:2;display:grid;gap:12px;transition:opacity .3s,transform .3s}
+.or{display:flex;align-items:center;gap:12px;font-size:14px;color:var(--ink3);margin:6px 8px}
+.or::before,.or::after{content:"";flex:1;height:.5px;background:var(--sep)}
+.field{height:56px;border-radius:20px;background:var(--surface);display:flex;align-items:center;gap:12px;padding:0 18px;box-shadow:var(--soft),0 0 0 .5px var(--sep);font-size:17px}
+.field svg.ic{width:20px;height:20px;color:var(--ink3)}
+.fine{text-align:center;font-size:14px;color:var(--ink2);margin-top:2px}
+.fine b{color:var(--amber-ink);font-weight:600}
+.in-mail{position:absolute;left:24px;right:24px;top:170px;bottom:40px;z-index:3;display:flex;flex-direction:column;align-items:center;text-align:center;opacity:0;pointer-events:none;transform:translateY(12px);transition:opacity .35s,transform .35s}
+.in-mail h2{font-family:var(--rd);font-size:31px;line-height:36px;font-weight:600;letter-spacing:-.018em;margin-top:26px}
+.in-mail p{font-size:17px;line-height:24px;color:var(--ink2);margin-top:10px}
+.in-mail p b{color:var(--ink);font-weight:600}
+.in-mail .bottom{margin-top:auto;width:100%;display:grid;gap:6px}
+.s-in.mail .in-top,.s-in.mail .in-form{opacity:0;pointer-events:none}
+.s-in.mail .in-form{transform:translateY(12px)}
+.s-in.mail .in-mail{opacity:1;pointer-events:auto;transform:none}
+
+/* ── 03 Notes home ── */
+.cards{display:grid;gap:10px;padding:0 16px}
+.nc{background:var(--surface);border-radius:24px;padding:16px 18px 15px;box-shadow:var(--soft)}
+.nc b{display:flex;align-items:center;gap:7px;font-family:var(--rd);font-size:17.5px;line-height:22px;font-weight:600;letter-spacing:-.005em}
+.nc b svg.ic{width:14px;height:14px;color:var(--ink3)}
+.nc p{font-size:15px;line-height:20px;color:var(--ink2);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grp[hidden],.nc[hidden]{display:none}
+
+/* ── 04/05 Editor ── */
+.s-ed{background:var(--paper);--bgc:var(--paper);--ring:var(--paper)}
+.co{height:44px;border-radius:22px;display:flex;align-items:center;gap:8px;padding:0 12px 0 9px;color:var(--ink);--ring:var(--g-ring)}
+.co svg.ic{width:13px;height:13px;stroke-width:2.4;color:var(--ink2)}
+.ed{position:absolute;left:0;right:0;top:118px;padding:0 26px;z-index:1}
+.ed h1{font-family:var(--rd);font-size:30px;line-height:36px;font-weight:600;letter-spacing:-.014em}
+.ed-meta{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;color:var(--ink3);height:30px}
+.ed-meta svg.ic{width:14px;height:14px;stroke-width:2.4;color:var(--add)}
+.agt{margin-left:auto;height:30px;padding:0 5px 0 12px;border-radius:15px;display:inline-flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;background:var(--pill);color:var(--ink2)}
+.agt .sw{width:30px;height:20px;border-radius:10px;background:var(--dot-off);position:relative;transition:background .25s}
+.agt .sw::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .25s cubic-bezier(.3,.7,.3,1.3)}
+.agt[aria-pressed="true"] .sw{background:var(--cta)}
+.agt[aria-pressed="true"] .sw::after{transform:translateX(10px)}
+.doc{margin-top:22px;font-size:17px;line-height:26px}
+.doc p{margin:0 0 14px}
+.doc h2{font-family:var(--rd);font-size:21px;line-height:27px;font-weight:600;letter-spacing:-.01em;margin:20px 0 8px}
+.ae{position:relative;margin:0 -12px 14px -14px;padding:10px 12px 10px 16px;border-radius:18px;background:var(--ag-soft);transition:background .35s,opacity .35s}
+.ae::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:2px;background:var(--ag);transition:opacity .35s}
+.ae > p{margin:0}
+.sigrow{display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap}
+.sig{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 9px 0 4px;border-radius:14px;font-size:13px;font-weight:600;color:var(--ag-ink);background:var(--surface);box-shadow:var(--soft),0 0 0 .5px var(--sep);--ring:var(--surface)}
+.sig .av{box-shadow:none}
+.sig svg.ic{width:12px;height:12px;stroke-width:2.6;transition:transform .25s}
+.ae.open .sig svg.ic{transform:rotate(180deg)}
+.acts{display:none;gap:6px}
+.ae.open .acts{display:inline-flex}
+.mini{height:28px;padding:0 13px;border-radius:14px;font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:5px}
+.mini svg.ic{width:13px;height:13px;stroke-width:2.6}
+.mini.keep{background:var(--ink);color:var(--canvas)}
+.mini.rev{background:var(--pill);color:var(--ink)}
+.doc.quiet .ae,.ae.kept{background:transparent}
+.doc.quiet .ae::before,.ae.kept::before{opacity:0}
+.doc.quiet .sigrow,.ae.kept .sigrow{display:none}
+.ae.gone > p,.ae.gone > .code{opacity:.4;text-decoration:line-through;text-decoration-color:var(--ink3)}
+.ae .undo{display:none;font-size:13px;color:var(--ink2);margin-top:8px}
+.ae .undo b{color:var(--amber-ink);font-weight:600;cursor:pointer}
+.ae.gone .sigrow{display:none}.ae.gone .undo{display:block}
+.ae.muted{background:transparent}.ae.muted .sigrow{display:none}.ae.muted::before{opacity:.75}
+.ck{display:flex;gap:12px;align-items:flex-start;margin:2px 0 8px;width:100%}
+.ck .box{width:24px;height:24px;border-radius:50%;border:1.7px solid var(--ink3);flex:none;margin-top:1px;display:grid;place-items:center;transition:all .25s}
+.ck .box svg.ic{width:13px;height:13px;stroke-width:3;opacity:0;stroke:var(--cta-ink)}
+.ck[aria-pressed="true"] .box{background:var(--cta);border-color:var(--cta)}
+.ck[aria-pressed="true"] .box svg.ic{opacity:1}
+.ck .t{transition:color .25s}
+.ck[aria-pressed="true"] .t{color:var(--ink3);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--ink3) 70%,transparent)}
+.wl{display:inline-flex;align-items:center;gap:5px;padding:0 10px 0 7px;border-radius:11px;background:var(--amber-soft);color:var(--amber-ink);font-weight:600;font-size:16px;line-height:26px;vertical-align:baseline;white-space:nowrap}
+.wl svg.ic{width:14px;height:14px;stroke-width:2.1}
+.icode{font-family:var(--mono);font-size:14.5px;background:var(--code);padding:2px 6px;border-radius:7px}
+.code{font-family:var(--mono);font-size:13.5px;line-height:21px;background:var(--code);border-radius:14px;padding:12px 14px;white-space:pre;overflow:hidden;color:var(--ink)}
+.code .k{color:var(--c-gemini)}.code .s{color:var(--c-hermes)}.code .n{color:var(--c-claude)}
+.caret{display:inline-block;width:2px;height:22px;background:var(--amber-ink);vertical-align:-4px;margin-left:1px;border-radius:1px;animation:blink 1.06s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.ebar{position:absolute;left:50%;transform:translateX(-50%);bottom:30px;height:52px;border-radius:26px;display:flex;align-items:center;padding:0 6px;z-index:45;color:var(--ink)}
+.ebar span{width:48px;height:48px;display:grid;place-items:center}
+.pop{position:absolute;top:108px;left:50%;width:316px;border-radius:28px;padding:8px;z-index:48;opacity:0;pointer-events:none;
+  transform:translateX(-50%) translateY(-6px) scale(.97);transform-origin:50% 0;transition:opacity .25s,transform .3s cubic-bezier(.22,.8,.24,1);background:var(--g-strong)}
+.pop.on{opacity:1;pointer-events:auto;transform:translateX(-50%)}
+.pop .r{display:flex;align-items:center;gap:12px;padding:10px 12px;--ring:transparent}
+.pop .r div b{display:block;font-size:15.5px;font-weight:600;line-height:20px}
+.pop .r div span{display:block;font-size:13.5px;color:var(--ink2);line-height:18px}
+.pop .r time{margin-left:auto;font-size:13.5px;color:var(--ink3);align-self:flex-start;padding-top:2px}
+.pop .txtbtn{padding:10px 8px 8px}
+.fbar{position:absolute;left:8px;right:8px;bottom:330px;height:50px;border-radius:25px;display:flex;align-items:center;padding:0 6px;z-index:46;color:var(--ink)}
+.fbar > span{width:44px;height:46px;display:grid;place-items:center}
+.fbar .aa{font-family:var(--rd);font-weight:600;font-size:18px;letter-spacing:-.02em}
+.fbar .grow{flex:1}
+.fbar .div{width:.5px;height:24px;background:var(--sep);margin:0 4px}
+.kb{position:absolute;left:0;right:0;bottom:0;height:322px;z-index:45;border-radius:30px 30px 0 0;padding:6px 4px 0;
+  background:var(--kb-bg);-webkit-backdrop-filter:blur(24px) saturate(160%);backdrop-filter:blur(24px) saturate(160%);box-shadow:inset 0 1px .5px var(--g-hi),0 -.5px 0 var(--g-stroke)}
+.pred{display:flex;height:42px;align-items:center;margin:0 6px 4px}
+.pred span{flex:1;text-align:center;font-size:16px;color:var(--key-ink);position:relative}
+.pred span + span::before{content:"";position:absolute;left:0;top:4px;bottom:4px;width:.5px;background:color-mix(in srgb,var(--key-ink) 25%,transparent)}
+.krow{display:flex;gap:6px;margin:0 0 11px;padding:0 2px}
+.krow.r2{padding:0 20px}
+.key{flex:1;height:44px;border-radius:9px;background:var(--key);color:var(--key-ink);display:grid;place-items:center;font-size:22px;box-shadow:var(--key-shadow)}
+.key.fn{background:var(--key2);flex:0 0 44px;font-size:15px}
+.key.fn svg.ic{width:20px;height:20px}
+.key.w{flex:0 0 88px;font-size:15px}
+.key.sp{flex:1;font-size:15px}
+.kfoot{display:flex;justify-content:space-between;padding:4px 22px 0;color:var(--key-ink);opacity:.75}
+.kfoot svg.ic{width:24px;height:24px}
+
+/* ── 06 Search ── */
+.sr{background:var(--surface);border-radius:24px;padding:16px 18px;box-shadow:var(--soft)}
+.sr .bm{display:inline-flex;align-items:center;gap:5px;font-family:var(--rd);font-size:13.5px;font-weight:600;color:var(--amber-ink)}
+.sr .bm svg.ic{width:13px;height:13px;fill:currentColor;stroke:none}
+.sr b.t{display:block;font-family:var(--rd);font-size:18px;line-height:23px;font-weight:600;letter-spacing:-.005em}
+.sr .bm + b.t{margin-top:6px}
+.sr .hp{font-size:14px;color:var(--ink3);margin-top:2px}
+.sr p{font-size:15px;line-height:22px;color:var(--ink2);margin-top:8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.sr.best p{-webkit-line-clamp:3}
+.sr mark{background:var(--amber-soft);color:var(--ink);border-radius:5px;padding:0 3px}
+.sr .why{margin-left:auto;font-size:13px;color:var(--ink3);white-space:nowrap}
+.sbar{position:absolute;left:16px;right:16px;bottom:26px;height:56px;display:flex;gap:10px;z-index:45}
+.sbar .back{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;color:var(--ink);flex:none}
+.sbar .fld{flex:1;min-width:0;border-radius:28px;display:flex;align-items:center;gap:8px;padding:0 10px 0 16px;font-size:16.5px}
+.sbar .fld svg.ic{width:19px;height:19px;color:var(--ink2)}
+.sbar .fld .q{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sbar .fld .x{flex:none;width:20px;height:20px;border-radius:50%;background:var(--ink3);color:var(--surface);display:grid;place-items:center}
+.sbar .fld .x svg.ic{width:11px;height:11px;stroke-width:3}
+
+/* ── 07 Episodes ── */
+.rail{position:relative;padding:0 20px 0 70px;--ring:var(--canvas)}
+.rail::before{content:"";position:absolute;left:39px;top:30px;bottom:-500px;width:2px;border-radius:1px;background:var(--sep)}
+.rail .lbl{padding:22px 0 6px}
+.ep{position:relative;padding:8px 0 12px}
+.ep > .av{position:absolute;left:-44px;top:7px}
+.ep p{font-size:16px;line-height:22px}
+.ep .m{font-size:13.5px;color:var(--ink2);margin-top:4px}
+.blk{display:block;position:relative;background:var(--surface);border-radius:22px;padding:14px 16px;margin:6px 0 10px;box-shadow:var(--soft);cursor:pointer;--ring:var(--surface)}
+.blk .nd{position:absolute;top:18px;width:var(--n);height:var(--n);left:calc(-31px - var(--n) / 2);border-radius:32%;background:var(--canvas);border:2px solid var(--ink3);
+  box-shadow:3px -3px 0 -2px var(--canvas),3px -3px 0 0 var(--ink3),0 0 0 3px var(--canvas)}
+.blk.open .nd{border-color:var(--l-cur);box-shadow:3px -3px 0 -2px var(--canvas),3px -3px 0 0 var(--l-cur),0 0 0 3px var(--canvas)}
+.blk .h{display:flex;align-items:center;gap:10px}
+.blk .h b{flex:1;font-family:var(--rd);font-size:16px;font-weight:600}
+.blk .h > svg.ic{width:15px;height:15px;color:var(--ink3);stroke-width:2.4;transition:transform .3s}
+.blk.open .h > svg.ic{transform:rotate(180deg)}
+.blk > p{font-size:14.5px;line-height:20px;color:var(--ink2);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.blk.open > p{white-space:normal;color:var(--ink)}
+.kids{display:none;margin-top:12px;gap:12px}
+.blk.open .kids{display:grid}
+.kid{display:flex;gap:10px;align-items:flex-start;font-size:14.5px;line-height:20px}
+.kid .av{margin-top:0}
+.kid em{font-style:normal;color:var(--ink3);margin-left:auto;padding-left:8px;white-space:nowrap}
+
+/* ── 08 Curator ── */
+.calm{text-align:center;padding:22px 32px 0}
+.calm svg.big{width:96px;height:96px;display:block;margin:0 auto;overflow:visible}
+.calm h3{font-family:var(--rd);font-size:28px;line-height:34px;font-weight:600;letter-spacing:-.015em;margin-top:18px}
+.calm p{font-size:16px;color:var(--ink2);margin-top:6px}
+.calm .bigbtn{display:inline-flex;width:auto;padding:0 28px;height:52px;margin-top:22px;font-size:17px}
+.calm .bigbtn svg.ic{width:15px;height:15px}
+.runc{margin:0 16px;background:var(--surface);border-radius:24px;padding:16px 18px;box-shadow:var(--soft);--ring:var(--surface)}
+.runc .hd{display:flex;align-items:center;gap:10px}
+.runc .hd b{font-family:var(--rd);font-size:16px;font-weight:600;flex:1}
+.runc .hd em{font-style:normal;font-size:13.5px;color:var(--ink3)}
+.runc .sum{font-size:15.5px;line-height:22px;margin-top:12px}
+.nchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.nchip{display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 11px 0 9px;border-radius:15px;background:var(--pill);font-size:13.5px;font-weight:600}
+.nchip svg.ic{width:13px;height:13px;color:var(--ink2)}
+.runc .ft{display:flex;justify-content:space-between;align-items:center;margin-top:14px;font-family:var(--rd);font-size:15px;font-weight:600}
+.runc .ft .a{color:var(--amber-ink)}.runc .ft .b{color:var(--ink2)}
+.runl{display:flex;align-items:center;gap:12px;padding:16px 24px 0;font-size:14.5px;color:var(--ink2);--ring:var(--canvas)}
+.runl s{text-decoration-color:var(--ink3)}
+
+/* ── 09 Account / agents sheet ── */
+.s-sheet .under{position:absolute;inset:0;background:var(--canvas)}
+.s-sheet .under .lt{padding-top:104px}
+.s-sheet .scrim{position:absolute;inset:0;background:var(--dim);z-index:30}
+.sheet{position:absolute;left:0;right:0;top:58px;bottom:0;z-index:35;background:var(--paper);border-radius:38px 38px 0 0;box-shadow:0 -10px 40px -10px rgba(0,0,0,.35);overflow:hidden;--ring:var(--surface)}
+.grab{width:36px;height:5px;border-radius:3px;background:var(--ink3);opacity:.4;margin:7px auto 0}
+.sh-top{display:flex;align-items:center;justify-content:space-between;padding:8px 16px 0}
+.me{display:flex;flex-direction:column;align-items:center;padding:0 0 4px;--ring:var(--paper)}
+.me b{font-family:var(--rd);font-size:21px;font-weight:600;margin-top:10px}
+.me > span:not(.av){font-size:14px;color:var(--ink2)}
+.sheet .lbl{padding:20px 24px 10px}
+.sbox{margin:0 16px;background:var(--surface);border-radius:24px;box-shadow:var(--soft);padding:6px 0}
+.ag{display:flex;align-items:center;gap:14px;padding:9px 16px}
+.ag div{flex:1;min-width:0}
+.ag div b{display:block;font-size:16px;font-weight:600;line-height:21px}
+.ag div span{display:block;font-size:13.5px;color:var(--ink2);line-height:18px}
+.ag .go{width:16px;height:16px;color:var(--ink3);stroke-width:2.4}
+.ag .cn{font-family:var(--rd);font-size:14.5px;font-weight:600;color:var(--amber-ink)}
+.url{font-family:var(--mono);font-size:12.5px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+.copy{height:32px;padding:0 13px;border-radius:16px;display:inline-flex;align-items:center;gap:5px;font-size:14px;font-weight:600;color:var(--amber-ink);background:var(--amber-soft);flex:none}
+.copy svg.ic{width:14px;height:14px}
+.mseg{display:flex;background:var(--pill);border-radius:12px;padding:2px;margin-left:auto}
+.mseg span{font-size:13px;font-weight:600;padding:6px 11px;border-radius:10px;color:var(--ink2)}
+html[data-theme="light"] .mseg .m-l, html[data-theme="dark"] .mseg .m-d{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.ic-tile{width:30px;height:30px;border-radius:10px;display:grid;place-items:center;flex:none;background:var(--pill);color:var(--ink)}
+.ic-tile svg.ic{width:17px;height:17px}
+</style>
+</head>
+<body>
+
+<!-- Icon sprite: SF-Symbols-style approximations (24×24) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="mark" viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="#1B2636"/><path d="M15 44.5V28C15 23 18.8 19.5 23.5 19.5C28.2 19.5 32 23 32 28V44.5" stroke="#F6F3EC" stroke-width="5.2" stroke-linecap="round" fill="none"/><path d="M32 28C32 23 35.8 19.5 40.5 19.5C45.2 19.5 49 23 49 28V35" stroke="#F6F3EC" stroke-width="5.2" stroke-linecap="round" fill="none"/><circle cx="49" cy="43.8" r="4.2" fill="#E8A962"/></symbol>
+    <symbol id="i-chev-l" viewBox="0 0 24 24"><path d="M15 4.5 7.5 12l7.5 7.5"/></symbol>
+    <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-chev-d" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-ell" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.7" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
+    <symbol id="i-compose" viewBox="0 0 24 24"><path d="M11 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V13"/><path d="M17.6 3.6a2.1 2.1 0 0 1 3 3L12.2 15l-3.7.9.9-3.7z"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><rect x="4.5" y="3" width="15" height="18" rx="4"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/></symbol>
+    <symbol id="i-tl" viewBox="0 0 24 24"><path d="M6 3.5v17"/><circle cx="6" cy="6.5" r="2.2" fill="currentColor"/><circle cx="6" cy="12.5" r="1.6" fill="currentColor"/><circle cx="6" cy="18" r="1.6" fill="currentColor"/><path d="M11 6.5h9M11 12.5h6M11 18h8"/></symbol>
+    <symbol id="i-wand" viewBox="0 0 24 24"><path d="m4 20 10-10"/><path d="m12.5 8.5 3 3"/><path d="M17.5 2.8 18.4 5l2.2.9-2.2.9-.9 2.2-.9-2.2-2.2-.9 2.2-.9z" fill="currentColor" stroke-width="1"/><path d="M8 3.5l.6 1.4 1.4.6-1.4.6L8 7.5l-.6-1.4L6 5.5l1.4-.6z" fill="currentColor" stroke-width="1"/><path d="M19.5 12.5l.5 1.2 1.2.5-1.2.5-.5 1.2-.5-1.2-1.2-.5 1.2-.5z" fill="currentColor" stroke-width="1"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="3" fill="currentColor"/><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.8a2 2 0 0 1 1.5.7l1.4 1.8h6.3a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.8 11a6.2 6.2 0 0 0 12.4 0M12 17.2V21"/></symbol>
+    <symbol id="i-checklist" viewBox="0 0 24 24"><circle cx="5.5" cy="7" r="2.3"/><circle cx="5.5" cy="16.5" r="2.3"/><path d="M11 7h9.5M11 16.5h9.5"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><circle cx="5" cy="7" r="1.3" fill="currentColor"/><circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="5" cy="17" r="1.3" fill="currentColor"/><path d="M9.5 7h10.5M9.5 12h10.5M9.5 17h10.5"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.2 13.8a4 4 0 0 0 5.7 0l3.2-3.2a4 4 0 0 0-5.7-5.7l-1.1 1.1"/><path d="M13.8 10.2a4 4 0 0 0-5.7 0l-3.2 3.2a4 4 0 0 0 5.7 5.7l1.1-1.1"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l1.8-2.5h6.4L17 8h3a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.2" r="3.4"/></symbol>
+    <symbol id="i-kbd" viewBox="0 0 24 24"><rect x="3" y="3.5" width="18" height="11.5" rx="2.2"/><path d="M7 7.5h.01M10.3 7.5h.01M13.7 7.5h.01M17 7.5h.01M8 11.3h8"/><path d="m9 18.3 3 2.6 3-2.6"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.2v13.6L19 12z" fill="currentColor"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.2"/></symbol>
+    <symbol id="i-faceid" viewBox="0 0 24 24"><path d="M3.5 8V6.5a3 3 0 0 1 3-3H8M16 3.5h1.5a3 3 0 0 1 3 3V8M20.5 16v1.5a3 3 0 0 1-3 3H16M8 20.5H6.5a3 3 0 0 1-3-3V16M9 9v1.6M15 9v1.6M12.2 9v4.2h-1M9.3 15.7a4 4 0 0 0 5.4 0"/></symbol>
+    <symbol id="i-env" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="3"/><path d="m4 7.5 8 6 8-6"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12M8 6.8 12 3l4 3.8"/><path d="M7.5 10.5H6.2A1.7 1.7 0 0 0 4.5 12.2v7.1A1.7 1.7 0 0 0 6.2 21h11.6a1.7 1.7 0 0 0 1.7-1.7v-7.1a1.7 1.7 0 0 0-1.7-1.7h-1.3"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="12" height="12" rx="2.6"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="12" r="4"/><path d="M12 12h8.5M17.5 12v3M20.5 12v2"/></symbol>
+    <symbol id="i-shift" viewBox="0 0 24 24"><path d="M12 4.5 20 12.5h-4.3v7H8.3v-7H4z"/></symbol>
+    <symbol id="i-del" viewBox="0 0 24 24"><path d="M9 5h11a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 20 19H9l-6.5-7z"/><path d="m12 9.5 5 5M17 9.5l-5 5"/></symbol>
+    <symbol id="i-emoji" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.2 14.2a4.6 4.6 0 0 0 7.6 0"/><circle cx="9" cy="9.8" r="1" fill="currentColor"/><circle cx="15" cy="9.8" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5 13.8 10.2 20.5 12l-6.7 1.8L12 20.5l-1.8-6.7L3.5 12l6.7-1.8z" fill="currentColor" stroke-width="1"/></symbol>
+  </defs>
+</svg>
+
+<header class="site">
+  <div class="wrap site-in">
+    <div class="brand">
+      <svg viewBox="0 0 64 64"><use href="#mark"/></svg>
+      <div><b>Memtwig for iOS</b><span>v0.2 design · v2 direction: airy + multiplayer</span></div>
+    </div>
+    <nav class="jump" aria-label="Screens">
+      <a href="#s1">Onboarding</a><a href="#s2">Sign in</a><a href="#s3">Notes</a><a href="#s4">Editor</a><a href="#s5">Writing</a><a href="#s6">Search</a><a href="#s7">Episodes</a><a href="#s8">Curator</a><a href="#s9">Agents</a>
+    </nav>
+    <div class="seg" role="group" aria-label="Appearance">
+      <button type="button" data-set="light" aria-pressed="true"><svg class="ic" style="stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round"><use href="#i-sun"/></svg>Light</button>
+      <button type="button" data-set="dark" aria-pressed="false"><svg class="ic" style="stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round"><use href="#i-moon"/></svg>Dark</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div>
+      <h1>Your notes and your agents, in one airy place.</h1>
+      <p>v2 keeps Memtwig's cream paper, navy ink and amber light, and drops the weight: SF Pro Rounded headlines, twice the whitespace, soft 24 pt cards and almost no technical labels. The point of the app is now on screen: you and Claude, Hermes, Codex, Gemini and the Curator write in the same notes, and you can see who did what.</p>
+    </div>
+    <div class="rules">
+      <div class="rule"><i>01</i><div><b>Air over density</b><span>One idea per row: title, a light preview, who and when. Everything else is one tap away.</span></div></div>
+      <div class="rule"><i>02</i><div><b>Agents in plain sight</b><span>People are circles, agents are app-icon squircles. Every agent edit is signed and can be kept or reverted.</span></div></div>
+      <div class="rule"><i>03</i><div><b>Never see Markdown</b><span>Editing works like Apple Notes. Markdown only exists on disk and on the wire.</span></div></div>
+    </div>
+  </section>
+
+  <section aria-label="Design tokens">
+    <div class="tokens">
+      <div class="tok"><span class="sw" style="background:var(--canvas)"></span><div><b>Canvas</b><code class="l-only">#F6F3EC</code><code class="d-only">#0D1015</code></div></div>
+      <div class="tok"><span class="sw" style="background:var(--surface)"></span><div><b>Surface</b><code class="l-only">#FFFFFF</code><code class="d-only">#171C24</code></div></div>
+      <div class="tok"><span class="sw" style="background:var(--ink)"></span><div><b>Ink</b><code class="l-only">#1B2636</code><code class="d-only">#F3EFE7</code></div></div>
+      <div class="tok"><span class="sw" style="background:var(--cta)"></span><div><b>Amber (CTA)</b><code>#E8A962</code></div></div>
+      <div class="tok"><span class="av h a-you x34" style="--ring:transparent">V</span><div><b>You</b><code>circle · navy</code></div></div>
+      <div class="tok"><span class="av a-claude x34" style="--ring:transparent">C</span><div><b>Claude</b><code>#D97757</code></div></div>
+      <div class="tok"><span class="av a-hermes x34" style="--ring:transparent">H</span><div><b>Hermes</b><code>#3E9A85</code></div></div>
+      <div class="tok"><span class="av a-codex x34" style="--ring:transparent">X</span><div><b>Codex</b><code>#5E6A80</code></div></div>
+      <div class="tok"><span class="av a-gemini x34" style="--ring:transparent">G</span><div><b>Gemini</b><code>#6276EE</code></div></div>
+      <div class="tok"><span class="av a-cur x34" style="--ring:transparent"><svg class="ic" style="width:19px;height:19px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;color:#fff"><use href="#i-wand"/></svg></span><div><b>Curator</b><code>#E0973F</code></div></div>
+    </div>
+  </section>
+
+  <section class="screens">
+
+    <!-- ═════════════ 01 ONBOARDING ═════════════ -->
+    <article class="shot" id="s1">
+      <div class="device-wrap"><div class="device">
+        <div class="scr s-ob" data-ob>
+          <div class="ob-glow g1 on"></div><div class="ob-glow g2"></div><div class="ob-glow g3"></div>
+          <button class="ob-skip glass" type="button" data-ob-skip>Skip</button>
+          <div class="ob-view">
+            <div class="ob-track">
+              <!-- Slide 1: one shared brain -->
+              <section class="ob-slide" aria-label="1 of 3">
+                <svg class="ill" viewBox="0 0 300 280" aria-hidden="true">
+                  <defs>
+                    <radialGradient id="o1glow"><stop offset="0" style="stop-color:var(--ill-glow)"/><stop offset="1" style="stop-color:var(--ill-glow);stop-opacity:0"/></radialGradient>
+                    <linearGradient id="o1navy" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3A5174"/><stop offset="1" stop-color="#1B2636"/></linearGradient>
+                    <linearGradient id="o1gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".30"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+                    <linearGradient id="o1c" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#EE9D7A"/><stop offset="1" stop-color="#C25A38"/></linearGradient>
+                    <linearGradient id="o1h" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#62C2AA"/><stop offset="1" stop-color="#247763"/></linearGradient>
+                    <linearGradient id="o1x" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7D899F"/><stop offset="1" stop-color="#384252"/></linearGradient>
+                    <linearGradient id="o1g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8E9FFB"/><stop offset="1" stop-color="#4A5FDB"/></linearGradient>
+                    <linearGradient id="o1y" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3E567B"/><stop offset="1" stop-color="#1B2636"/></linearGradient>
+                    <filter id="o1s" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="10" stdDeviation="9" style="flood-color:var(--ill-shadow)"/></filter>
+                    <filter id="o1ss" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="6" stdDeviation="5" style="flood-color:var(--ill-shadow)"/></filter>
+                  </defs>
+                  <circle cx="150" cy="140" r="138" fill="url(#o1glow)"/>
+                  <circle cx="150" cy="140" r="80" class="orb"/>
+                  <circle cx="150" cy="140" r="120" class="orb"/>
+                  <path class="lnk" d="M84 96 Q112 104 112 116"/><path class="lnk" d="M216 92 Q192 100 188 114"/>
+                  <path class="lnk" d="M222 196 Q198 184 190 170"/><path class="lnk" d="M80 196 Q104 184 110 170"/><path class="lnk" d="M150 52 V92"/>
+                  <g filter="url(#o1s)"><rect x="104" y="94" width="92" height="92" rx="28" fill="url(#o1navy)"/></g>
+                  <rect x="104" y="94" width="92" height="92" rx="28" fill="url(#o1gloss)"/>
+                  <g transform="translate(108 98) scale(1.3125)" fill="none" stroke="#F6F3EC" stroke-width="5.2" stroke-linecap="round"><path d="M15 44.5V28C15 23 18.8 19.5 23.5 19.5C28.2 19.5 32 23 32 28V44.5"/><path d="M32 28C32 23 35.8 19.5 40.5 19.5C45.2 19.5 49 23 49 28V35"/><circle cx="49" cy="43.8" r="4.2" fill="#E8A962" stroke="none"/></g>
+                  <g filter="url(#o1ss)"><circle cx="64" cy="86" r="26" fill="url(#o1y)"/></g><circle cx="64" cy="86" r="26" class="ring"/><text class="t" x="64" y="87" font-size="22">V</text>
+                  <g filter="url(#o1ss)"><rect x="212" y="56" width="50" height="50" rx="16" fill="url(#o1c)"/></g><rect x="212" y="56" width="50" height="50" rx="16" class="ring"/><text class="t" x="237" y="82" font-size="22">C</text>
+                  <g filter="url(#o1ss)"><rect x="220" y="182" width="48" height="48" rx="15.5" fill="url(#o1h)"/></g><rect x="220" y="182" width="48" height="48" rx="15.5" class="ring"/><text class="t" x="244" y="207" font-size="21">H</text>
+                  <g filter="url(#o1ss)"><rect x="36" y="184" width="44" height="44" rx="14" fill="url(#o1x)"/></g><rect x="36" y="184" width="44" height="44" rx="14" class="ring"/><text class="t" x="58" y="207" font-size="19">X</text>
+                  <g filter="url(#o1ss)"><rect x="133" y="16" width="34" height="34" rx="11" fill="url(#o1g)"/></g><rect x="133" y="16" width="34" height="34" rx="11" class="ring"/><text class="t" x="150" y="34" font-size="15">G</text>
+                  <g filter="url(#o1ss)"><rect x="252" y="170" width="30" height="16" rx="8" class="card"/></g>
+                  <circle cx="261" cy="178" r="2" class="ts" opacity=".55"/><circle cx="267" cy="178" r="2" class="ts" opacity=".8"/><circle cx="273" cy="178" r="2" class="ts" opacity=".55"/>
+                  <path d="M206 130l2.2 5.8 5.8 2.2-5.8 2.2-2.2 5.8-2.2-5.8-5.8-2.2 5.8-2.2z" fill="#E8A962"/>
+                  <path d="M92 138l1.5 3.9 3.9 1.5-3.9 1.5-1.5 3.9-1.5-3.9-3.9-1.5 3.9-1.5z" fill="#E8A962" opacity=".8"/>
+                </svg>
+                <h2>Your notes and your AI agents. One shared brain.</h2>
+                <p>Claude, Hermes, Codex and Gemini read and write the same notes you do.</p>
+              </section>
+              <!-- Slide 2: see what agents write -->
+              <section class="ob-slide" aria-label="2 of 3">
+                <svg class="ill" viewBox="0 0 300 280" aria-hidden="true">
+                  <defs>
+                    <radialGradient id="o2glow"><stop offset="0" style="stop-color:var(--x-claude)"/><stop offset="1" style="stop-color:var(--x-claude);stop-opacity:0"/></radialGradient>
+                    <linearGradient id="o2c" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#EE9D7A"/><stop offset="1" stop-color="#C25A38"/></linearGradient>
+                    <linearGradient id="o2k" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6CC596"/><stop offset="1" stop-color="#2F8A5F"/></linearGradient>
+                    <linearGradient id="o2gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".32"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></linearGradient>
+                    <filter id="o2s" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="12" stdDeviation="11" style="flood-color:var(--ill-shadow)"/></filter>
+                    <filter id="o2ss" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="5" stdDeviation="5" style="flood-color:var(--ill-shadow)"/></filter>
+                  </defs>
+                  <circle cx="150" cy="146" r="136" fill="url(#o2glow)"/>
+                  <g transform="rotate(8 170 150)"><rect x="84" y="46" width="168" height="196" rx="30" class="card2"/></g>
+                  <g filter="url(#o2s)"><rect x="52" y="58" width="194" height="196" rx="32" class="card"/></g>
+                  <rect x="78" y="88" width="98" height="12" rx="6" class="ts"/>
+                  <rect x="78" y="112" width="144" height="8" rx="4" class="tx"/><rect x="78" y="128" width="116" height="8" rx="4" class="tx"/>
+                  <rect x="66" y="146" width="168" height="66" rx="18" fill="#D97757" opacity=".12"/>
+                  <rect x="66" y="156" width="4" height="46" rx="2" fill="#D97757"/>
+                  <rect x="82" y="160" width="134" height="8" rx="4" fill="#D97757" opacity=".42"/><rect x="82" y="176" width="112" height="8" rx="4" fill="#D97757" opacity=".42"/><rect x="82" y="192" width="72" height="8" rx="4" fill="#D97757" opacity=".42"/>
+                  <g filter="url(#o2ss)"><rect x="122" y="198" width="120" height="34" rx="17" class="card"/></g>
+                  <rect x="128" y="204" width="22" height="22" rx="7.5" fill="url(#o2c)"/><text class="t" x="139" y="215.5" font-size="11.5">C</text>
+                  <text x="157" y="215.5" style="font-family:var(--rd);font-weight:600;fill:var(--ill-ink);dominant-baseline:central" font-size="13">Claude · 2h</text>
+                  <g filter="url(#o2ss)"><rect x="30" y="34" width="58" height="58" rx="19" fill="url(#o2c)"/></g><rect x="30" y="34" width="58" height="58" rx="19" fill="url(#o2gloss)"/><rect x="30" y="34" width="58" height="58" rx="19" class="ring"/><text class="t" x="59" y="64" font-size="26">C</text>
+                  <g filter="url(#o2ss)"><circle cx="248" cy="104" r="25" fill="url(#o2k)"/></g><circle cx="248" cy="104" r="25" fill="url(#o2gloss)"/><circle cx="248" cy="104" r="25" class="ring"/>
+                  <path d="M237 104.5l7 7 13.5-14" fill="none" stroke="#fff" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+                  <g filter="url(#o2ss)"><rect x="24" y="228" width="84" height="32" rx="16" class="card"/></g>
+                  <circle cx="44" cy="244" r="6" class="ts"/><circle cx="62" cy="244" r="4.5" class="ts" opacity=".55"/><circle cx="76" cy="244" r="3.5" class="ts" opacity=".35"/><circle cx="88" cy="244" r="2.5" class="ts" opacity=".22"/>
+                  <path d="M266 40l2 5.2 5.2 2-5.2 2-2 5.2-2-5.2-5.2-2 5.2-2z" fill="#E8A962"/>
+                </svg>
+                <h2>See what your agents write and remember.</h2>
+                <p>Every agent edit is signed. Keep it or revert it with one tap.</p>
+              </section>
+              <!-- Slide 3: private stays yours -->
+              <section class="ob-slide" aria-label="3 of 3">
+                <svg class="ill" viewBox="0 0 300 280" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="o3a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F6C78D"/><stop offset="1" stop-color="#D9893A"/></linearGradient>
+                    <linearGradient id="o3gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+                    <linearGradient id="o3y" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3E567B"/><stop offset="1" stop-color="#1B2636"/></linearGradient>
+                    <filter id="o3s" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="12" stdDeviation="11" style="flood-color:var(--ill-shadow)"/></filter>
+                    <filter id="o3ss" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="6" stdDeviation="5" style="flood-color:var(--ill-shadow)"/></filter>
+                    <filter id="o3gray"><feColorMatrix type="saturate" values=".25"/></filter>
+                  </defs>
+                  <circle cx="150" cy="142" r="106" style="fill:var(--ill-safe)"/>
+                  <circle cx="150" cy="142" r="106" fill="none" style="stroke:var(--ill-line)" stroke-width="2" stroke-dasharray="3 8" stroke-linecap="round"/>
+                  <g opacity=".42" filter="url(#o3gray)">
+                    <rect x="16" y="40" width="40" height="40" rx="13" fill="#D26A47"/><text class="t" x="36" y="61" font-size="17">C</text>
+                    <rect x="246" y="52" width="38" height="38" rx="12.5" fill="#3E9A85"/><text class="t" x="265" y="72" font-size="16">H</text>
+                    <rect x="246" y="210" width="40" height="40" rx="13" fill="#4E5A6E"/><text class="t" x="266" y="231" font-size="17">X</text>
+                    <rect x="18" y="206" width="36" height="36" rx="12" fill="#566BEA"/><text class="t" x="36" y="225" font-size="15">G</text>
+                  </g>
+                  <g filter="url(#o3s)"><rect x="94" y="72" width="116" height="142" rx="28" class="card"/></g>
+                  <rect x="114" y="96" width="62" height="10" rx="5" class="ts"/><rect x="114" y="116" width="78" height="7" rx="3.5" class="tx"/>
+                  <path d="M131 156v-14a19 19 0 0 1 38 0v14" fill="none" style="stroke:var(--ill-shackle)" stroke-width="9" stroke-linecap="round"/>
+                  <g filter="url(#o3ss)"><rect x="116" y="148" width="68" height="58" rx="19" fill="url(#o3a)"/></g>
+                  <rect x="116" y="148" width="68" height="58" rx="19" fill="url(#o3gloss)"/>
+                  <circle cx="150" cy="171" r="6.5" fill="#1B2636" opacity=".85"/><rect x="147.8" y="173" width="4.4" height="13" rx="2.2" fill="#1B2636" opacity=".85"/>
+                  <g filter="url(#o3ss)"><circle cx="208" cy="80" r="23" fill="url(#o3y)"/></g><circle cx="208" cy="80" r="23" class="ring"/><text class="t" x="208" y="81" font-size="19">V</text>
+                  <path d="M88 160l1.8 4.6 4.6 1.8-4.6 1.8-1.8 4.6-1.8-4.6-4.6-1.8 4.6-1.8z" fill="#E8A962"/>
+                </svg>
+                <h2>Private notes stay yours.</h2>
+                <p>Lock any note and it stays out of every agent's reach.</p>
+              </section>
+            </div>
+          </div>
+          <div class="ob-dots" role="tablist" aria-label="Onboarding steps">
+            <button type="button" aria-label="Step 1" aria-current="true"><i></i></button>
+            <button type="button" aria-label="Step 2" aria-current="false"><i></i></button>
+            <button type="button" aria-label="Step 3" aria-current="false"><i></i></button>
+          </div>
+          <div class="ob-cta"><button type="button" class="bigbtn prim" data-ob-next>Continue</button></div>
+        </div>
+      </div></div>
+      <div class="cap">
+        <h2><span class="n">01</span>Onboarding in three cards</h2>
+        <p>Three illustrated cards say what Memtwig is in about three seconds: one brain shared with your agents, signed agent edits, private notes. The illustrations are custom app-icon style SVGs with soft depth that follow Light and Dark.</p>
+        <ul>
+          <li>Swipe, tap the dots or use Continue. The last card says "Get started" and leads to Sign in. Skip is a small glass capsule.</li>
+          <li>Each card tints the background glow with its own colour (amber, Claude terracotta, Hermes sage) and crossfades.</li>
+          <li>People are circles, agents are squircles. The same rule is used across the app, so the illustrations teach it.</li>
+        </ul>
+        <div class="try">Swipe or tap the dots in the frame</div>
+        <div class="fix"><b>v1 → v2:</b> a text-heavy sign-in page with a feature list becomes a 3-card visual onboarding followed by a separate, clean sign in.</div>
+      </div>
+    </article>
+
+    <!-- ═════════════ 02 SIGN IN ═════════════ -->
+    <article class="shot" id="s2">
+      <div class="device-wrap"><div class="device">
+        <div class="scr s-in" data-signin>
+          <div class="in-glow"></div>
+          <div class="in-top">
+            <div class="appicon"><svg viewBox="0 0 64 64"><use href="#mark"/></svg></div>
+            <h2>Welcome to Memtwig</h2>
+            <p>One brain for you and your agents.</p>
+          </div>
+          <div class="in-form">
+            <button type="button" class="bigbtn prim"><svg class="ic"><use href="#i-faceid"/></svg>Continue with Passkey</button>
+            <div class="or">or</div>
+            <div class="field"><svg class="ic"><use href="#i-env"/></svg><span>vitto@memtwig.com</span></div>
+            <button type="button" class="bigbtn gl glass" data-send>Email me a magic link</button>
+            <p class="fine">Self-hosting? <b>Connect a server</b></p>
+          </div>
+          <div class="in-mail" aria-live="polite">
+            <svg width="112" height="104" viewBox="0 0 112 104" aria-hidden="true" style="overflow:visible">
+              <defs>
+                <linearGradient id="m1a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F6C78D"/><stop offset="1" stop-color="#DE9447"/></linearGradient>
+                <filter id="m1s" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="10" stdDeviation="9" style="flood-color:var(--ill-shadow)"/></filter>
+              </defs>
+              <g filter="url(#m1s)"><rect x="10" y="26" width="92" height="66" rx="20" fill="url(#m1a)"/></g>
+              <rect x="26" y="8" width="60" height="52" rx="12" class="card" style="fill:var(--ill-card)"/>
+              <rect x="36" y="20" width="30" height="6" rx="3" style="fill:var(--ill-strong)"/><rect x="36" y="32" width="40" height="5" rx="2.5" style="fill:var(--ill-text)"/>
+              <path d="M10 46 L56 72 L102 46 V72 A20 20 0 0 1 82 92 H30 A20 20 0 0 1 10 72 Z" fill="url(#m1a)"/>
+              <path d="M92 6l2 5.2 5.2 2-5.2 2-2 5.2-2-5.2-5.2-2 5.2-2z" fill="#E8A962"/>
+            </svg>
+            <h2>Check your inbox</h2>
+            <p>We sent a magic link to<br><b>vitto@memtwig.com</b></p>
+            <div class="bottom">
+              <button type="button" class="bigbtn prim">Open Mail</button>
+              <button type="button" class="txtbtn">Enter the 6-digit code</button>
+              <button type="button" class="txtbtn" style="color:var(--ink2)" data-back>Use a different email</button>
+            </div>
+          </div>
+        </div>
+      </div></div>
+      <div class="cap">
+        <h2><span class="n">02</span>Sign in, nothing else</h2>
+        <p>App icon, one line of welcome, then Passkey as the single amber button and the magic link as the glass alternative. No feature list, no server fields.</p>
+        <ul>
+          <li>Passkey via <code>ASAuthorizationPlatformPublicKeyCredentialProvider</code>; the email field also offers the saved passkey in QuickType.</li>
+          <li>"Email me a magic link" crossfades to "Check your inbox" with Open Mail, a 6-digit code fallback and a way back. The link opens the app through a Universal Link.</li>
+          <li>Self-hosting is a quiet link that opens a sheet with server URL and token.</li>
+        </ul>
+        <div class="try">Tap "Email me a magic link" in the frame</div>
+        <div class="fix"><b>v1 → v2:</b> a serif headline with three feature rows and Continue / Passkey stacked under a field becomes a centred, two-choice screen with Passkey first.</div>
+      </div>
+    </article>
+
+    <!-- ═════════════ 03 NOTES HOME ═════════════ -->
+    <article class="shot" id="s3">
+      <div class="device-wrap"><div class="device">
+        <div class="scr" data-notes>
+          <div class="edge-top"></div>
+          <div class="top"><span class="sp"></span>
+            <div class="gcap glass"><span><svg class="ic"><use href="#i-folder"/></svg></span><span><span class="av h a-you x30">V</span></span></div>
+          </div>
+          <div class="content">
+            <div class="lt">Notes</div>
+            <button type="button" class="strip" data-to="agents">
+              <span class="stack" style="--ring:var(--surface)"><span class="av a-claude x26">C</span><span class="av a-hermes x26">H<span class="typing"><i></i><i></i><i></i></span></span></span>
+              <p><b>Claude</b> and <b>Hermes</b> · 3 notes today</p>
+              <svg class="ic"><use href="#i-chev-r"/></svg>
+            </button>
+            <div class="pills" role="group" aria-label="Filter notes">
+              <button type="button" class="pill" data-f="all" aria-pressed="true">All</button>
+              <button type="button" class="pill" data-f="mine" aria-pressed="false">Mine</button>
+              <button type="button" class="pill" data-f="agents" aria-pressed="false">Agents</button>
+              <button type="button" class="pill" data-f="private" aria-pressed="false"><svg class="ic" style="fill:currentColor"><use href="#i-lock"/></svg>Private</button>
+            </div>
+            <div class="grp"><div class="lbl">Today</div>
+              <div class="cards">
+                <div class="nc" data-who="mine agents"><b>Weekly review</b><p>Wins, misses and what is next for the iOS app.</p>
+                  <div class="who"><span class="stack"><span class="av a-hermes x22">H</span><span class="av h a-you x22">V</span></span>Hermes is writing<em>· now</em></div></div>
+                <div class="nc" data-who="mine agents"><b>Episodic memory</b><p>Recent in full, older as short summaries.</p>
+                  <div class="who"><span class="stack"><span class="av a-claude x22">C</span><span class="av h a-you x22">V</span></span>Claude<em>· 2h</em></div></div>
+                <div class="nc" data-who="mine"><b>Hybrid search tuning</b><p>Semantic weight 0.6 wins on the eval set.</p>
+                  <div class="who"><span class="av h a-you x22">V</span>You<em>· 3h</em></div></div>
+              </div>
+            </div>
+            <div class="grp"><div class="lbl">Yesterday</div>
+              <div class="cards">
+                <div class="nc" data-who="mine private"><b>Lab results, December <svg class="ic"><use href="#i-lock"/></svg></b><p>Ferritin back in range. Next check in March.</p>
+                  <div class="who"><span class="av h a-you x22">V</span>You<em>· Yesterday</em></div></div>
+                <div class="nc" data-who="agents"><b>Codex · API notes</b><p>Pagination cursors for the notes endpoint.</p>
+                  <div class="who"><span class="av a-codex x22">X</span>Codex<em>· Yesterday</em></div></div>
+                <div class="nc" data-who="mine private"><b>Gift ideas <svg class="ic"><use href="#i-lock"/></svg></b><p>Film camera, the blue scarf, concert tickets.</p>
+                  <div class="who"><span class="av h a-you x22">V</span>You<em>· Yesterday</em></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="edge-bot"></div>
+          <div class="acc glass"><span class="plus"><svg class="ic"><use href="#i-plus"/></svg></span><span class="ph">New note</span><span class="ico"><svg class="ic"><use href="#i-camera"/></svg></span><span class="ico"><svg class="ic"><use href="#i-mic"/></svg></span></div>
+          <div class="tabbar-slot" data-on="notes"></div>
+        </div>
+      </div></div>
+      <div class="cap">
+        <h2><span class="n">03</span>Notes, multiplayer first</h2>
+        <p>The home answers two questions: what changed, and who changed it. A calm strip says which agents wrote today (the typing bubble means Hermes is writing right now). Four light pills filter the list.</p>
+        <ul>
+          <li>Each card holds three things: title, one line of preview, co-author avatars with a relative time (<em>now</em>, <em>2h</em>, <em>Yesterday</em>). No path, no status chip, no folder.</li>
+          <li>Private is a lock after the title and its own filter; private notes never show agent avatars.</li>
+          <li>Folders move behind the glass folder button; search stays in the Search tab.</li>
+        </ul>
+        <div class="try">Tap the pills or the strip in the frame</div>
+        <div class="fix"><b>v1 → v2:</b> folder tiles, Pinned and dense rows with path lines become a single airy feed with authorship as the main signal.</div>
+      </div>
+    </article>
+
+    <!-- ═════════════ 04 EDITOR · READING WITH AGENT EDITS ═════════════ -->
+    <article class="shot" id="s4">
+      <div class="device-wrap"><div class="device">
+        <div class="scr s-ed" data-editor>
+          <div class="edge-top"></div>
+          <div class="top">
+            <div class="gbtn glass"><svg class="ic" style="stroke-width:2.2"><use href="#i-chev-l"/></svg></div>
+            <span class="sp"></span>
+            <button type="button" class="co glass" data-co aria-expanded="false" aria-label="Co-authors"><span class="stack"><span class="av h a-you x26">V</span><span class="av a-claude x26">C</span><span class="av a-hermes x26">H</span></span><svg class="ic"><use href="#i-chev-d"/></svg></button>
+            <span class="sp"></span>
+            <div class="gbtn glass"><svg class="ic"><use href="#i-ell"/></svg></div>
+          </div>
+          <div class="pop glass" data-pop>
+            <div class="r"><span class="av h a-you x34">V</span><div><b>You</b><span>Wrote most of this note</span></div><time>12m</time></div>
+            <div class="r"><span class="av a-claude x34">C</span><div><b>Claude</b><span>Added a paragraph</span></div><time>2h</time></div>
+            <div class="r"><span class="av a-hermes x34">H</span><div><b>Hermes</b><span>Added a code example</span></div><time>5h</time></div>
+            <button type="button" class="txtbtn">Show history</button>
+          </div>
+          <div class="ed">
+            <h1>Episodic memory</h1>
+            <div class="ed-meta">Edited 12m ago<button type="button" class="agt" data-agt aria-pressed="true">Agent edits<span class="sw"></span></button></div>
+            <div class="doc">
+              <p>Agents need <b>full detail</b> on what just happened and only the <i>gist</i> of last month.</p>
+              <h2>How it fades</h2>
+              <div class="ae open" style="--ag:var(--l-claude);--ag-soft:var(--s-claude);--ag-ink:var(--c-claude)">
+                <p>Each episode lands raw, then merges into blocks of 2, 4, 8 and 16. A block keeps one short summary.</p>
+                <div class="sigrow"><button type="button" class="sig" data-sig><span class="av a-claude x20">C</span>Claude · 2h<svg class="ic"><use href="#i-chev-d"/></svg></button>
+                  <span class="acts"><button type="button" class="mini keep" data-keep><svg class="ic"><use href="#i-check"/></svg>Keep</button><button type="button" class="mini rev" data-rev><svg class="ic"><use href="#i-undo"/></svg>Revert</button></span></div>
+                <div class="undo">Reverted · <b data-undo>Undo</b></div>
+              </div>
+              <button type="button" class="ck" aria-pressed="true"><span class="box"><svg class="ic"><use href="#i-check"/></svg></span><span class="t">Ship the <span class="icode">zoom</span> endpoint</span></button>
+              <button type="button" class="ck" aria-pressed="false"><span class="box"><svg class="ic"><use href="#i-check"/></svg></span><span class="t">Inline expand on iOS</span></button>
+              <p style="margin-top:6px">Tuning lives in <span class="wl"><svg class="ic"><use href="#i-note"/></svg>Hybrid search tuning</span></p>
+              <div class="ae" style="--ag:var(--l-hermes);--ag-soft:var(--s-hermes);--ag-ink:var(--c-hermes)">
+                <div class="code"><span class="k">let</span> block = <span class="n">zoom</span>(from: <span class="s">0</span>, to: <span class="s">16</span>)</div>
+                <div class="sigrow"><button type="button" class="sig" data-sig><span class="av a-hermes x20">H</span>Hermes · 5h<svg class="ic"><use href="#i-chev-d"/></svg></button>
+                  <span class="acts"><button type="button" class="mini keep" data-keep><svg class="ic"><use href="#i-check"/></svg>Keep</button><button type="button" class="mini rev" data-rev><svg class="ic"><use href="#i-undo"/></svg>Revert</button></span></div>
+                <div class="undo">Reverted · <b data-undo>Undo</b></div>
+              </div>
+            </div>
+          </div>
+          <div class="edge-bot" style="height:150px"></div>
+          <div class="ebar glass"><span><svg class="ic"><use href="#i-checklist"/></svg></span><span><svg class="ic"><use href="#i-camera"/></svg></span><span><svg class="ic"><use href="#i-mic"/></svg></span><span><svg class="ic"><use href="#i-compose"/></svg></span></div>
+        </div>
+      </div></div>
+      <div class="cap">
+        <h2><span class="n">04</span>One note, written together</h2>
+        <p>Same unified editor as v1 (tap and write, no Read / Edit), now WYSIWYG with zero Markdown on screen: a real heading, real bold and italic, round checkboxes, a note link drawn as a pill, a clean code block.</p>
+        <ul>
+          <li>The header is the co-author stack. Tapping it opens a glass card: who wrote what, and when, plus Show history.</li>
+          <li>Each agent edit has a thin side line in the agent's colour, a faint wash and a signature pill (<em>Claude · 2h</em>). Tapping the pill shows Keep and Revert.</li>
+          <li>The "Agent edits" switch hides every signature for clean reading. The text stays exactly where it is.</li>
+        </ul>
+        <div class="try">Try the avatars, the switch, Keep / Revert and the checkboxes</div>
+        <div class="fix"><b>v1 → v2:</b> no more Markdown markers on the caret line, no metadata pill full of status and path; authorship replaces both.</div>
+      </div>
+    </article>
+
+    <!-- ═════════════ 05 EDITOR · WRITING ═════════════ -->
+    <article class="shot" id="s5">
+      <div class="device-wrap"><div class="device">
+        <div class="scr s-ed">
+          <div class="edge-top"></div>
+          <div class="top">
+            <div class="gbtn glass"><svg class="ic" style="stroke-width:2.2"><use href="#i-chev-l"/></svg></div>
+            <span class="sp"></span>
+            <div class="co glass"><span class="stack"><span class="av h a-you x26">V</span><span class="av a-claude x26">C</span><span class="av a-hermes x26">H</span></span><svg class="ic"><use href="#i-chev-d"/></svg></div>
+            <span class="sp"></span>
+            <div class="gprim"><svg class="ic" style="stroke-width:2.6"><use href="#i-check"/></svg></div>
+          </div>
+          <div class="ed">
+            <h1>Episodic memory</h1>
+            <div class="ed-meta"><svg class="ic"><use href="#i-check"/></svg>Saved</div>
+            <div class="doc">
+              <div class="ae muted" style="--ag:var(--l-claude);--ag-soft:var(--s-claude)"><p>Each episode lands raw, then merges into blocks of 2, 4, 8 and 16. A block keeps one short summary.</p></div>
+              <h2>Open questions</h2>
+              <div class="ck" aria-pressed="true" style="pointer-events:none"><span class="box"><svg class="ic"><use href="#i-check"/></svg></span><span class="t">Ship the <span class="icode">zoom</span> endpoint</span></div>
+              <div class="ck" style="pointer-events:none"><span class="box"><svg class="ic"><use href="#i-check"/></svg></span><span class="t">Should the Curator merge blocks overnight?<span class="caret"></span></span></div>
+            </div>
+          </div>
+          <div class="fbar glass">
+            <span class="aa">Aa</span><span><svg class="ic"><use href="#i-checklist"/></svg></span><span><svg class="ic"><use href="#i-list"/></svg></span><span><svg class="ic"><use href="#i-link"/></svg></span><span><svg class="ic"><use href="#i-camera"/></svg></span>
+            <span class="grow"></span><span class="div"></span><span><svg class="ic"><use href="#i-kbd"/></svg></span>
+          </div>
+          <div class="kb">
+            <div class="pred"><span>"overnight"</span><span style="font-weight:500">overnight</span><span>tonight</span></div>
+            <div class="krow"><span class="key">q</span><span class="key">w</span><span class="key">e</span><span class="key">r</span><span class="key">t</span><span class="key">y</span><span class="key">u</span><span class="key">i</span><span class="key">o</span><span class="key">p</span></div>
+            <div class="krow r2"><span class="key">a</span><span class="key">s</span><span class="key">d</span><span class="key">f</span><span class="key">g</span><span class="key">h</span><span class="key">j</span><span class="key">k</span><span class="key">l</span></div>
+            <div class="krow"><span class="key fn"><svg class="ic"><use href="#i-shift"/></svg></span><span style="width:6px"></span><span class="key">z</span><span class="key">x</span><span class="key">c</span><span class="key">v</span><span class="key">b</span><span class="key">n</span><span class="key">m</span><span style="width:6px"></span><span class="key fn"><svg class="ic"><use href="#i-del"/></svg></span></div>
+            <div class="krow"><span class="key fn w">123</span><span class="key sp">space</span><span class="key fn w">return</span></div>
+            <div class="kfoot"><svg class="ic"><use href="#i-emoji"/></svg><svg class="ic"><use href="#i-mic"/></svg></div>
+          </div>
+        </div>
+      </div></div>
+      <div class="cap">
+        <h2><span class="n">05</span>Writing feels like Apple Notes</h2>
+        <p>The caret sits in a checklist item under a real heading. There is no symbol to type: the formatting bar sets the style and the document is serialised to Markdown only on save.</p>
+        <ul>
+          <li>Glass bar above the keyboard: <b>Aa</b> (Title, Heading, Body, Monospaced, bold / italic), checklist, bulleted list, link to a note, photo, dismiss keyboard.</li>
+          <li>The link button opens note suggestions; the result is the same pill you saw while reading. Typing <code>[[</code> by habit triggers the same picker and never leaves brackets in the text.</li>
+          <li>While you write, agent signatures shrink to the side line only, so nothing moves under your thumb. Done is the only amber control; autosave says "Saved".</li>
+        </ul>
+        <div class="fix"><b>v1 → v2:</b> the <code>[[ ]]</code> and <code>#</code> keys on the bar and the faint <code>##</code> on the caret line are gone.</div>
+      </div>
+    </article>
+
+    <!-- ═════════════ 06 SEARCH ═════════════ -->
+    <article class="shot" id="s6">
+      <div class="device-wrap"><div class="device">
+        <div class="scr" data-search>
+          <div class="edge-top"></div>
+          <div class="content">
+            <div class="lt">Search</div>
+            <div class="pills" role="group" aria-label="Scope">
+              <button type="button" class="pill" aria-pressed="true">All</button>
+              <button type="button" class="pill" aria-pressed="false">Notes</button>
+              <button type="button" class="pill" aria-pressed="false">Episodes</button>
+              <button type="button" class="pill" aria-pressed="false">Anyone<svg class="ic" style="stroke-width:2.4"><use href="#i-chev-d"/></svg></button>
+            </div>
+            <div class="cards" style="margin-top:20px">
+              <div class="sr best">
+                <span class="bm"><svg class="ic"><use href="#i-sparkle"/></svg>Best match</span>
+                <b class="t">Episodic memory</b>
+                <div class="hp">How it fades</div>
+                <p>Each <mark>episode</mark> lands raw, then merges into blocks of 2, 4, 8 and 16 as it <mark>ages</mark>. A block keeps one short <mark>summary</mark>.</p>
+                <div class="who"><span class="stack"><span class="av a-claude x22">C</span><span class="av h a-you x22">V</span></span>Claude<em>· 2h</em><span class="why">Same meaning</span></div>
+              </div>
+              <div class="sr">
+                <b class="t">Curator prompt</b>
+                <p>When a block closes, write one sentence per theme and keep the dates. Never drop a decision.</p>
+                <div class="who"><span class="av a-cur x22"><svg class="ic"><use href="#i-wand"/></svg></span>Curator<em>· Mon</em><span class="why">Same meaning</span></div>
+              </div>
+              <div class="sr">
+                <b class="t">Shipped episodic memory</b>
+                <p>Logarithmic decay for old <mark>episodes</mark> is live in OSS and Cloud.</p>
+                <div class="who"><span class="av a-hermes x22">H</span>Episode by Hermes<em>· Nov 28</em><span class="why">Exact words</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="edge-bot"></div>
+          <div class="sbar">
+            <div class="back glass"><svg class="ic" style="width:24px;height:24px"><use href="#i-note"/></svg></div>
+            <div class="fld glass"><svg class="ic"><use href="#i-search"/></svg><span class="q">how do old episodes get summarized</span><span class="x"><svg class="ic"><use href="#i-x"/></svg></span></div>
+          </div>
+        </div>
+      </div></div>
+      <div class="cap">
+        <h2><span class="n">06</span>Search that reads like a feed</h2>
+        <p>Same hybrid search, calmer results. The best match leads with a small amber label. Every result shows who wrote it and, in plain words, why it matched.</p>
+        <ul>
+          <li>"Same meaning" (semantic) and "Exact words" (keyword) replace badges, the relevance meter and the raw score.</li>
+          <li>The "Anyone" pill filters by author: You, a single agent, or agents only.</li>
+          <li>Episodes appear among notes, labelled "Episode by …". Tapping a result opens the note at the matched passage, briefly highlighted.</li>
+        </ul>
+        <div class="fix"><b>v1 → v2:</b> the meter, the <code>0.86</code> score, the mono file path and the colour legend are gone.</div>
+      </div>
+    </article>
+
+    <!-- ═════════════ 07 EPISODES ═════════════ -->
+    <article class="shot" id="s7">
+      <div class="device-wrap"><div class="device">
+        <div class="scr" data-episodes>
+          <div class="edge-top"></div>
+          <div class="top"><span class="sp"></span><div class="gbtn glass"><svg class="ic"><use href="#i-ell"/></svg></div></div>
+          <div class="content">
+            <div class="lt">Episodes</div>
+            <div class="rail">
+              <div class="lbl">Today</div>
+              <div class="ep"><span class="av a-claude x30">C</span><p>Reviewed the iOS v2 mockups with Vittorio.</p><div class="m">Claude · 9:12</div></div>
+              <div class="ep"><span class="av h a-you x30">V</span><p>Decided: agent edits get Keep and Revert.</p><div class="m">You · 8:40</div></div>
+              <div class="lbl">Yesterday</div>
+              <div class="ep"><span class="av a-hermes x30">H</span><p>Drafted the weekly review from 12 episodes.</p><div class="m">Hermes · 6:05 PM</div></div>
+              <div class="lbl">Earlier</div>
+              <div class="blk open" role="button" tabindex="0" aria-expanded="true" style="--n:13px"><span class="nd"></span>
+                <div class="h"><b>Nov 20 – Dec 5</b><span class="stack"><span class="av a-claude x20">C</span><span class="av h a-you x20">V</span><span class="av a-cur x20"><svg class="ic"><use href="#i-wand"/></svg></span></span><svg class="ic"><use href="#i-chev-d"/></svg></div>
+                <p>8 episodes · Episodic memory shipped, Inbox became the capture default.</p>
+                <div class="kids">
+                  <div class="kid"><span class="av a-claude x20">C</span>Shipped decay to OSS and Cloud<em>Dec 5</em></div>
+                  <div class="kid"><span class="av h a-you x20">V</span>Inbox is the default capture folder<em>Dec 1</em></div>
+                  <div class="kid"><span class="av a-cur x20"><svg class="ic"><use href="#i-wand"/></svg></span>4 more, summarized<em>Nov 20</em></div>
+                </div>
+              </div>
+              <div class="blk" role="button" tabindex="0" aria-expanded="false" style="--n:16px"><span class="nd"></span>
+                <div class="h"><b>Jan – Mar</b><span class="stack"><span class="av h a-you x20">V</span><span class="av a-codex x20">X</span></span><svg class="ic"><use href="#i-chev-d"/></svg></div>
+                <p>16 episodes · Started memtwig as a single binary with Git vaults.</p>
+                <div class="kids">
+                  <div class="kid"><span class="av h a-you x20">V</span>Prototype, CLI, first vault layout<em>Jan</em></div>
+                  <div class="kid"><span class="av a-codex x20">X</span>Hybrid search lands<em>Feb</em></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="edge-bot"></div>
+          <div class="acc glass"><span class="plus"><svg class="ic"><use href="#i-plus"/></svg></span><span class="ph">Log an episode</span><span class="chip">Today</span></div>
+          <div class="tabbar-slot" data-on="episodes"></div>
+        </div>
+      </div></div>
+      <div class="cap">
+        <h2><span class="n">07</span>Episodes, signed by whoever logged them</h2>
+        <p>The avatar is the node on the rail, so you see at a glance whether you or an agent logged each episode. Older periods fold into summary cards whose node grows with their size: the fading is visible without any label.</p>
+        <ul>
+          <li>Summary cards lead with the period ("Nov 20 – Dec 5"), the stack of contributors and "8 episodes" before the summary. Tap to expand inline, children keep their authors.</li>
+          <li>No <code>[0..16)</code>, no byte counter, no resolution bar. Log an episode stays one line in the accessory.</li>
+          <li>Swipe a raw episode to Forget, with Undo (unchanged from v1).</li>
+        </ul>
+        <div class="try">Tap a summary card in the frame</div>
+        <div class="fix"><b>v1 → v2:</b> the resolution header, mono indexes and range labels are removed; authorship becomes the node.</div>
+      </div>
+    </article>
+
+    <!-- ═════════════ 08 CURATOR ═════════════ -->
+    <article class="shot" id="s8">
+      <div class="device-wrap"><div class="device">
+        <div class="scr">
+          <div class="edge-top"></div>
+          <div class="top"><span class="sp"></span><div class="gbtn glass"><svg class="ic"><use href="#i-ell"/></svg></div></div>
+          <div class="content">
+            <div class="lt">Curator</div>
+            <div class="calm">
+              <svg class="big" viewBox="0 0 96 96" aria-hidden="true">
+                <defs>
+                  <linearGradient id="c1a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F3C07F"/><stop offset="1" stop-color="#C9792A"/></linearGradient>
+                  <linearGradient id="c1g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+                  <filter id="c1s" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="10" stdDeviation="9" style="flood-color:var(--ill-shadow)"/></filter>
+                </defs>
+                <g filter="url(#c1s)"><rect x="10" y="10" width="76" height="76" rx="24" fill="url(#c1a)"/></g>
+                <rect x="10" y="10" width="76" height="76" rx="24" fill="url(#c1g)"/>
+                <path d="M33 49.5l10 10 20-21" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M84 4l2.2 5.8 5.8 2.2-5.8 2.2L84 20l-2.2-5.8-5.8-2.2 5.8-2.2z" fill="#E8A962"/>
+                <path d="M8 74l1.6 4.2 4.2 1.6-4.2 1.6L8 85.6l-1.6-4.2-4.2-1.6 4.2-1.6z" fill="#E8A962" opacity=".8"/>
+              </svg>
+              <h3>All tidy</h3>
+              <p>Last pass 2h ago · 7 notes</p>
+              <button type="button" class="bigbtn prim"><svg class="ic"><use href="#i-play"/></svg>Run Curator</button>
+            </div>
+            <button type="button" class="strip" style="margin-top:28px"><span class="av a-cur x26"><svg class="ic"><use href="#i-wand"/></svg></span><p><b>2 suggestions</b> waiting for you</p><svg class="ic"><use href="#i-chev-r"/></svg></button>
+            <div class="lbl">Recent</div>
+            <div class="runc">
+              <div class="hd"><span class="av a-cur x26"><svg class="ic"><use href="#i-wand"/></svg></span><b>This morning</b><em>7 notes</em></div>
+              <div class="sum">Merged two notes on search tuning and closed 2 stale todos.</div>
+              <div class="nchips"><span class="nchip"><svg class="ic"><use href="#i-note"/></svg>Hybrid search</span><span class="nchip"><svg class="ic"><use href="#i-note"/></svg>Roadmap</span><span class="nchip">+5</span></div>
+              <div class="ft"><span class="a">See changes</span><span class="b">Revert</span></div>
+            </div>
+            <div class="runl"><span class="av a-cur x22"><svg class="ic"><use href="#i-wand"/></svg></span><span><s>Renamed client folders</s> · reverted by you, Dec 11</span></div>
+          </div>
+          <div class="edge-bot"></div>
+          <div class="tabbar-slot" data-on="curator"></div>
+        </div>
+      </div></div>
+      <div class="cap">
+        <h2><span class="n">08</span>Curator, quieter</h2>
+        <p>An icon, two words and one button. The Curator is an agent like the others, with its own avatar. Its suggestions use the same calm strip as the Notes home.</p>
+        <ul>
+          <li>Recent runs are one card with a plain-language summary, the touched notes as tappable chips, and See changes / Revert. Older runs are single lines.</li>
+          <li>"See changes" opens the touched notes with the Curator's edits signed, the same Keep / Revert pattern as screen 04, instead of a raw diff.</li>
+          <li>During a run the accessory becomes a mini player (Queued → Running → Done), as in v1.</li>
+        </ul>
+        <div class="fix"><b>v1 → v2:</b> three stat tiles, colour badges, SHA, mono file chips with +/− and an inline diff box are removed from the default view.</div>
+      </div>
+    </article>
+
+    <!-- ═════════════ 09 ACCOUNT / AGENTS ═════════════ -->
+    <article class="shot" id="s9">
+      <div class="device-wrap"><div class="device">
+        <div class="scr s-sheet">
+          <div class="under"><div class="lt">Notes</div></div>
+          <div class="scrim"></div>
+          <div class="sheet">
+            <div class="grab"></div>
+            <div class="sh-top"><span style="width:44px"></span><span></span><div class="gprim"><svg class="ic" style="stroke-width:2.6"><use href="#i-check"/></svg></div></div>
+            <div class="me"><span class="av h a-you x64">V</span><b>Vittorio</b><span>Free plan · 294 notes</span></div>
+            <div class="lbl">Your agents</div>
+            <div class="sbox">
+              <div class="ag"><span class="av a-claude x34">C</span><div><b>Claude Code</b><span>Wrote 2h ago</span></div><svg class="ic go"><use href="#i-chev-r"/></svg></div>
+              <div class="ag"><span class="av a-hermes x34">H</span><div><b>Hermes</b><span>Writing now</span></div><svg class="ic go"><use href="#i-chev-r"/></svg></div>
+              <div class="ag"><span class="av a-codex x34">X</span><div><b>Codex</b><span>Yesterday</span></div><svg class="ic go"><use href="#i-chev-r"/></svg></div>
+              <div class="ag"><span class="av a-gemini x34">G</span><div><b>Gemini</b><span>Not connected</span></div><span class="cn">Connect</span></div>
+            </div>
+            <div class="sbox" style="margin-top:12px"><div class="ag"><span class="url">app.memtwig.com/mcp/v1/personal</span><span class="copy"><svg class="ic"><use href="#i-copy"/></svg>Copy</span></div></div>
+            <div class="sbox" style="margin-top:12px">
+              <div class="ag"><span class="ic-tile"><svg class="ic"><use href="#i-key"/></svg></span><div><b>Passkeys</b></div><span style="color:var(--ink2);font-size:15px">1</span><svg class="ic go"><use href="#i-chev-r"/></svg></div>
+              <div class="ag"><span class="ic-tile"><svg class="ic"><use href="#i-sun"/></svg></span><div><b>Appearance</b></div><span class="mseg"><span>Auto</span><span class="m-l">Light</span><span class="m-d">Dark</span></span></div>
+            </div>
+            <p style="text-align:center;margin-top:18px;font-family:var(--rd);font-weight:600;font-size:16px;color:var(--rem)">Sign out</p>
+          </div>
+        </div>
+      </div></div>
+      <div class="cap">
+        <h2><span class="n">09</span>Account is where your agents live</h2>
+        <p>The sheet opens on the avatar in Notes. Its first section is the people-like list of agents with their last activity; each row opens what that agent wrote and its access.</p>
+        <ul>
+          <li>"Connect" on an agent that is not linked yet shows the MCP setup for that client. The raw MCP URL sits below with Copy → Copied (2 s).</li>
+          <li>Passkeys and Appearance close the sheet; Sign out is plain red text. The Appearance control mirrors this page's toggle.</li>
+        </ul>
+        <div class="fix"><b>v1 → v2:</b> grouped settings rows with section labels become an agent roster first, settings second.</div>
+      </div>
+    </article>
+
+  </section>
+
+  <footer>
+    <span>Memtwig · iOS v0.2 design, v2 direction · companion to <a href="./UX-AUDIT.md">UX-AUDIT.md</a></span>
+    <span>Frames 393 × 852 pt (iPhone 17 Pro class). SF Pro and SF Pro Rounded render on Apple devices; elsewhere Inter and Nunito stand in.</span>
+  </footer>
+</main>
+
+<script>
+(function(){
+  const statusBar = '<div class="di"></div><div class="sb"><span class="t">9:41</span><span class="r">'
+    + '<svg width="19" height="12" viewBox="0 0 19 12"><rect x="0" y="8" width="3.2" height="4" rx="1"/><rect x="5" y="5.5" width="3.2" height="6.5" rx="1"/><rect x="10" y="3" width="3.2" height="9" rx="1"/><rect x="15" y="0" width="3.2" height="12" rx="1"/></svg>'
+    + '<svg width="17" height="12" viewBox="0 0 17 12"><path d="M8.5 2.2c2.4 0 4.6.9 6.3 2.5l1.2-1.2A10.6 10.6 0 0 0 8.5.5 10.6 10.6 0 0 0 1 3.5l1.2 1.2a9 9 0 0 1 6.3-2.5zm0 3.4c1.5 0 2.9.6 3.9 1.5l1.2-1.2a7.3 7.3 0 0 0-10.2 0l1.2 1.2c1-.9 2.4-1.5 3.9-1.5zm0 3.4c.6 0 1.1.2 1.5.6L8.5 11 7 9.6c.4-.4.9-.6 1.5-.6z"/></svg>'
+    + '<svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.8" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="18" height="9" rx="2.4"/><path d="M25 4.5v4c.8-.3 1.4-1.1 1.4-2s-.6-1.7-1.4-2z" opacity=".45"/></svg>'
+    + '</span></div>';
+  const ic = id => '<svg class="ic"><use href="#i-' + id + '"/></svg>';
+  const tabs = [['notes','note','Notes'],['episodes','tl','Episodes'],['curator','wand','Curator']];
+  const $$ = (sel, el) => Array.from((el || document).querySelectorAll(sel));
+
+  $$('.scr').forEach(s => {
+    s.insertAdjacentHTML('afterbegin', statusBar);
+    s.insertAdjacentHTML('beforeend', '<div class="home"></div>');
+  });
+  $$('.tabbar-slot').forEach(slot => {
+    const on = slot.dataset.on;
+    slot.outerHTML = '<nav class="tabbar glass">' + tabs.map(t =>
+      '<span class="tab' + (t[0] === on ? ' on' : '') + '">' + ic(t[1]) + t[2] + '</span>').join('') +
+      '</nav><span class="tsearch glass">' + ic('search') + '</span>';
+  });
+  $$('.device').forEach(d => {
+    d.insertAdjacentHTML('afterbegin',
+      '<span class="btn-side" style="left:-3px;top:150px;height:30px"></span>' +
+      '<span class="btn-side" style="left:-3px;top:205px;height:58px"></span>' +
+      '<span class="btn-side" style="left:-3px;top:275px;height:58px"></span>' +
+      '<span class="btn-side" style="right:-3px;top:230px;height:92px"></span>');
+  });
+
+  // Theme
+  const root = document.documentElement;
+  const btns = $$('.seg button');
+  function setTheme(t){
+    root.dataset.theme = t;
+    btns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.set === t)));
+    try { localStorage.setItem('mt-theme', t); } catch(e) {}
+  }
+  let initial = 'light';
+  try { initial = localStorage.getItem('mt-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch(e) {}
+  const q = new URLSearchParams(location.search).get('theme');
+  if (q === 'light' || q === 'dark') initial = q;
+  setTheme(initial);
+  btns.forEach(b => b.addEventListener('click', () => setTheme(b.dataset.set)));
+
+  // 01 Onboarding: dots, Continue, swipe, arrows
+  $$('[data-ob]').forEach(ob => {
+    const track = ob.querySelector('.ob-track'), view = ob.querySelector('.ob-view');
+    const dots = $$('.ob-dots button', ob), glows = $$('.ob-glow', ob);
+    const next = ob.querySelector('[data-ob-next]'), skip = ob.querySelector('[data-ob-skip]');
+    let i = 0;
+    const toSignIn = () => document.getElementById('s2').scrollIntoView({behavior:'smooth', block:'start'});
+    function go(n){
+      i = Math.max(0, Math.min(2, n));
+      track.style.transform = 'translateX(' + (-393 * i) + 'px)';
+      dots.forEach((d, k) => d.setAttribute('aria-current', String(k === i)));
+      glows.forEach((g, k) => g.classList.toggle('on', k === i));
+      next.textContent = i === 2 ? 'Get started' : 'Continue';
+      skip.style.visibility = i === 2 ? 'hidden' : 'visible';
+    }
+    dots.forEach((d, k) => d.addEventListener('click', () => go(k)));
+    next.addEventListener('click', () => i < 2 ? go(i + 1) : toSignIn());
+    skip.addEventListener('click', toSignIn);
+    let x0 = null;
+    view.addEventListener('pointerdown', e => { x0 = e.clientX; });
+    addEventListener('pointerup', e => {
+      if (x0 === null) return;
+      const s = parseFloat(getComputedStyle(ob.closest('.device')).getPropertyValue('--s')) || 1;
+      const dx = (e.clientX - x0) / s; x0 = null;
+      if (Math.abs(dx) > 40) go(i + (dx < 0 ? 1 : -1));
+    });
+    ob.tabIndex = 0;
+    ob.addEventListener('keydown', e => { if (e.key === 'ArrowRight') go(i + 1); if (e.key === 'ArrowLeft') go(i - 1); });
+    go(0);
+  });
+
+  // 02 Sign in: magic link state
+  $$('[data-signin]').forEach(s => {
+    s.querySelector('[data-send]').addEventListener('click', () => s.classList.add('mail'));
+    s.querySelector('[data-back]').addEventListener('click', () => s.classList.remove('mail'));
+  });
+
+  // 03 Notes: filters
+  $$('[data-notes]').forEach(s => {
+    const pills = $$('.pill', s);
+    function filter(f){
+      pills.forEach(p => p.setAttribute('aria-pressed', String(p.dataset.f === f)));
+      $$('.grp', s).forEach(g => {
+        let any = false;
+        $$('.nc', g).forEach(c => {
+          const show = f === 'all' || c.dataset.who.split(' ').includes(f);
+          c.hidden = !show; any = any || show;
+        });
+        g.hidden = !any;
+      });
+    }
+    pills.forEach(p => p.addEventListener('click', () => filter(p.dataset.f)));
+    s.querySelector('[data-to]').addEventListener('click', e => filter(e.currentTarget.dataset.to));
+  });
+
+  // 04 Editor: co-authors, agent edits, keep / revert, checklist
+  $$('[data-editor]').forEach(s => {
+    const co = s.querySelector('[data-co]'), pop = s.querySelector('[data-pop]');
+    co.addEventListener('click', e => { e.stopPropagation(); const on = pop.classList.toggle('on'); co.setAttribute('aria-expanded', String(on)); });
+    s.addEventListener('click', e => { if (!pop.contains(e.target) && pop.classList.contains('on')) { pop.classList.remove('on'); co.setAttribute('aria-expanded', 'false'); } });
+    const agt = s.querySelector('[data-agt]'), doc = s.querySelector('.doc');
+    agt.addEventListener('click', () => { const on = agt.getAttribute('aria-pressed') !== 'true'; agt.setAttribute('aria-pressed', String(on)); doc.classList.toggle('quiet', !on); });
+    $$('.ae', s).forEach(ae => {
+      ae.querySelector('[data-sig]').addEventListener('click', () => ae.classList.toggle('open'));
+      ae.querySelector('[data-keep]').addEventListener('click', () => ae.classList.add('kept'));
+      ae.querySelector('[data-rev]').addEventListener('click', () => ae.classList.add('gone'));
+      ae.querySelector('[data-undo]').addEventListener('click', () => ae.classList.remove('gone'));
+    });
+    $$('button.ck', s).forEach(c => c.addEventListener('click', () => c.setAttribute('aria-pressed', String(c.getAttribute('aria-pressed') !== 'true'))));
+  });
+
+  // Search scope pills (visual only)
+  $$('[data-search] .pill').forEach((p, _, all) => p.addEventListener('click', () => all.forEach(x => x.setAttribute('aria-pressed', String(x === p)))));
+
+  // 07 Episodes: inline expand
+  $$('[data-episodes] .blk').forEach(b => {
+    const t = () => b.setAttribute('aria-expanded', String(b.classList.toggle('open')));
+    b.addEventListener('click', t);
+    b.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); t(); } });
+  });
+
+  // Fit devices to their column (keeps 393×852 proportions on phones)
+  function fit(){
+    $$('.device-wrap').forEach(w => {
+      const s = Math.min(1, w.parentElement.clientWidth / 417);
+      w.style.setProperty('--s', s.toFixed(4));
+      w.firstElementChild.style.setProperty('--s', s.toFixed(4));
+    });
+  }
+  fit();
+  addEventListener('resize', fit);
+})();
+</script>
+</body>
+</html>
