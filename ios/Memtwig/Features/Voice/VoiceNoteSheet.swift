@@ -17,6 +17,7 @@ struct VoiceNoteSheet: View {
     }
 
     @State private var transcriber = SpeechTranscriber()
+    private var parakeet: ParakeetModelManager { ParakeetModelManager.shared }
     @State private var destination: Destination = .note
     @State private var didChooseDestinationManually = false
     @State private var isPrivate = false
@@ -49,15 +50,21 @@ struct VoiceNoteSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                switch transcriber.state {
-                case let .permissionDenied(message):
-                    permissionView(message: message)
+                if !parakeet.isReady {
+                    ParakeetDownloadCard(manager: parakeet) {
+                        Task { await transcriber.start(appending: false) }
+                    }
+                } else {
+                    switch transcriber.state {
+                    case let .permissionDenied(message):
+                        permissionView(message: message)
 
-                case .idle, .recording:
-                    listeningView
+                    case .idle, .recording:
+                        listeningView
 
-                case .review:
-                    reviewView
+                    case .review:
+                        reviewView
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -106,7 +113,9 @@ struct VoiceNoteSheet: View {
                 }
             }
             .task {
-                await transcriber.start(appending: false)
+                if parakeet.isReady {
+                    await transcriber.start(appending: false)
+                }
             }
             .onDisappear {
                 if transcriber.state == .recording {

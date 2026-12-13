@@ -4,13 +4,17 @@ options:
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
+packages:
+  FluidAudio:
+    url: https://github.com/FluidInference/FluidAudio
+    from: 0.18.7
 configs:
   Debug: debug
   Release: release
 settings:
   base:
-    MARKETING_VERSION: "0.3.1"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "0.3.2"
+    CURRENT_PROJECT_VERSION: "9"
     SWIFT_VERSION: "6.0"
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -34,6 +38,8 @@ targets:
     dependencies:
       - target: MemtwigWidgets
         embed: true
+      - package: FluidAudio
+        product: FluidAudio
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.memtwig.app
