@@ -10,6 +10,7 @@ struct MeetingSheet: View {
     let recorder: MeetingRecorder
     let onSavedNote: (String) -> Void
 
+    @State private var startAttempt = 0
     @State private var isPrivate = false
     @State private var isSaving = false
     @State private var saveError: String?
@@ -36,7 +37,21 @@ struct MeetingSheet: View {
                     }
 
                 case .idle, .recording, .paused:
-                    liveMeetingView
+                    if let message = recorder.errorMessage {
+                        Text(message).foregroundStyle(Color.mtRemove).padding()
+                    }
+                    if recorder.phase == .idle {
+                        if case let .downloading(progress, stage) = ParakeetModelManager.shared.status, recorder.busy {
+                            VStack {
+                                ProgressView(stage, value: progress)
+                                Text("iOS may pause setup in the background. We’ll resume when you return.")
+                                    .font(.footnote)
+                            }.padding()
+                        } else if recorder.busy { ProgressView("Preparing on-device transcription…") }
+                        else { Button("Try again") { startAttempt += 1 } }
+                    } else {
+                        liveMeetingView.disabled(recorder.busy)
+                    }
 
                 case .review:
                     reviewView
@@ -47,7 +62,9 @@ struct MeetingSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if recorder.isActiveInBackground {
+                    if recorder.phase == .idle {
+                        Button("Close") { dismiss() }
+                    } else if recorder.isActiveInBackground {
                         Button("Hide") {
                             dismiss()
                         }
@@ -57,8 +74,7 @@ struct MeetingSheet: View {
                             if !recorder.segments.isEmpty {
                                 showDiscardConfirm = true
                             } else {
-                                recorder.discard()
-                                dismiss()
+                                if recorder.discard() { dismiss() }
                             }
                         }
                         .foregroundStyle(Color.mtInk2)
@@ -78,36 +94,20 @@ struct MeetingSheet: View {
                                     .foregroundStyle(Color.mtInk)
                             }
 
-                            HStack(spacing: 2) {
-                                ForEach(SpeechTranscriber.Language.allCases) { lang in
-                                    Button {
-                                        Haptics.light()
-                                        recorder.setLanguage(lang)
-                                    } label: {
-                                        Text(lang.rawValue)
-                                            .font(.system(.caption2, design: .rounded, weight: .bold))
-                                            .foregroundStyle(recorder.language == lang ? Color.mtSurface : Color.mtInk2)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(Capsule().fill(recorder.language == lang ? Color.mtInk : Color.clear))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(3)
-                            .background(Color.mtPill, in: Capsule())
                         }
                     }
                 }
             }
+            .disabled((recorder.busy && recorder.phase != .idle) || isSaving)
+            .interactiveDismissDisabled((recorder.busy && recorder.phase != .idle) || isSaving)
             .confirmationDialog("Discard this meeting?", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
                 Button("Discard", role: .destructive) {
-                    recorder.discard()
-                    dismiss()
+                    saveError = nil
+                    if recorder.discard() { dismiss() }
                 }
                 Button("Cancel", role: .cancel) {}
             }
-            .task {
+            .task(id: startAttempt) {
                 if recorder.phase == .idle {
                     await recorder.startNewMeeting()
                 }
@@ -381,17 +381,19 @@ struct MeetingSheet: View {
         defer { isSaving = false }
 
         let folder = isPrivate ? "private" : "meetings"
-        let existing = Set(store.notes.map(\.path))
+        let existing = Set(store.notes.map(\.path)).union(store.drafts.keys)
         let path = MemtwigAPI.uniquePath(title: recorder.title, folder: folder, existingPaths: existing)
         let markdown = recorder.buildMarkdown()
 
         do {
-            let saved = try await store.api.saveNote(path: path, content: markdown)
-            await store.loadNotes()
+            try store.createNote(path: path, content: markdown)
             Haptics.success()
-            recorder.discard()
+            guard recorder.discard() else {
+                saveError = "Note saved. Couldn’t remove meeting recovery. Use Discard to retry cleanup."
+                return
+            }
             dismiss()
-            onSavedNote(saved.path)
+            onSavedNote(path)
         } catch {
             saveError = error.localizedDescription
         }

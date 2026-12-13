@@ -4,8 +4,8 @@ import FluidAudio
 import Foundation
 import Observation
 
-struct MeetingSegment: Identifiable, Equatable, Sendable {
-    let id = UUID()
+struct MeetingSegment: Identifiable, Equatable, Sendable, Codable {
+    var id = UUID()
     let elapsedSeconds: Int
     var text: String
     var isHighlighted: Bool = false
@@ -31,14 +31,14 @@ final class MeetingRecorder {
     }
 
     var phase: Phase = .idle
-    var title: String = MeetingRecorder.defaultTitle()
-    var language: SpeechTranscriber.Language = .en
+    var title: String = MeetingRecorder.defaultTitle() { didSet { checkpoint() } }
     var segments: [MeetingSegment] = []
     var livePartial = ""
     var elapsedSeconds = 0
     var levels: [CGFloat] = Array(repeating: 0.14, count: 28)
     var errorMessage: String?
 
+    private var sessionActive = false
     private var audioEngine: AVAudioEngine?
     private var asrManager: SlidingWindowAsrManager?
     private var updatesTask: Task<Void, Never>?
@@ -48,7 +48,64 @@ final class MeetingRecorder {
     private var lastActivitySyncSeconds = 0
     private var liveActivityID: String?
 
-    private static let langKey = "memtwig.voiceLanguage"
+    private(set) var busy = false
+    private var recoveryURL: URL?
+    private var observers: [NSObjectProtocol] = []
+    private var suspended = false
+    private var highlighted = false
+    private var input: AsyncStream<Input>.Continuation?
+    private var consumer: Task<Void, Never>?
+
+    // Each tap buffer is copied once and transferred exclusively to the consumer.
+    private enum Input: @unchecked Sendable {
+        case audio(AVAudioPCMBuffer)
+        case boundary(Int, Bool)
+    }
+
+    private struct Recovery: Codable {
+        let title: String
+        let elapsed: Int
+        let segments: [MeetingSegment]
+    }
+
+    func restore(scope: String) -> Bool {
+        suspended = false
+        guard recoveryURL == nil, !scope.isEmpty else { return false }
+        do {
+            let url = try LocalFiles.directory(scope).appending(path: "meeting.json")
+            if FileManager.default.fileExists(atPath: url.path) {
+                let draft = try JSONDecoder().decode(Recovery.self, from: Data(contentsOf: url))
+                title = draft.title
+                elapsedSeconds = draft.elapsed
+                segments = draft.segments
+                phase = .review
+                errorMessage = "Recovered an unsaved meeting. Review it before saving."
+            }
+            recoveryURL = url
+            return phase == .review
+        } catch {
+            errorMessage = "Couldn’t open meeting recovery. " + error.localizedDescription
+            return true
+        }
+    }
+
+    private func checkpoint() {
+        guard phase == .recording || phase == .paused || phase == .review, let recoveryURL else { return }
+        var snapshot = segments
+        if !livePartial.isEmpty {
+            snapshot.append(.init(elapsedSeconds: currentSegmentStartSeconds, text: livePartial, isHighlighted: highlighted))
+        }
+        do {
+            let draft = Recovery(title: title, elapsed: elapsedSeconds, segments: snapshot)
+            try JSONEncoder().encode(draft).write(to: recoveryURL, options: .atomic)
+        } catch { errorMessage = "Meeting recovery failed. " + error.localizedDescription }
+    }
+
+    func suspend() {
+        suspended = true
+        if phase == .recording { endMeeting() }
+        else { endLiveActivity() }
+    }
 
     var isActiveInBackground: Bool {
         phase == .recording || phase == .paused
@@ -68,14 +125,6 @@ final class MeetingRecorder {
         return String(format: "%d:%02d", m, s)
     }
 
-    init() {
-        if let saved = UserDefaults.standard.string(forKey: Self.langKey),
-           let parsed = SpeechTranscriber.Language(rawValue: saved)
-        {
-            language = parsed
-        }
-    }
-
     static func defaultTitle() -> String {
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US")
@@ -83,80 +132,82 @@ final class MeetingRecorder {
         return "Meeting · \(df.string(from: Date()))"
     }
 
-    func setLanguage(_ newLang: SpeechTranscriber.Language) {
-        guard language != newLang else { return }
-        language = newLang
-        UserDefaults.standard.set(newLang.rawValue, forKey: Self.langKey)
-    }
-
     func startNewMeeting() async {
-        errorMessage = nil
+        guard !busy, phase == .idle else { return }
+        guard recoveryURL != nil else {
+            if errorMessage == nil { errorMessage = DraftError.noAccount.localizedDescription }
+            return
+        }
+        busy = true
+        defer { busy = false }
         title = Self.defaultTitle()
-        segments = []
-        livePartial = ""
-        elapsedSeconds = 0
-        currentSegmentStartSeconds = 0
         lastActivitySyncSeconds = 0
-
-        let micOK = await Self.requestMicAuthorization()
-        guard micOK else {
+        guard await Self.requestMicAuthorization() else {
             phase = .permissionDenied("Enable Microphone access in Settings to record meetings.")
             return
         }
-
-        if !ParakeetModelManager.shared.isReady {
-            _ = try? await ParakeetModelManager.shared.ensureLoaded()
-        }
-
         await startAudioAndRecognition()
-        startLiveActivity()
+        if phase == .recording { startLiveActivity() }
     }
 
-    func pause() {
-        guard phase == .recording else { return }
-        commitLivePartial()
-        stopAudioAndRecognition()
-        phase = .paused
-        Haptics.light()
-        updateLiveActivity()
-    }
+    func pause() { stop(review: false) }
 
     func resume() async {
-        guard phase == .paused else { return }
+        guard phase == .paused, !busy else { return }
+        busy = true
+        defer { busy = false }
         await startAudioAndRecognition()
-        updateLiveActivity()
+        if phase == .recording { updateLiveActivity() }
     }
 
     func markHighlight() {
+        guard !busy else { return }
         Haptics.medium()
-        let partial = livePartial.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !partial.isEmpty {
-            segments.append(MeetingSegment(elapsedSeconds: currentSegmentStartSeconds, text: partial, isHighlighted: true))
-            livePartial = ""
-            Task { await restartRecognitionSegment() }
+        if phase == .recording, !livePartial.isEmpty {
+            input?.yield(.boundary(elapsedSeconds, true))
         } else if !segments.isEmpty {
             segments[segments.count - 1].isHighlighted.toggle()
         } else {
             segments.append(MeetingSegment(elapsedSeconds: elapsedSeconds, text: "Key moment marked", isHighlighted: true))
         }
+        checkpoint()
         updateLiveActivity()
     }
 
-    func endMeeting() {
-        commitLivePartial()
-        stopAudioAndRecognition()
-        endLiveActivity()
-        Haptics.medium()
-        phase = .review
+    func endMeeting() { stop(review: true) }
+
+    private func stop(review: Bool) {
+        guard !busy, isActiveInBackground else { return }
+        busy = true
+        stopCapture()
+        checkpoint()
+        Task {
+            await consumer?.value
+            consumer = nil
+            phase = review || suspended ? .review : .paused
+            checkpoint()
+            if phase == .review { endLiveActivity() } else { updateLiveActivity() }
+            Haptics.light()
+            busy = false
+        }
     }
 
-    func discard() {
-        stopAudioAndRecognition()
-        endLiveActivity()
+    @discardableResult
+    func discard() -> Bool {
+        guard !busy, !isActiveInBackground else { return false }
+        if let recoveryURL, FileManager.default.fileExists(atPath: recoveryURL.path) {
+            do { try FileManager.default.removeItem(at: recoveryURL) }
+            catch {
+                errorMessage = "Couldn’t clear recovery. " + error.localizedDescription
+                return false
+            }
+        }
+        phase = .idle
         segments = []
         livePartial = ""
         elapsedSeconds = 0
-        phase = .idle
+        errorMessage = nil
+        return true
     }
 
     func buildMarkdown() -> String {
@@ -197,26 +248,41 @@ final class MeetingRecorder {
     // MARK: - Background Audio + Segmented Continuous Recognition
 
     private func startAudioAndRecognition() async {
-        stopAudioAndRecognition()
         errorMessage = nil
-
         do {
+            let models = try await ParakeetModelManager.shared.ensureLoaded()
+            try Task.checkCancellation()
+            let manager = try await makeManager(models)
+            await attach(manager, at: elapsedSeconds)
+            guard !suspended, !Task.isCancelled else { throw CancellationError() }
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(
                 .playAndRecord,
                 mode: .measurement,
                 options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers]
             )
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            try session.setActive(true)
+            sessionActive = true
 
             let engine = AVAudioEngine()
-            self.audioEngine = engine
-            await startParakeetTask(on: engine)
+            let format = engine.inputNode.outputFormat(forBus: 0)
+            guard format.sampleRate > 0, format.channelCount > 0 else {
+                throw NSError(domain: "Meeting", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone input available."])
+            }
+            let (stream, continuation) = AsyncStream<Input>.makeStream()
+            input = continuation
+            audioEngine = engine
+            Self.installParakeetTap(on: engine, input: continuation) { [weak self] rms in
+                Task { @MainActor in self?.pushLevel(rms) }
+            }
 
             engine.prepare()
             try engine.start()
 
+            consumer = Task { await consume(stream, models: models) }
             phase = .recording
+            observeAudio()
+            checkpoint()
             Haptics.light()
 
             timerTask = Task { [weak self] in
@@ -224,6 +290,7 @@ final class MeetingRecorder {
                     try? await Task.sleep(for: .seconds(1))
                     guard !Task.isCancelled, let self else { break }
                     self.elapsedSeconds += 1
+                    if self.elapsedSeconds.isMultiple(of: 5) { self.checkpoint() }
                     if self.elapsedSeconds - self.lastActivitySyncSeconds >= 10 {
                         self.lastActivitySyncSeconds = self.elapsedSeconds
                         self.updateLiveActivity()
@@ -236,93 +303,117 @@ final class MeetingRecorder {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(45))
                     guard !Task.isCancelled, let self, self.phase == .recording else { break }
-                    self.commitLivePartial()
-                    await self.restartRecognitionSegment()
+                    self.input?.yield(.boundary(self.elapsedSeconds, false))
                 }
             }
         } catch {
-            errorMessage = error.localizedDescription
-            stopAudioAndRecognition()
-            phase = .review
+            stopCapture()
+            updatesTask?.cancel()
+            await asrManager?.cleanup()
+            asrManager = nil
+            errorMessage = "Couldn’t start transcription. " + error.localizedDescription
         }
     }
 
-    private func startParakeetTask(on engine: AVAudioEngine) async {
-        guard let models = ParakeetModelManager.shared.loadedModels else {
-            errorMessage = "Voice model is still setting up."
-            return
-        }
+    private func makeManager(_ models: AsrModels) async throws -> SlidingWindowAsrManager {
+        let manager = SlidingWindowAsrManager()
         do {
-            let manager = SlidingWindowAsrManager()
             try await manager.loadModels(models)
             try await manager.startStreaming(source: .microphone)
-            self.asrManager = manager
-            self.currentSegmentStartSeconds = elapsedSeconds
-
-            updatesTask?.cancel()
-            updatesTask = Task { [weak self] in
-                for await update in await manager.transcriptionUpdates {
-                    let text = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { continue }
-                    await MainActor.run { [weak self] in
-                        guard let self, self.phase == .recording else { return }
-                        self.livePartial = text
-                    }
-                }
-            }
-
-            Self.installParakeetTap(on: engine, manager: manager) { [weak self] rms in
-                Task { @MainActor [weak self] in
-                    self?.pushLevel(rms)
-                }
-            }
         } catch {
-            errorMessage = error.localizedDescription
+            await manager.cleanup()
+            throw error
         }
+        return manager
     }
 
-    private func restartRecognitionSegment() async {
-        let oldManager = asrManager
-        asrManager = nil
-        updatesTask?.cancel()
-        updatesTask = nil
-        if let oldManager {
-            Task {
-                _ = try? await oldManager.finish()
-                await oldManager.cleanup()
+    private func attach(_ manager: SlidingWindowAsrManager, at start: Int) async {
+        asrManager = manager
+        currentSegmentStartSeconds = start
+        let updates = await manager.transcriptionUpdates
+        updatesTask = Task { [weak self] in
+            for await update in updates {
+                guard !Task.isCancelled, let self else { return }
+                let text = [update.confirmedTranscript, update.volatileTranscript]
+                    .filter { !$0.isEmpty }.joined(separator: " ")
+                if !text.isEmpty { self.livePartial = text }
             }
         }
-        if let engine = audioEngine, engine.isRunning {
-            await startParakeetTask(on: engine)
-        }
     }
 
-    private func commitLivePartial() {
-        let trimmed = livePartial.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        segments.append(MeetingSegment(elapsedSeconds: currentSegmentStartSeconds, text: trimmed))
+    // Boundaries share the PCM queue. While finish drains the old recognizer,
+    // the tap keeps buffering audio for the next one.
+    private func consume(_ stream: AsyncStream<Input>, models: AsrModels) async {
+        for await event in stream {
+            switch event {
+            case .audio(let buffer):
+                await asrManager?.streamAudio(buffer)
+            case let .boundary(start, mark):
+                do {
+                    let next = try await makeManager(models)
+                    highlighted = mark
+                    await finishSegment()
+                    await attach(next, at: start)
+                } catch {
+                    errorMessage = "Transcription paused. " + error.localizedDescription
+                    pause()
+                }
+            }
+        }
+        await finishSegment()
+    }
+
+    private func finishSegment() async {
+        guard let manager = asrManager else { return }
+        var text = ""
+        do { text = try await manager.finish().trimmingCharacters(in: .whitespacesAndNewlines) }
+        catch { errorMessage = "Couldn’t finalize transcription. Kept available text. " + error.localizedDescription }
+        updatesTask?.cancel()
+        updatesTask = nil
+        if text.isEmpty { text = livePartial }
+        if !text.isEmpty {
+            segments.append(.init(elapsedSeconds: currentSegmentStartSeconds, text: text, isHighlighted: highlighted))
+        }
+        highlighted = false
         livePartial = ""
+        asrManager = nil
+        checkpoint()
         updateLiveActivity()
+        await manager.cleanup()
     }
 
-    private func stopAudioAndRecognition() {
-        timerTask?.cancel()
-        timerTask = nil
-        segmentRollTask?.cancel()
-        segmentRollTask = nil
-        updatesTask?.cancel()
-        updatesTask = nil
-        audioEngine?.inputNode.removeTap(onBus: 0)
-        audioEngine?.stop()
-        audioEngine = nil
-        if let manager = asrManager {
-            asrManager = nil
-            Task {
-                _ = try? await manager.finish()
-                await manager.cleanup()
+    private func observeAudio() {
+        let center = NotificationCenter.default
+        observers = [AVAudioSession.interruptionNotification, AVAudioSession.routeChangeNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                guard type == AVAudioSession.InterruptionType.began.rawValue ||
+                        reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue ||
+                        reason == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue else { return }
+                Task { @MainActor in
+                    guard let self, self.phase == .recording else { return }
+                    self.errorMessage = "Audio interrupted or device changed. Check your microphone and resume."
+                    self.pause()
+                }
             }
         }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func stopCapture() {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
+        timerTask?.cancel()
+        segmentRollTask?.cancel()
+        audioEngine?.stop()
+        audioEngine?.inputNode.removeTap(onBus: 0)
+        audioEngine = nil
+        input?.finish()
+        input = nil
+        if sessionActive {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            sessionActive = false
+        }
         levels = Array(repeating: 0.14, count: 28)
     }
 
@@ -337,7 +428,7 @@ final class MeetingRecorder {
 
     private nonisolated static func installParakeetTap(
         on engine: AVAudioEngine,
-        manager: SlidingWindowAsrManager,
+        input: AsyncStream<Input>.Continuation,
         onLevel: @escaping @Sendable (CGFloat) -> Void
     ) {
         let inputNode = engine.inputNode
@@ -354,7 +445,7 @@ final class MeetingRecorder {
                         dst[ch].update(from: src[ch], count: frames)
                     }
                 }
-                Task { await manager.streamAudio(copy) }
+                input.yield(.audio(copy))
             }
             guard let channelData = buffer.floatChannelData?[0] else { return }
             let count = Int(buffer.frameLength)

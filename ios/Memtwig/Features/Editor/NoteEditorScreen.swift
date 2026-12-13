@@ -9,10 +9,9 @@ struct NoteEditorScreen: View {
 
     @State private var detail: NoteDetail?
     @State private var document = RichNoteDocument(title: "", preservedHeaders: [], blocks: [])
-    @State private var lastSavedMarkdown = ""
+    @State private var buffer: NoteBuffer?
     @State private var isLoading = true
-    @State private var isSaving = false
-    @State private var justSaved = false
+    @State private var confirmReload = false
     @State private var errorMessage: String?
 
     @State private var showAgentEdits = true
@@ -42,7 +41,7 @@ struct NoteEditorScreen: View {
             if isLoading {
                 ProgressView()
                     .tint(.mtInk2)
-            } else if let errorMessage, detail == nil {
+            } else if let errorMessage, buffer == nil {
                 ContentUnavailableView {
                     Label("Couldn't open note", systemImage: "exclamationmark.triangle")
                 } description: {
@@ -75,9 +74,9 @@ struct NoteEditorScreen: View {
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(Color.mtAmberInk)
                                 }
-                                if isSaving {
+                                if buffer?.syncing == true {
                                     ProgressView().controlSize(.mini)
-                                } else if justSaved {
+                                } else if buffer?.saved == true {
                                     Label("Saved", systemImage: "checkmark")
                                         .font(.caption.weight(.medium))
                                         .foregroundStyle(Color.mtAdd)
@@ -110,13 +109,27 @@ struct NoteEditorScreen: View {
                             }
                             .padding(.bottom, 6)
 
-                            if let errorMessage {
+                            if let errorMessage = errorMessage ?? buffer?.message {
                                 Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                                     .font(.footnote)
                                     .foregroundStyle(Color.mtRemove)
                             }
 
-                            // Native WYSIWYG blocks (zero Markdown symbols)
+                            if let buffer, store.drafts[notePath] === buffer {
+                                Label("Local draft", systemImage: "doc")
+                                Button("Retry sync") {
+                                    Task {
+                                        if store.me == nil { await store.reconnect() }
+                                        else { await flushSave() }
+                                    }
+                                }
+                                if buffer.conflict {
+                                    Button("Copy Markdown") { UIPasteboard.general.string = document.toMarkdown() }
+                                    Button("Discard draft and reload", role: .destructive) { confirmReload = true }
+                                }
+                            }
+
+                            // Native blocks with lossless inline Markdown
                             ForEach($document.blocks) { $block in
                                 WYSIWYGBlockView(
                                     block: $block,
@@ -281,13 +294,20 @@ struct NoteEditorScreen: View {
         .task(id: notePath) {
             await load()
         }
+        .confirmationDialog("Discard local changes?", isPresented: $confirmReload, titleVisibility: .visible) {
+            Button("Discard draft", role: .destructive) {
+                guard let buffer, !buffer.syncing else { return }
+                do {
+                    try store.removeDraft(buffer)
+                    self.buffer = nil
+                    Task { await load() }
+                } catch { errorMessage = error.localizedDescription }
+            }
+        }
         .onDisappear {
             autosaveTask?.cancel()
-            let current = document.toMarkdown()
-            if detail != nil && current != lastSavedMarkdown {
-                let path = notePath
-                let api = store.api
-                Task { _ = try? await api.saveNote(path: path, content: current) }
+            if let buffer, store.drafts[notePath] === buffer {
+                Task { await store.sync(buffer) }
             }
         }
     }
@@ -309,45 +329,47 @@ struct NoteEditorScreen: View {
     // MARK: - Actions
 
     private func load() async {
+        let scope = store.scope
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
+        if let local = store.drafts[notePath] {
+            buffer = local
+            document = .parse(markdown: local.draft.content, fallbackTitle: (notePath as NSString).lastPathComponent)
+            return
+        }
         do {
             let loaded = try await store.api.fetchNote(path: notePath)
+            guard scope == store.scope, !Task.isCancelled else { return }
             detail = loaded
-            document = RichNoteDocument.parse(markdown: loaded.content, fallbackTitle: loaded.displayTitle)
-            lastSavedMarkdown = document.toMarkdown()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+            buffer = NoteBuffer(NoteDraft(path: notePath, base: loaded.content, content: loaded.content), scope: scope)
+            document = .parse(markdown: loaded.content, fallbackTitle: loaded.displayTitle)
+        } catch { errorMessage = error.localizedDescription }
     }
 
     private func scheduleAutosave() {
+        guard let buffer else { return }
+        let content = document.toMarkdown()
+        guard content != buffer.draft.content else { return }
         autosaveTask?.cancel()
-        justSaved = false
+        do {
+            try store.stage(buffer, content: content)
+            errorMessage = nil
+        } catch {
+            errorMessage = "Local save failed. " + error.localizedDescription
+            return
+        }
         autosaveTask = Task {
             try? await Task.sleep(for: .milliseconds(800))
             guard !Task.isCancelled else { return }
-            await flushSave()
+            Task { await store.sync(buffer) }
         }
     }
 
     private func flushSave() async {
-        guard detail != nil else { return }
-        let serialized = document.toMarkdown()
-        guard serialized != lastSavedMarkdown else { return }
-        isSaving = true
+        guard let buffer else { return }
         errorMessage = nil
-        defer { isSaving = false }
-        do {
-            let saved = try await store.api.saveNote(path: notePath, content: serialized)
-            detail = saved
-            lastSavedMarkdown = serialized
-            withAnimation { justSaved = true }
-            await store.loadNotes()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        await store.sync(buffer)
     }
 
     private func appendBlock(_ kind: NoteBlock.Kind) {
@@ -371,6 +393,7 @@ struct NoteEditorScreen: View {
         else { return }
         Haptics.light()
         switch document.blocks[idx].kind {
+        case .code: return
         case .paragraph: document.blocks[idx].kind = .heading(level: 2)
         case .heading(2): document.blocks[idx].kind = .heading(level: 3)
         case .heading: document.blocks[idx].kind = .quote
@@ -384,11 +407,12 @@ struct NoteEditorScreen: View {
         guard let idx = document.blocks.firstIndex(where: { $0.id == id }) else { return }
         guard case .paragraph = document.blocks[idx].kind else { return }
         let t = document.blocks[idx].text
+        guard ["## ", "# ", "- [ ] ", "[] ", "- ", "> "].contains(t) else { return }
         if t.hasPrefix("## ") {
             document.blocks[idx].kind = .heading(level: 2)
             document.blocks[idx].text = String(t.dropFirst(3))
         } else if t.hasPrefix("# ") {
-            document.blocks[idx].kind = .heading(level: 2)
+            document.blocks[idx].kind = .heading(level: 1)
             document.blocks[idx].text = String(t.dropFirst(2))
         } else if t.hasPrefix("- [ ] ") || t.hasPrefix("[] ") {
             let drop = t.hasPrefix("- [ ] ") ? 6 : 3
@@ -415,6 +439,7 @@ struct NoteEditorScreen: View {
     private func revertAgentBlock(id: UUID) {
         guard let idx = document.blocks.firstIndex(where: { $0.id == id }) else { return }
         let removed = document.blocks.remove(at: idx)
+        scheduleAutosave()
         Haptics.medium()
         let agentName = removed.attribution?.agent.displayName ?? "Agent"
         store.presentUndoToast(
@@ -434,13 +459,13 @@ struct NoteEditorScreen: View {
     }
 
     private func insertNoteLink(_ note: NoteSummary) {
-        let ref = NoteLinkRef(target: note.path, label: note.displayTitle)
+        let ref = "[[\(note.path)|\(note.displayTitle)]]"
         if let id = activeBlockID ?? focusedBlock,
            let idx = document.blocks.firstIndex(where: { $0.id == id })
         {
-            document.blocks[idx].links.append(ref)
+            document.blocks[idx].text += " " + ref
         } else {
-            document.blocks.append(NoteBlock(kind: .paragraph, text: "", links: [ref]))
+            document.blocks.append(NoteBlock(kind: .paragraph, text: ref))
         }
         Haptics.light()
         scheduleAutosave()

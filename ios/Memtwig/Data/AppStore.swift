@@ -1,3 +1,4 @@
+import Network
 import Foundation
 import Observation
 
@@ -43,9 +44,15 @@ final class AppStore {
     var recentSearches: [String] = []
 
     // Reversible Undo Toast
-    var undoToast: UndoToast?
-    private var pendingUndoAction: (() -> Void)?
-    private var pendingCommitTask: Task<Void, Never>?
+    var undoToasts: [UndoToast] = []
+    private var undoActions: [UUID: () -> Void] = [:]
+    private var commits: [UUID: Task<Void, Never>] = [:]
+    private var deleting: Set<String> = []
+    private let network = NWPathMonitor()
+    private(set) var scope = ""
+    var drafts: [String: NoteBuffer] = [:]
+    var recoveryError: String?
+    private var accountKey: String { "memtwig.account." + LocalFiles.key(baseURL) }
 
     private static let pinnedKey = "memtwig.pinnedPaths"
     private static let recentSearchKey = "memtwig.recentSearches"
@@ -55,35 +62,66 @@ final class AppStore {
     }
 
     init() {
-        if let saved = UserDefaults.standard.array(forKey: Self.pinnedKey) as? [String] {
-            pinnedPaths = Set(saved)
+        UserDefaults.standard.removeObject(forKey: Self.pinnedKey)
+        UserDefaults.standard.removeObject(forKey: Self.recentSearchKey)
+        network.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor in await self?.reconnect() }
         }
-        if let savedSearches = UserDefaults.standard.array(forKey: Self.recentSearchKey) as? [String] {
-            recentSearches = savedSearches
-        }
+        network.start(queue: DispatchQueue(label: "memtwig.network"))
+    }
+
+    private func activate(_ id: String) {
+        guard scope != id else { return }
+        resetSession()
+        scope = id
+        let defaults = UserDefaults.standard
+        defaults.set(id, forKey: accountKey)
+        pinnedPaths = Set(defaults.stringArray(forKey: Self.pinnedKey + id) ?? [])
+        recentSearches = defaults.stringArray(forKey: Self.recentSearchKey + id) ?? []
+        restoreDrafts()
     }
 
     func bootstrap() async {
         baseURL = await api.currentBaseURL
-        authConfig = try? await api.fetchAuthConfig()
         guard await api.hasStoredCredentials else {
             authState = .signedOut
+            authConfig = try? await api.fetchAuthConfig()
             return
         }
-        do {
-            let profile = try await api.fetchMe()
-            me = profile
+        if let id = UserDefaults.standard.string(forKey: accountKey) {
+            activate(id)
             authState = .signedIn
-            await refreshAll()
-        } catch {
-            if case MemtwigAPIError.unauthorized = error {
-                await api.clearCredentials()
-            }
-            authState = .signedOut
         }
+        await reconnect(bootstrap: true)
+    }
+
+    private var reconnecting = false
+    private var retryRequested = false
+    private var sessionID = UUID()
+    func reconnect(bootstrap: Bool = false) async {
+        ParakeetModelManager.shared.resumePending()
+        guard bootstrap || authState == .signedIn, await api.hasStoredCredentials else { return }
+        if reconnecting {
+            retryRequested = true
+            return
+        }
+        reconnecting = true
+        defer { reconnecting = false }
+        repeat {
+            retryRequested = false
+            do {
+                try await completeLogin()
+            } catch MemtwigAPIError.unauthorized {
+                await signOut()
+            } catch {
+                if authState != .signedOut { authState = .signedIn }
+            }
+        } while retryRequested && authState == .signedIn
     }
 
     func handleIncomingURL(_ url: URL) async {
+        guard authState != .signedIn else { return }
         let raw = url.absoluteString
         let token = MemtwigAPI.extractMagicToken(from: raw)
         guard !token.isEmpty, token != raw else { return }
@@ -96,21 +134,44 @@ final class AppStore {
     }
 
     func completeLogin() async throws {
+        let session = sessionID
         let profile = try await api.fetchMe()
+        guard await api.hasStoredCredentials, session == sessionID else { return }
+        activate(LocalFiles.key(baseURL, profile.tenant.id, profile.user.id))
         me = profile
         authState = .signedIn
+        retryDrafts()
         await refreshAll()
     }
 
     func signOut() async {
+        sessionID = UUID()
+        authState = .signedOut
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: Self.pinnedKey + scope)
+        defaults.removeObject(forKey: Self.recentSearchKey + scope)
+        defaults.removeObject(forKey: accountKey)
+        resetSession()
         await api.logout()
+    }
+
+    private func resetSession() {
+        commits.values.forEach { $0.cancel() }
+        commits = [:]
+        undoActions = [:]
+        undoToasts = []
+        deleting = []
+        drafts = [:]
+        recoveryError = nil
+        pinnedPaths = []
+        recentSearches = []
+        scope = ""
         me = nil
         notes = []
         folders = []
         episodeSpans = []
         curatorRuns = []
         activeCuratorJob = nil
-        authState = .signedOut
     }
 
     func updateBaseURL(_ raw: String) async {
@@ -132,7 +193,7 @@ final class AppStore {
         defer { isLoadingNotes = false }
         do {
             let resp = try await api.listNotes()
-            notes = resp.notes
+            notes = resp.notes.filter { !deleting.contains($0.path) }
             folders = resp.folders
         } catch {
             handlePossibleAuthError(error)
@@ -173,16 +234,18 @@ final class AppStore {
     }
 
     func togglePin(path: String) {
+        guard !scope.isEmpty else { return }
         Haptics.light()
         if pinnedPaths.contains(path) {
             pinnedPaths.remove(path)
         } else {
             pinnedPaths.insert(path)
         }
-        UserDefaults.standard.set(Array(pinnedPaths), forKey: Self.pinnedKey)
+        UserDefaults.standard.set(Array(pinnedPaths), forKey: Self.pinnedKey + scope)
     }
 
     func recordSearch(_ q: String) {
+        guard !scope.isEmpty else { return }
         let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         recentSearches.removeAll { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
@@ -190,12 +253,17 @@ final class AppStore {
         if recentSearches.count > 8 {
             recentSearches = Array(recentSearches.prefix(8))
         }
-        UserDefaults.standard.set(recentSearches, forKey: Self.recentSearchKey)
+        UserDefaults.standard.set(recentSearches, forKey: Self.recentSearchKey + scope)
     }
 
     /// Reversible delete: removes optimistically, waits 5s with Undo toast before hitting DELETE /api/v1/note.
     func scheduleDeleteNote(path: String) {
         guard let idx = notes.firstIndex(where: { $0.path == path }) else { return }
+        guard drafts[path] == nil else {
+            recoveryError = "Sync or resolve the draft before deleting this note."
+            return
+        }
+        deleting.insert(path)
         let removed = notes.remove(at: idx)
         Haptics.medium()
 
@@ -204,6 +272,7 @@ final class AppStore {
             actionLabel: "Undo",
             onUndo: { [weak self] in
                 guard let self else { return }
+                self.deleting.remove(path)
                 let insertIdx = min(idx, self.notes.count)
                 self.notes.insert(removed, at: insertIdx)
             },
@@ -211,7 +280,9 @@ final class AppStore {
                 guard let self else { return }
                 do {
                     try await self.api.deleteNote(path: path)
+                    self.deleting.remove(path)
                 } catch {
+                    self.deleting.remove(path)
                     self.handlePossibleAuthError(error)
                     await self.loadNotes()
                 }
@@ -225,25 +296,24 @@ final class AppStore {
         onUndo: @escaping () -> Void,
         onCommit: @escaping () async -> Void
     ) {
-        pendingCommitTask?.cancel()
-        undoToast = UndoToast(message: message, actionLabel: actionLabel)
-        pendingUndoAction = onUndo
-        pendingCommitTask = Task {
+        let toast = UndoToast(message: message, actionLabel: actionLabel)
+        let id = toast.id
+        undoToasts.append(toast)
+        undoActions[id] = onUndo
+        commits[id] = Task {
             try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled else { return }
-            self.undoToast = nil
-            self.pendingUndoAction = nil
+            undoToasts.removeAll { $0.id == id }
+            undoActions[id] = nil
+            commits[id] = nil
             await onCommit()
         }
     }
 
-    func triggerUndo() {
-        pendingCommitTask?.cancel()
-        pendingCommitTask = nil
-        let action = pendingUndoAction
-        pendingUndoAction = nil
-        undoToast = nil
-        action?()
+    func triggerUndo(_ id: UUID) {
+        commits.removeValue(forKey: id)?.cancel()
+        undoToasts.removeAll { $0.id == id }
+        undoActions.removeValue(forKey: id)?()
     }
 
     private func handlePossibleAuthError(_ error: Error) {

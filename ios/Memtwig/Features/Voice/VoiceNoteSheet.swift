@@ -51,9 +51,7 @@ struct VoiceNoteSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if !parakeet.isReady {
-                    ParakeetDownloadCard(manager: parakeet) {
-                        Task { await transcriber.start(appending: false) }
-                    }
+                    ParakeetDownloadCard(manager: parakeet)
                 } else {
                     switch transcriber.state {
                     case let .permissionDenied(message):
@@ -91,7 +89,7 @@ struct VoiceNoteSheet: View {
                     }
                 }
             }
-            .task {
+            .task(id: parakeet.isReady) {
                 if parakeet.isReady {
                     await transcriber.start(appending: false)
                 }
@@ -325,14 +323,13 @@ struct VoiceNoteSheet: View {
             case .note:
                 let title = derivedTitle.isEmpty ? "Voice note" : derivedTitle
                 let folder = isPrivate ? "private" : "inbox"
-                let existing = Set(store.notes.map(\.path))
+                let existing = Set(store.notes.map(\.path)).union(store.drafts.keys)
                 let path = MemtwigAPI.uniquePath(title: title, folder: folder, existingPaths: existing)
                 let markdown = "# \(title)\n\n\(cleanText)\n"
-                let saved = try await store.api.saveNote(path: path, content: markdown)
-                await store.loadNotes()
+                try store.createNote(path: path, content: markdown)
                 Haptics.success()
                 dismiss()
-                onSavedNote(saved.path)
+                onSavedNote(path)
 
             case .episode:
                 let oneLine = cleanText.replacingOccurrences(of: "\n", with: " ")

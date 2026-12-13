@@ -5,8 +5,8 @@ import SwiftUI
 import UIKit
 
 /// Manages one-time download & local CoreML loading for Memtwig's offline voice engine.
-/// Uses UIApplication background task assertions so downloads continue smoothly even when
-/// the user leaves the app, with tactile haptic cues on start and completion.
+/// iOS grants limited background time. FluidAudio manages .partial files and
+/// ETag/Range requests, so restart the same download after suspension or relaunch.
 @MainActor
 @Observable
 final class ParakeetModelManager {
@@ -33,9 +33,15 @@ final class ParakeetModelManager {
         return AsrModels.modelsExist(at: dir, version: .v3)
     }
 
-    private init() {
-        if isCachedOnDisk {
-            status = .downloading(progress: 0.92, stage: "Waking up voice…")
+    private let pendingKey = "memtwig.parakeet.v3.pending"
+    private var attempt: UUID?
+    private init() {}
+
+    func resumePending() {
+        guard UserDefaults.standard.bool(forKey: pendingKey), loadTask == nil else { return }
+        Task {
+            do { _ = try await ensureLoaded() }
+            catch { /* ensureLoaded publishes the failure and keeps the retry flag. */ }
         }
     }
 
@@ -49,6 +55,10 @@ final class ParakeetModelManager {
             return try await existing.value
         }
 
+        let id = UUID()
+        attempt = id
+        UserDefaults.standard.set(true, forKey: pendingKey)
+        defer { attempt = nil }
         let cached = isCachedOnDisk
         if !cached {
             Haptics.medium()
@@ -66,15 +76,18 @@ final class ParakeetModelManager {
                     ? "Downloading offline voice…"
                     : "Finishing setup…"
                 Task { @MainActor [weak self] in
+                    guard self?.attempt == id else { return }
                     self?.status = .downloading(progress: fraction, stage: stage)
                 }
             }
+            guard isCachedOnDisk else { throw CocoaError(.fileReadCorruptFile) }
             return models
         }
         loadTask = task
 
         do {
             let models = try await task.value
+            UserDefaults.standard.removeObject(forKey: pendingKey)
             loadedModels = models
             loadTask = nil
             status = .ready
@@ -84,7 +97,7 @@ final class ParakeetModelManager {
         } catch {
             loadTask = nil
             endBackgroundAssertion()
-            status = .failed("Download paused — tap to resume.")
+            status = .failed("Voice setup paused. We’ll retry when you return. Tap to retry now.")
             throw error
         }
     }
@@ -109,7 +122,6 @@ final class ParakeetModelManager {
 /// layered acoustic illustration, single progress ring, haptic cues on start & finish).
 struct ParakeetDownloadCard: View {
     let manager: ParakeetModelManager
-    let onReady: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -129,7 +141,7 @@ struct ParakeetDownloadCard: View {
         case .notDownloaded:
             return "A one-time setup so your voice notes stay fast, accurate, and 100% private on this iPhone."
         case let .downloading(_, stage):
-            return "\(stage)\nYou can close the app — it keeps going."
+            return "\(stage)\niOS may pause setup in the background. We’ll resume when you return."
         case .ready:
             return "All set."
         case let .failed(msg):
@@ -212,9 +224,7 @@ struct ParakeetDownloadCard: View {
             if !isBusy {
                 Button {
                     Task {
-                        if (try? await manager.ensureLoaded()) != nil {
-                            onReady()
-                        }
+                        _ = try? await manager.ensureLoaded()
                     }
                 } label: {
                     Text(manager.isCachedOnDisk ? "Continue" : "Set Up Voice")
@@ -232,9 +242,7 @@ struct ParakeetDownloadCard: View {
         .padding(.horizontal, 28)
         .task {
             if manager.isCachedOnDisk && !manager.isReady {
-                if (try? await manager.ensureLoaded()) != nil {
-                    onReady()
-                }
+                _ = try? await manager.ensureLoaded()
             }
         }
     }

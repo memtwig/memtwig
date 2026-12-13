@@ -298,6 +298,14 @@ struct NotesHomeView: View {
                         .padding(.horizontal, MTSpace.screen)
                     }
 
+                    if let message = store.recoveryError {
+                        Text(message).foregroundStyle(Color.mtRemove)
+                    }
+                    ForEach(store.drafts.keys.sorted(), id: \.self) { path in
+                        NavigationLink(value: path) {
+                            Label("Local draft · " + path, systemImage: "doc.badge.clock")
+                        }
+                    }
                     if store.isLoadingNotes && store.notes.isEmpty {
                         ProgressView()
                             .frame(maxWidth: .infinity)
@@ -778,7 +786,7 @@ struct CaptureSheet: View {
         let effectiveTitle = cleanTitle.isEmpty
             ? String(noteBody.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
             : cleanTitle
-        let existing = Set(store.notes.map(\.path))
+        let existing = Set(store.notes.map(\.path)).union(store.drafts.keys)
         let targetFolder = isPrivate ? "private" : folder
         let path = MemtwigAPI.uniquePath(title: effectiveTitle, folder: targetFolder, existingPaths: existing)
 
@@ -786,11 +794,10 @@ struct CaptureSheet: View {
         let markdown = bodyText.isEmpty ? "# \(effectiveTitle)\n" : "# \(effectiveTitle)\n\n\(bodyText)\n"
 
         do {
-            let saved = try await store.api.saveNote(path: path, content: markdown)
-            await store.loadNotes()
+            try store.createNote(path: path, content: markdown)
             Haptics.success()
             dismiss()
-            onCreated(saved.path)
+            onCreated(path)
         } catch {
             errorMessage = error.localizedDescription
         }

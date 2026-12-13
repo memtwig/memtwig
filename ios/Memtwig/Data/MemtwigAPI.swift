@@ -34,6 +34,7 @@ actor MemtwigAPI {
 
     init() {
         let config = URLSessionConfiguration.default
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
         config.timeoutIntervalForRequest = 25
@@ -118,6 +119,7 @@ actor MemtwigAPI {
             req.httpBody = body
         }
 
+        if path == "/api/v1/auth/logout" { clearCredentials() }
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: req)
@@ -198,7 +200,6 @@ actor MemtwigAPI {
 
     func logout() async {
         _ = try? await performRaw(method: "POST", path: "/api/v1/auth/logout")
-        clearCredentials()
     }
 
     nonisolated static func extractMagicToken(from raw: String) -> String {

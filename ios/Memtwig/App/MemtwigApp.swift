@@ -3,18 +3,20 @@ import SwiftUI
 @main
 struct MemtwigApp: App {
     @State private var store = AppStore()
-    @State private var meetingRecorder = MeetingRecorder()
+    @Environment(\.scenePhase) private var phase
     @State private var showingMeetingFromDeepLink = false
 
     var body: some Scene {
         WindowGroup {
             RootView(
-                meetingRecorder: meetingRecorder,
                 showingMeetingFromDeepLink: $showingMeetingFromDeepLink
             )
             .environment(store)
             .task {
                 await store.bootstrap()
+            }
+            .onChange(of: phase) { _, value in
+                if value == .active { Task { await store.reconnect() } }
             }
             .onOpenURL { url in
                 if url.scheme == "memtwig", url.host == "meeting" {
@@ -30,7 +32,6 @@ struct MemtwigApp: App {
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("didOnboard") private var didOnboard = false
-    let meetingRecorder: MeetingRecorder
     @Binding var showingMeetingFromDeepLink: Bool
 
     var body: some View {
@@ -55,18 +56,20 @@ struct RootView: View {
 
                 case .signedIn:
                     MainTabView(
-                        meetingRecorder: meetingRecorder,
                         showingMeetingFromDeepLink: $showingMeetingFromDeepLink
                     )
+                    .id(store.scope)
                 }
             }
 
-            UndoToastOverlay(toast: store.undoToast) {
-                store.triggerUndo()
+            VStack {
+                ForEach(store.undoToasts) { toast in
+                    UndoToastOverlay(toast: toast) { store.triggerUndo(toast.id) }
+                }
             }
         }
         .animation(.snappy(duration: 0.25), value: store.authState)
-        .animation(.snappy(duration: 0.25), value: store.undoToast)
+        .animation(.snappy(duration: 0.25), value: store.undoToasts)
     }
 }
 
@@ -79,7 +82,7 @@ enum AppTab: Hashable {
 
 struct MainTabView: View {
     @Environment(AppStore.self) private var store
-    let meetingRecorder: MeetingRecorder
+    @State private var meetingRecorder = MeetingRecorder()
     @Binding var showingMeetingFromDeepLink: Bool
 
     @State private var selectedTab: AppTab = .notes
@@ -140,6 +143,13 @@ struct MainTabView: View {
         .sheet(isPresented: $showingAddEpisode) {
             AddEpisodeSheet(scope: store.episodeScope)
         }
+        .onAppear {
+            if meetingRecorder.restore(scope: store.scope) || showingMeetingFromDeepLink {
+                showingMeetingFromDeepLink = false
+                showingMeeting = true
+            }
+        }
+        .onDisappear { meetingRecorder.suspend() }
         .onChange(of: showingMeetingFromDeepLink) { _, open in
             if open {
                 showingMeetingFromDeepLink = false

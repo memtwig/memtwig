@@ -1,7 +1,5 @@
 import Foundation
 
-/// A single WYSIWYG block inside Memtwig's Apple Notes–style editor.
-/// Users never see raw Markdown characters (`#`, `**`, `- [ ]`, `[[...]]`, ```).
 struct NoteBlock: Identifiable, Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case heading(level: Int) // 2 or 3
@@ -22,20 +20,23 @@ struct NoteBlock: Identifiable, Equatable, Sendable {
     let id: UUID
     var kind: Kind
     var text: String
-    var links: [NoteLinkRef]
+    var links: [NoteLinkRef] { RichNoteDocument.links(in: text) }
+    var before = ""
+    var after = ""
+    var marker: String?
+    var originalKind: Kind?
+    var tag = ""
     var attribution: AgentAttribution?
 
     init(
         id: UUID = UUID(),
         kind: Kind,
         text: String,
-        links: [NoteLinkRef] = [],
         attribution: AgentAttribution? = nil
     ) {
         self.id = id
         self.kind = kind
         self.text = text
-        self.links = links
         self.attribution = attribution
     }
 }
@@ -52,6 +53,10 @@ struct RichNoteDocument: Equatable, Sendable {
     var preservedHeaders: [String] // YAML frontmatter or `stato:`/`Aggiornato:` lines kept out of sight
     var blocks: [NoteBlock]
 
+    var titlePrefix = ""
+    var titleEnding = ""
+    var implicitTitle: String?
+
     var agentsInDocument: [Author.Agent] {
         var seen: [Author.Agent] = []
         for b in blocks {
@@ -62,236 +67,131 @@ struct RichNoteDocument: Equatable, Sendable {
         return seen
     }
 
+    // Keep source delimiters separate from editable text. Inline syntax is editable
+    // verbatim. Link pills are only a navigation index, never a serialization input.
     static func parse(markdown: String, fallbackTitle: String) -> RichNoteDocument {
-        let lines = markdown.components(separatedBy: .newlines)
-        var title = ""
-        var headers: [String] = []
-        var blocks: [NoteBlock] = []
+        var lines: [(text: String, end: String)] = []
+        var start = markdown.startIndex
+        for index in markdown.indices where markdown[index].isNewline {
+            lines.append((String(markdown[start..<index]), String(markdown[index])))
+            start = markdown.index(after: index)
+        }
+        if start < markdown.endIndex { lines.append((String(markdown[start...]), "")) }
+
+        var doc = RichNoteDocument(title: fallbackTitle, preservedHeaders: [], blocks: [])
+        doc.implicitTitle = fallbackTitle
         var i = 0
-
-        // 1. Preserve YAML frontmatter if present
-        if i < lines.count && lines[i].trimmingCharacters(in: .whitespaces) == "---" {
-            headers.append(lines[i])
-            i += 1
-            while i < lines.count {
-                headers.append(lines[i])
-                if lines[i].trimmingCharacters(in: .whitespaces) == "---" {
-                    i += 1
-                    break
-                }
-                i += 1
-            }
+        func whole(_ index: Int) -> String { lines[index].text + lines[index].end }
+        if lines.first?.text == "---",
+           let close = lines.indices.dropFirst().first(where: { lines[$0].text == "---" }) {
+            for j in 0...close { doc.titlePrefix += whole(j) }
+            i = close + 1
         }
-
-        // Skip leading blank lines
-        while i < lines.count && lines[i].trimmingCharacters(in: .whitespaces).isEmpty {
+        while i < lines.count, lines[i].text.allSatisfy(\.isWhitespace) {
+            doc.titlePrefix += whole(i)
             i += 1
         }
-
-        // 2. First H1 becomes the document title
-        if i < lines.count {
-            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("# ") {
-                title = stripInlineMarkdown(String(trimmed.dropFirst(2)))
-                i += 1
-            }
+        if i < lines.count, lines[i].text.hasPrefix("# ") {
+            doc.title = String(lines[i].text.dropFirst(2))
+            doc.implicitTitle = nil
+            doc.titleEnding = lines[i].end
+            i += 1
+        }
+        let keys = ["stato:", "status:", "valido dal:", "aggiornato:", "updated:", "proprietario:", "owner:", "descrizione:", "parte di:"]
+        while i < lines.count, keys.contains(where: lines[i].text.lowercased().hasPrefix) {
+            doc.preservedHeaders.append(whole(i))
+            i += 1
         }
 
-        // 3. Preserve Memtwig top-of-file metadata lines (`stato:`, `valido dal:`, `Aggiornato:`, `proprietario:`, etc.)
-        let metaKeys = ["stato:", "status:", "valido dal:", "aggiornato:", "updated:", "proprietario:", "owner:", "descrizione:", "parte di:"]
+        let markers: [(String, NoteBlock.Kind)] = [
+            ("### ", .heading(level: 3)), ("## ", .heading(level: 2)), ("# ", .heading(level: 1)),
+            ("- [x] ", .checklist(checked: true)), ("* [x] ", .checklist(checked: true)),
+            ("- [X] ", .checklist(checked: true)), ("* [X] ", .checklist(checked: true)),
+            ("- [ ] ", .checklist(checked: false)), ("* [ ] ", .checklist(checked: false)),
+            ("- ", .bullet), ("* ", .bullet), ("> ", .quote)
+        ]
+        var spacing = ""
         while i < lines.count {
-            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty {
-                i += 1
-                break
-            }
-            let low = trimmed.lowercased()
-            if metaKeys.contains(where: { low.hasPrefix($0) }) {
-                headers.append(lines[i])
-                i += 1
-            } else {
-                break
-            }
-        }
-
-        // 4. Parse body blocks into clean WYSIWYG blocks (zero raw Markdown syntax)
-        while i < lines.count {
-            let rawLine = lines[i]
-            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-
-            if trimmed.isEmpty {
-                i += 1
+            let line = lines[i]
+            i += 1
+            if line.text.allSatisfy(\.isWhitespace) {
+                spacing += line.text + line.end
                 continue
             }
-
-            // Code fence
-            if trimmed.hasPrefix("```") {
-                let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                i += 1
-                var codeLines: [String] = []
-                while i < lines.count && !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
-                    codeLines.append(lines[i])
+            let indent = line.text.prefix(while: \.isWhitespace)
+            let raw = String(line.text.dropFirst(indent.count))
+            let (marker, kind) = markers.first { raw.hasPrefix($0.0) } ?? ("", .paragraph)
+            var block = NoteBlock(kind: kind, text: String(raw.dropFirst(marker.count)))
+            block.before = spacing + indent
+            spacing = ""
+            block.after = line.end
+            block.marker = marker
+            if raw.hasPrefix("```") {
+                block.kind = .code(language: String(raw.dropFirst(3)))
+                block.marker = raw + line.end
+                block.text = ""
+                block.after = ""
+                let fence = raw.prefix { $0 == "`" }
+                while i < lines.count {
+                    let candidate = lines[i].text.trimmingCharacters(in: .whitespaces)
+                    if candidate.hasPrefix(fence), candidate.allSatisfy({ $0 == "`" }) {
+                        block.after = whole(i)
+                        i += 1
+                        break
+                    }
+                    block.text += whole(i)
                     i += 1
                 }
-                if i < lines.count { i += 1 }
-                blocks.append(NoteBlock(kind: .code(language: lang), text: codeLines.joined(separator: "\n")))
-                continue
-            }
-
-            // Headings
-            if trimmed.hasPrefix("### ") {
-                blocks.append(makeBlock(kind: .heading(level: 3), raw: String(trimmed.dropFirst(4))))
-                i += 1
-                continue
-            }
-            if trimmed.hasPrefix("## ") {
-                blocks.append(makeBlock(kind: .heading(level: 2), raw: String(trimmed.dropFirst(3))))
-                i += 1
-                continue
-            }
-            if trimmed.hasPrefix("# ") {
-                blocks.append(makeBlock(kind: .heading(level: 2), raw: String(trimmed.dropFirst(2))))
-                i += 1
-                continue
-            }
-
-            // Checklist items
-            if trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ") || trimmed.hasPrefix("* [x] ") || trimmed.hasPrefix("* [X] ") {
-                blocks.append(makeBlock(kind: .checklist(checked: true), raw: String(trimmed.dropFirst(6))))
-                i += 1
-                continue
-            }
-            if trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("* [ ] ") {
-                blocks.append(makeBlock(kind: .checklist(checked: false), raw: String(trimmed.dropFirst(6))))
-                i += 1
-                continue
-            }
-
-            // Bullet items
-            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-                blocks.append(makeBlock(kind: .bullet, raw: String(trimmed.dropFirst(2))))
-                i += 1
-                continue
-            }
-
-            // Quote
-            if trimmed.hasPrefix("> ") {
-                blocks.append(makeBlock(kind: .quote, raw: String(trimmed.dropFirst(2))))
-                i += 1
-                continue
-            }
-
-            // Paragraph (coalesce contiguous plain lines)
-            var paraLines: [String] = [trimmed]
-            i += 1
-            while i < lines.count {
-                let next = lines[i].trimmingCharacters(in: .whitespaces)
-                if next.isEmpty || next.hasPrefix("#") || next.hasPrefix("- ") || next.hasPrefix("* ") || next.hasPrefix("> ") || next.hasPrefix("```") {
-                    break
+                if let last = block.text.last, last.isNewline {
+                    block.after = String(block.text.removeLast()) + block.after
                 }
-                paraLines.append(next)
-                i += 1
+            } else if let range = block.text.range(of: #"^\[\d{4}-\d{2}-\d{2}\s*[·•-]\s*[^\]]+\]\s*"#, options: .regularExpression),
+                      let tag = AuthorInference.extractTag(from: String(block.text[range])) {
+                block.tag = String(block.text[range])
+                block.text.removeSubrange(range)
+                block.attribution = .init(agent: tag.agent, sourceLabel: tag.source, date: tag.date)
             }
-            blocks.append(makeBlock(kind: .paragraph, raw: paraLines.joined(separator: " ")))
+            block.originalKind = block.kind
+            doc.blocks.append(block)
         }
-
-        if blocks.isEmpty {
-            blocks.append(NoteBlock(kind: .paragraph, text: ""))
-        }
-
-        return RichNoteDocument(
-            title: title.isEmpty ? fallbackTitle : title,
-            preservedHeaders: headers,
-            blocks: blocks
-        )
+        if doc.blocks.isEmpty { doc.blocks.append(NoteBlock(kind: .paragraph, text: "")) }
+        doc.blocks[doc.blocks.count - 1].after += spacing
+        return doc
     }
 
     func toMarkdown() -> String {
-        var out: [String] = []
-
-        // Restore YAML frontmatter if it started with ---
-        var remainingHeaders = preservedHeaders
-        if remainingHeaders.first?.trimmingCharacters(in: .whitespaces) == "---" {
-            var yaml: [String] = []
-            while !remainingHeaders.isEmpty {
-                let line = remainingHeaders.removeFirst()
-                yaml.append(line)
-                if yaml.count > 1 && line.trimmingCharacters(in: .whitespaces) == "---" {
-                    break
+        var result = titlePrefix
+        if title != implicitTitle {
+            result += "# " + title + (implicitTitle == nil ? titleEnding : "\n")
+        }
+        result += preservedHeaders.joined()
+        for block in blocks {
+            let body = (block.attribution?.kept == true ? "" : block.tag) + block.text
+            var source: String
+            if block.kind == block.originalKind, let marker = block.marker {
+                source = marker + body
+                if case .code = block.kind, !body.isEmpty,
+                   block.after.drop(while: { $0 == " " || $0 == "\t" }).hasPrefix("```") {
+                    source += marker.hasSuffix("\r\n") ? "\r\n" : "\n"
+                }
+            } else {
+                switch block.kind {
+                case .heading(let level): source = String(repeating: "#", count: level) + " " + body
+                case .paragraph: source = body
+                case .checklist(let checked):
+                    source = (block.marker?.first == "*" ? "*" : "-") + (checked ? " [x] " : " [ ] ") + body
+                case .bullet: source = "- " + body
+                case .quote: source = "> " + body
+                case .code(let language): source = "```" + language + "\n" + body + "\n```"
                 }
             }
-            out.append(contentsOf: yaml)
+            if !source.isEmpty, !result.isEmpty, result.last?.isNewline != true { result += "\n" }
+            result += block.before + source + block.after
         }
-
-        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleanTitle.isEmpty {
-            out.append("# \(cleanTitle)")
-        }
-
-        if !remainingHeaders.isEmpty {
-            out.append(contentsOf: remainingHeaders)
-        }
-
-        out.append("")
-
-        for block in blocks {
-            let trimmed = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let linkSuffix = block.links.isEmpty
-                ? ""
-                : " " + block.links.map { $0.target == $0.label ? "[[\($0.label)]]" : "[[\($0.target)|\($0.label)]]" }.joined(separator: " ")
-
-            let tagPrefix: String = {
-                guard let attr = block.attribution, !attr.kept else { return "" }
-                return "[\(attr.date) · \(attr.sourceLabel)] "
-            }()
-
-            switch block.kind {
-            case let .heading(level):
-                guard !trimmed.isEmpty else { continue }
-                let hashes = level <= 2 ? "##" : "###"
-                out.append("")
-                out.append("\(hashes) \(trimmed)")
-                out.append("")
-
-            case .paragraph:
-                if trimmed.isEmpty && linkSuffix.isEmpty { continue }
-                out.append("\(tagPrefix)\(trimmed)\(linkSuffix)")
-                out.append("")
-
-            case let .checklist(checked):
-                let mark = checked ? "x" : " "
-                out.append("- [\(mark)] \(tagPrefix)\(trimmed)\(linkSuffix)")
-
-            case .bullet:
-                out.append("- \(tagPrefix)\(trimmed)\(linkSuffix)")
-
-            case .quote:
-                out.append("> \(trimmed)\(linkSuffix)")
-                out.append("")
-
-            case let .code(lang):
-                out.append("```\(lang)")
-                out.append(block.text)
-                out.append("```")
-                out.append("")
-            }
-        }
-
-        return out.joined(separator: "\n")
-            .replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
-            .trimmingCharacters(in: .newlines) + "\n"
+        return result
     }
 
-    private static func makeBlock(kind: NoteBlock.Kind, raw: String) -> NoteBlock {
-        var working = raw
-        var attribution: NoteBlock.AgentAttribution?
-
-        if let tag = AuthorInference.extractTag(from: working) {
-            attribution = NoteBlock.AgentAttribution(agent: tag.agent, sourceLabel: tag.source, date: tag.date)
-            working = tag.cleanLine
-        }
-
-        // Extract [[target|label]] or [[title]] wikilinks into native tappable pills
+    static func links(in working: String) -> [NoteLinkRef] {
         var links: [NoteLinkRef] = []
         if let re = try? NSRegularExpression(pattern: #"\[\[([^\]]+)\]\]"#) {
             let matches = re.matches(in: working, range: NSRange(working.startIndex..., in: working))
@@ -307,17 +207,7 @@ struct RichNoteDocument: Equatable, Sendable {
                     }
                 }
             }
-            working = re.stringByReplacingMatches(in: working, range: NSRange(working.startIndex..., in: working), withTemplate: "")
         }
-
-        let clean = stripInlineMarkdown(working)
-        return NoteBlock(kind: kind, text: clean, links: links, attribution: attribution)
-    }
-
-    private static func stripInlineMarkdown(_ s: String) -> String {
-        var text = s
-        text = text.replacingOccurrences(of: #"\[([^\]]+)\]\([^\)]+\)"#, with: "$1", options: .regularExpression)
-        text = text.replacingOccurrences(of: #"(\*\*|__|~~|`)"#, with: "", options: .regularExpression)
-        return text.trimmingCharacters(in: .whitespaces)
+        return links
     }
 }
