@@ -326,7 +326,8 @@ struct VoiceNoteSheet: View {
                 let folder = isPrivate ? "private" : "inbox"
                 let existing = Set(store.notes.map(\.path)).union(store.drafts.keys)
                 let path = MemtwigAPI.uniquePath(title: title, folder: folder, existingPaths: existing)
-                let markdown = "# \(title)\n\n\(cleanText)\n"
+                let today = ISO8601DateFormatter.dayString()
+                let markdown = "---\nstatus: active\nupdated: \(today)\n---\n\n# \(title)\n\n\(cleanText)\n"
                 try store.createNote(path: path, content: markdown)
                 Haptics.success()
                 dismiss()

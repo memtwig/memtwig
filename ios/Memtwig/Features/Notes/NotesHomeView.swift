@@ -765,15 +765,43 @@ struct CaptureSheet: View {
                         .focused($titleFocused)
 
                     HStack(spacing: 10) {
-                        Button {
-                            Haptics.light()
-                            isPrivate.toggle()
-                            folder = isPrivate ? "private" : "inbox"
+                        Menu {
+                            Button {
+                                Haptics.light()
+                                folder = "inbox"
+                                isPrivate = false
+                            } label: {
+                                Label("inbox", systemImage: folder == "inbox" ? "checkmark" : "tray")
+                            }
+
+                            Button {
+                                Haptics.light()
+                                folder = "private"
+                                isPrivate = true
+                            } label: {
+                                Label("private", systemImage: isPrivate ? "checkmark" : "lock.fill")
+                            }
+
+                            if !availableFolders.isEmpty {
+                                Divider()
+                                ForEach(availableFolders, id: \.self) { dir in
+                                    Button {
+                                        Haptics.light()
+                                        folder = dir
+                                        isPrivate = (dir == "private" || dir.hasPrefix("private/"))
+                                    } label: {
+                                        Label(dir, systemImage: folder == dir ? "checkmark" : "folder")
+                                    }
+                                }
+                            }
                         } label: {
-                            Label(
-                                isPrivate ? "Private" : folder,
-                                systemImage: isPrivate ? "lock.fill" : "tray"
-                            )
+                            HStack(spacing: 5) {
+                                Image(systemName: isPrivate ? "lock.fill" : (folder == "inbox" ? "tray" : "folder"))
+                                Text(isPrivate ? "Private" : folder)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .opacity(0.7)
+                            }
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(isPrivate ? Color.mtAmberInk : Color.mtInk2)
                             .padding(.horizontal, 12)
@@ -827,6 +855,20 @@ struct CaptureSheet: View {
         .presentationDetents([.medium, .large])
     }
 
+    private var availableFolders: [String] {
+        var dirs = Set(store.folders.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/")) })
+        for note in store.notes {
+            let parent = (note.path as NSString).deletingLastPathComponent
+            if !parent.isEmpty && parent != "." {
+                dirs.insert(parent)
+            }
+        }
+        dirs.remove("")
+        dirs.remove("inbox")
+        dirs.remove("private")
+        return dirs.sorted()
+    }
+
     private func create() async {
         isSaving = true
         errorMessage = nil
@@ -840,8 +882,12 @@ struct CaptureSheet: View {
         let targetFolder = isPrivate ? "private" : folder
         let path = MemtwigAPI.uniquePath(title: effectiveTitle, folder: targetFolder, existingPaths: existing)
 
+        let today = ISO8601DateFormatter.dayString()
+        let frontmatter = "---\nstatus: active\nupdated: \(today)\n---\n\n"
         let bodyText = noteBody.trimmingCharacters(in: .whitespacesAndNewlines)
-        let markdown = bodyText.isEmpty ? "# \(effectiveTitle)\n" : "# \(effectiveTitle)\n\n\(bodyText)\n"
+        let markdown = bodyText.isEmpty
+            ? "\(frontmatter)# \(effectiveTitle)\n"
+            : "\(frontmatter)# \(effectiveTitle)\n\n\(bodyText)\n"
 
         do {
             try store.createNote(path: path, content: markdown)
