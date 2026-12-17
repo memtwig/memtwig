@@ -14,11 +14,11 @@ import (
 var emailMarkPNG []byte
 
 // emailHeroPNG is the 1040x380 (2x of 520x190) backdrop of the hero cell at the
-// top of transactional emails: a still of the emerald lava-lamp glow from
-// .onboarding-glow-panel (forest-obsidian base, mint/jade orbs, film grain). The
-// brand lockup is live HTML placed on top of it. Its bottom 40 rows are exactly
-// #0a0e0c (the email card colour), so the glow melts into the card body with no
-// seam. Indexed PNG without gAMA/iCCP chunks, so every client decodes it as sRGB.
+// top of transactional emails: a sunlit warm-paper (#F6F3EC) optical backdrop with
+// soft amber-gold rings and a faint dot grid. The brand lockup is live HTML placed
+// on top of it. Its bottom 16 rows are exactly #FFFFFF (the email card colour), so
+// the hero melts into the card body with no seam. Encoded as plain sRGB PNG without
+// gAMA/iCCP chunks so every mail client decodes colours identically.
 //
 //go:embed assets/email-hero.png
 var emailHeroPNG []byte
@@ -29,10 +29,12 @@ const (
 	emailHeroPath = "/email-hero.png"
 )
 
-// Absolute URLs embedded in outgoing emails.
+// Absolute URLs embedded in outgoing emails. The ?v=2 cache-buster ensures mail
+// image proxies (Gmail, Apple Mail) fetch the warm-paper hero rather than serving
+// a cached copy of the previous dark artwork.
 const (
 	emailMarkURL = "https://app.memtwig.com" + emailMarkPath
-	emailHeroURL = "https://app.memtwig.com" + emailHeroPath
+	emailHeroURL = "https://app.memtwig.com" + emailHeroPath + "?v=2"
 )
 
 // handleEmailMark serves GET/HEAD /email-mark.png without authentication.
