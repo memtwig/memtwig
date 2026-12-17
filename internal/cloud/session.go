@@ -570,12 +570,13 @@ var loginPageTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 ` + authPageHeader + `
   <section class="box">
     {{if .Sent}}
+    ` + iconEnvelope + `
     <h1>Check your email</h1>
     <p class="lead">We sent you a one-time sign-in link. Open it in this browser to continue.</p>
     {{if .SentNote}}<p class="note">{{.SentNote}}</p>{{end}}
     {{else}}
     <h1>Sign in</h1>
-    <p class="lead">Enter your email and we will send you a one-time sign-in link.</p>
+    <p class="lead">We'll email you a one-time sign-in link. No password needed.</p>
     <form method="POST" action="/api/v1/auth/magic-link/request">
       <label for="email">Email</label>
       <input id="email" type="email" name="email" required autocomplete="email" placeholder="you@example.com" value="{{.Email}}">
@@ -598,7 +599,7 @@ func writeLoginPage(w http.ResponseWriter, status int, data loginPageData) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
 	w.WriteHeader(status)
 	_ = loginPageTmpl.Execute(w, data)
 }
@@ -630,6 +631,7 @@ var magicLinkConfirmTmpl = template.Must(template.New("ml-confirm").Parse(`<!doc
 <body>
 ` + authPageHeader + `
   <section class="box">
+    ` + iconKey + `
     <h1>Finish signing in</h1>
     <p class="lead">Confirm below to open your Memtwig Cloud workspace with this one-time link.</p>
     <form method="POST" action="/api/v1/auth/magic-link/verify">
@@ -660,7 +662,7 @@ func (m *SessionManager) HandleMagicLinkVerify(w http.ResponseWriter, r *http.Re
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
 		_ = magicLinkConfirmTmpl.Execute(w, map[string]string{
 			"Token":    rawToken,
 			"Redirect": safeRedir,

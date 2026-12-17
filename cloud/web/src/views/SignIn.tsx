@@ -109,62 +109,69 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void | Promise<void> 
   }
 
   return (
-    <main className="signin-stage relative flex min-h-full flex-col lg:grid lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]">
-      {/* Showcase: brand, the 3D mark floating on warm paper, calm positioning copy */}
-      <section
-        aria-label="Memtwig Cloud"
-        className="relative flex flex-col px-6 pt-6 md:px-10 md:pt-8 lg:min-h-dvh lg:px-14 lg:pt-10 lg:pb-12 xl:px-20"
-      >
-        <header className="flex items-center gap-2.5">
-          <span className="flex size-9 items-center justify-center rounded-[11px] bg-[#1b2636] shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_4px_12px_-4px_rgb(27_38_54/0.45)] dark:bg-[#222a39]">
-            <BrandMark className="size-[22px] text-[#F6F3EC] dark:text-[#F6F3EC]" />
-          </span>
-          <span className="text-[17px] font-semibold tracking-[-0.02em] text-foreground">memtwig</span>
-          <span className="rounded-full border border-border bg-surface/70 px-2 py-0.5 text-[11px] font-medium tracking-wide text-brand uppercase">
-            Cloud
-          </span>
-        </header>
+    <main className="signin-stage relative flex min-h-dvh flex-col lg:grid lg:h-dvh lg:grid-cols-[minmax(0,1.04fr)_minmax(0,1fr)]">
+      {/* Inset warm ambient card: brand, the 3D mascot with its mini-bots, calm positioning copy */}
+      <div className="shrink-0 px-3 pt-3 sm:px-4 sm:pt-4 lg:h-full lg:p-[18px]">
+        <section
+          aria-label="Memtwig Cloud"
+          className="signin-glow relative flex flex-col overflow-hidden rounded-[22px] px-4 pt-3.5 pb-3 sm:px-5 sm:pt-4 sm:pb-3.5 lg:h-full lg:rounded-[28px] lg:px-10 lg:pt-[30px] lg:pb-10"
+        >
+          <div aria-hidden="true" className="signin-amb signin-amb-c" />
+          <div aria-hidden="true" className="signin-amb signin-amb-a" />
+          <div aria-hidden="true" className="signin-amb signin-amb-b" />
+          <div aria-hidden="true" className="signin-amb signin-amb-d" />
 
-        <div className="flex flex-1 flex-col items-center justify-center lg:items-start">
-          <div className="signin-orb-wrap relative mx-auto mt-3 -mb-3 w-[172px] sm:w-[200px] lg:mx-0 lg:mt-0 lg:mb-4 lg:-ml-6 lg:w-[min(400px,100%)] dark:my-5 dark:w-[148px] dark:sm:w-[168px] dark:lg:mt-0 dark:lg:mb-8 dark:lg:ml-0 dark:lg:w-[300px]">
-            <img
-              src="/signin-orb.webp"
-              alt=""
-              width={800}
-              height={800}
-              decoding="async"
-              draggable={false}
-              className="signin-orb orb-float block aspect-square w-full select-none"
-            />
-          </div>
+          <header className="relative flex items-center gap-2.5">
+            <span className="flex size-[34px] items-center justify-center rounded-[10px] bg-[#1b2636] shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_4px_12px_-4px_rgb(27_38_54/0.45)] dark:bg-[#222a39] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.08),0_0_0_1px_rgb(243_239_231/0.08)]">
+              <BrandMark className="size-[21px] text-[#F6F3EC] dark:text-[#F6F3EC]" />
+            </span>
+            <span className="text-[17px] font-semibold tracking-[-0.02em] text-foreground">memtwig</span>
+            <span className="rounded-full border border-[rgb(143_82_18/0.14)] bg-white/65 px-2 py-0.5 text-[11px] font-medium tracking-wide text-brand uppercase dark:border-white/10 dark:bg-white/5">
+              Cloud
+            </span>
+          </header>
 
-          <div className="hidden max-w-[460px] lg:block">
-            <p className="text-[2.75rem] leading-[1.04] font-semibold tracking-[-0.04em] text-foreground xl:text-[3.25rem]">
-              Everything you know, <span className="text-brand">in one calm place.</span>
-            </p>
-            <p className="mt-4 max-w-[400px] text-[16px] leading-relaxed text-subtle">
-              Your notes stay plain Markdown, your AI chats remember what matters, and your vault stays yours.
-            </p>
-            <ul className="mt-7 flex flex-wrap gap-2" aria-label="Highlights">
-              <li className="inline-flex items-center gap-2 rounded-full border border-border bg-surface/80 px-3.5 py-1.5 text-[13px] font-medium text-foreground shadow-[0_1px_2px_rgb(27_38_54/0.04)]">
-                <MarkdownLogo className="size-4 text-amber" weight="fill" aria-hidden="true" />
-                Plain Markdown
-              </li>
-              <li className="inline-flex items-center gap-2 rounded-full border border-border bg-surface/80 px-3.5 py-1.5 text-[13px] font-medium text-foreground shadow-[0_1px_2px_rgb(27_38_54/0.04)]">
-                <PlugsConnected className="size-4 text-lavender" weight="fill" aria-hidden="true" />
-                MCP ready
-              </li>
-              <li className="inline-flex items-center gap-2 rounded-full border border-border bg-surface/80 px-3.5 py-1.5 text-[13px] font-medium text-foreground shadow-[0_1px_2px_rgb(27_38_54/0.04)]">
-                <LockSimple className="size-4 text-sage" weight="fill" aria-hidden="true" />
-                Private vault
-              </li>
-            </ul>
+          <div className="relative flex flex-1 flex-col items-center justify-center text-center">
+            <div className="signin-mascot-tile mx-auto w-[176px] sm:w-[196px] lg:w-[min(400px,100%,45vh)] dark:my-2 dark:w-[136px] dark:sm:w-[152px] dark:lg:my-0 dark:lg:mb-2 dark:lg:w-[min(300px,100%,36vh)]">
+              <img
+                src="/signin-mascot.webp"
+                alt=""
+                width={800}
+                height={800}
+                decoding="async"
+                draggable={false}
+                className="signin-mascot block aspect-square w-full select-none"
+              />
+            </div>
+
+            <div className="hidden max-w-[480px] flex-col items-center lg:flex">
+              <p className="mt-[22px] text-[2.375rem] leading-[1.06] font-semibold tracking-[-0.035em] text-balance text-foreground xl:text-[2.75rem]">
+                Everything you know, <span className="text-brand">in one calm place.</span>
+              </p>
+              <p className="mt-3.5 max-w-[400px] text-[15.5px] leading-relaxed text-balance text-subtle">
+                Your notes stay plain Markdown, your AI chats remember what matters, and your vault stays yours.
+              </p>
+              <ul className="mt-6 flex flex-wrap justify-center gap-2" aria-label="Highlights">
+                <li className="signin-pill inline-flex items-center gap-2 rounded-full py-1.5 pr-3.5 pl-3 text-[13px] font-medium text-foreground">
+                  <MarkdownLogo className="size-4 text-amber" weight="fill" aria-hidden="true" />
+                  Plain Markdown
+                </li>
+                <li className="signin-pill inline-flex items-center gap-2 rounded-full py-1.5 pr-3.5 pl-3 text-[13px] font-medium text-foreground">
+                  <PlugsConnected className="size-4 text-lavender" weight="fill" aria-hidden="true" />
+                  MCP ready
+                </li>
+                <li className="signin-pill inline-flex items-center gap-2 rounded-full py-1.5 pr-3.5 pl-3 text-[13px] font-medium text-foreground">
+                  <LockSimple className="size-4 text-sage" weight="fill" aria-hidden="true" />
+                  Private vault
+                </li>
+              </ul>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
       {/* Form panel */}
-      <div className="relative flex flex-1 flex-col items-center justify-start px-4 pt-0 pb-6 sm:px-6 lg:min-h-dvh lg:justify-center lg:px-10 lg:py-12">
+      <div className="relative flex flex-1 flex-col items-center justify-start px-4 pt-5 pb-7 sm:px-6 sm:pt-7 sm:pb-8 lg:min-h-0 lg:justify-center lg:overflow-y-auto lg:px-10 lg:pt-12 lg:pb-7">
         <div className="w-full max-w-[420px] rounded-3xl border border-border bg-surface p-6 shadow-[0_1px_2px_rgb(27_38_54/0.04),0_8px_28px_rgb(27_38_54/0.05),0_32px_64px_-32px_rgb(27_38_54/0.12)] sm:p-8 dark:shadow-[0_24px_60px_-24px_rgb(0_0_0/0.6)]">
           {sentTo ? (
             <section aria-live="polite">
