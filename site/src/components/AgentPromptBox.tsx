@@ -43,19 +43,19 @@ export function AgentPromptBox() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="rounded-[24px] border border-white/[0.08] bg-[#161619] p-5 sm:p-7">
+      <div className="surface rounded-[24px] p-5 sm:p-7">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/[0.1] bg-[#1f2024] text-[#e8a962]">
+            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-soft text-amber-ink">
               <Robot size={18} weight="regular" aria-hidden="true" />
             </span>
             <div>
-              <p className="text-sm font-medium text-white">Or let your coding agent set it up</p>
-              <p className="text-xs text-zinc-400">{active.hint}</p>
+              <p className="text-sm font-semibold text-ink">Or let your coding agent set it up</p>
+              <p className="text-xs text-ink-3">{active.hint}</p>
             </div>
           </div>
 
-          <div className="inline-flex rounded-full border border-white/[0.08] bg-[#111113] p-1">
+          <div className="inline-flex rounded-full border border-ink/[0.06] bg-sand p-1">
             {prompts.map((item) => {
               const selected = item.id === active.id;
               return (
@@ -64,14 +64,14 @@ export function AgentPromptBox() {
                   type="button"
                   onClick={() => setActiveId(item.id)}
                   className={`relative z-10 cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                    selected ? "text-[#141415]" : "text-zinc-400 hover:text-zinc-200"
+                    selected ? "text-ink" : "text-ink-2 hover:text-ink"
                   }`}
                 >
                   {selected && (
                     <motion.span
                       layoutId="agent-prompt-pill"
                       transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                      className="absolute inset-0 -z-10 rounded-full bg-white"
+                      className="absolute inset-0 -z-10 rounded-full bg-white shadow-[0_1px_3px_rgba(27,38,54,0.12)]"
                       aria-hidden="true"
                     />
                   )}
@@ -89,7 +89,7 @@ export function AgentPromptBox() {
           lang="prompt"
           wrap
           title={
-            <a href="/llms-full.txt" className="transition-colors hover:text-[#e8a962]">
+            <a href="/llms-full.txt" className="transition-colors hover:text-amber">
               llms-full.txt ↗
             </a>
           }

@@ -38,7 +38,7 @@ export function Section({
   className?: string;
 }) {
   return (
-    <section className={cn("rounded-[10px] bg-raised/60 p-5 md:p-6", className)}>
+    <section className={cn("rounded-3xl border border-border bg-raised/70 p-5 md:p-6 dark:bg-raised/60", className)}>
       {(title || aside) && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           {title && <h2 className="text-base font-semibold tracking-tight">{title}</h2>}
@@ -50,12 +50,12 @@ export function Section({
   );
 }
 
-/** Nested row card inside a Section (6 px radius, concentric with the 10 px section). */
+/** Nested row card inside a Section (14 px radius, concentric with the 24 px section). */
 export function Row({ className, children }: { className?: string; children: React.ReactNode }) {
-  return <div className={cn("rounded-sm bg-background/70 px-4 py-3", className)}>{children}</div>;
+  return <div className={cn("rounded-[14px] border border-border bg-surface px-4 py-3 shadow-[0_1px_2px_rgb(27_38_54/0.03)] dark:bg-surface/80 dark:shadow-none", className)}>{children}</div>;
 }
 
 export function Dot({ tone }: { tone: "ok" | "warn" | "bad" | "muted" }) {
-  const color = tone === "ok" ? "bg-brand" : tone === "warn" ? "bg-amber-400" : tone === "bad" ? "bg-[#f0604f]" : "bg-faint";
+  const color = tone === "ok" ? "bg-sage" : tone === "warn" ? "bg-amber" : tone === "bad" ? "bg-terracotta" : "bg-faint";
   return <span aria-hidden="true" className={cn("inline-block size-1.5 shrink-0 rounded-full", color)} />;
 }

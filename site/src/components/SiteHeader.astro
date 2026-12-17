@@ -28,30 +28,28 @@ const isActive = (match: string) => {
 };
 ---
 
-<header class="sticky top-0 z-50 pt-4 pb-2 pointer-events-none">
-  <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 sm:px-8 pointer-events-auto">
+<header class="pointer-events-none sticky top-0 z-50 pt-3 pb-2 sm:pt-4">
+  <div class="pointer-events-auto mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
     <a
       href="/"
-      class="flex items-center gap-2.5 rounded-full border border-white/10 bg-[#18181b]/85 px-3 py-1.5 text-base font-semibold tracking-tight text-white backdrop-blur-xl lg:border-transparent lg:bg-transparent lg:px-0 lg:py-0 lg:backdrop-blur-none"
+      class="glass flex items-center gap-2.5 rounded-full py-1.5 pr-4 pl-1.5 text-[17px] font-semibold tracking-[-0.02em] text-ink lg:border-transparent lg:bg-transparent lg:py-0 lg:pl-0 lg:shadow-none lg:backdrop-blur-none"
     >
-      <img src="/favicon.svg" alt="" width="28" height="28" class="rounded-lg shadow-[0_4px_16px_rgba(232,169,98,0.28)]" />
+      <img src="/favicon.svg" alt="" width="32" height="32" class="size-8 rounded-[10px] shadow-[0_4px_12px_rgba(27,38,54,0.18)]" />
       <span>memtwig</span>
     </a>
 
-    <nav
-      aria-label="Primary"
-      class="hidden items-center gap-1 rounded-full border border-white/10 bg-[#1d1d20]/85 px-2 py-1.5 backdrop-blur-xl shadow-[0_12px_40px_rgba(0,0,0,0.45)] lg:flex"
-    >
+    <nav aria-label="Primary" class="glass hidden items-center gap-0.5 rounded-full p-1.5 lg:flex">
       {navLinks.map((item) => (
         <a
           href={item.href}
           target={item.external ? "_blank" : undefined}
           rel={item.external ? "noreferrer" : undefined}
+          aria-current={isActive(item.match) ? "page" : undefined}
           class={cn(
             "rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors",
             isActive(item.match)
-              ? "bg-white/10 text-white"
-              : "text-zinc-400 hover:bg-white/[0.06] hover:text-white",
+              ? "bg-white text-ink shadow-[0_1px_3px_rgba(27,38,54,0.1)]"
+              : "text-ink-2 hover:bg-white/70 hover:text-ink",
           )}
         >
           {item.label}
@@ -59,20 +57,17 @@ const isActive = (match: string) => {
       ))}
     </nav>
 
-    <div class="hidden items-center gap-2.5 lg:flex">
-      <a href={repoUrl} target="_blank" rel="noreferrer" class={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
+    <div class="hidden items-center gap-2 lg:flex">
+      <a href={repoUrl} target="_blank" rel="noreferrer" class={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-9 px-4")}>
         GitHub
       </a>
-      <a
-        href={currentPath === "/" ? "#install" : "/#install"}
-        class={cn(buttonVariants({ variant: "default", size: "sm" }), "shadow-[0_0_28px_rgba(232,169,98,0.3)]")}
-      >
+      <a href={currentPath === "/" ? "#install" : "/#install"} class={cn(buttonVariants({ variant: "amber", size: "sm" }), "h-9 px-4")}>
         Install
       </a>
     </div>
 
     <div class="lg:hidden">
-      <MobileNav client:media="(max-width: 767px)" currentPath={currentPath} />
+      <MobileNav client:media="(max-width: 1023px)" currentPath={currentPath} />
     </div>
   </div>
 </header>

@@ -418,7 +418,7 @@ export function CuratorView({
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center gap-2.5 rounded-lg border border-border px-3.5 py-3 text-[0.8125rem] text-muted-foreground"
+          className="flex items-center gap-2.5 rounded-2xl border border-border bg-surface px-3.5 py-3 text-[0.8125rem] text-muted-foreground"
         >
           <CircleNotch className="size-[18px] shrink-0 animate-spin" />
           <span>{activeJob?.status === "queued" ? "Curator run queued" : "Curator run in progress"}</span>
@@ -431,7 +431,7 @@ export function CuratorView({
             Waiting for review
             <span className="ml-2 text-muted-foreground tabular-nums">{pending.length}</span>
           </h2>
-          <ul className="glass flex flex-col divide-y divide-border overflow-hidden rounded-xl">
+          <ul className="glass flex flex-col divide-y divide-border overflow-hidden rounded-[20px]">
             {pending.map((n) => (
               <li key={n.path} className="flex items-center gap-3 px-4 py-3.5">
                 <div className="min-w-0 flex-1">
@@ -465,7 +465,7 @@ export function CuratorView({
           <p className="text-[0.875rem] text-muted-foreground">No curator runs yet.</p>
         )}
         {ordered.length > 0 && (
-          <ol className="glass flex flex-col divide-y divide-border overflow-hidden rounded-xl">
+          <ol className="glass flex flex-col divide-y divide-border overflow-hidden rounded-[20px]">
             {ordered.map((run) => (
               <CuratorRunRow
                 key={run.id}

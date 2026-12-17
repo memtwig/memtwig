@@ -36,10 +36,10 @@ const faqs = [
   faqs={faqs}
 >
   <header class="max-w-3xl">
-    <h1 class="text-balance text-5xl font-medium leading-[1.04] tracking-[-0.04em] text-white sm:text-6xl">
+    <h1 class="text-balance text-5xl font-semibold leading-[1.04] tracking-[-0.04em] text-ink sm:text-6xl">
       Open-source MCP memory server.
     </h1>
-    <p class="mt-4 text-base leading-relaxed text-zinc-400 sm:text-xl">
+    <p class="mt-4 text-base leading-relaxed text-ink-2 sm:text-xl">
       One Go binary speaking stdio MCP locally and Streamable HTTP with RBAC for teams.
     </p>
   </header>
@@ -51,20 +51,20 @@ const faqs = [
   <section class="mt-14 overflow-x-auto">
     <table class="w-full min-w-[520px] border-collapse text-left text-sm sm:text-base">
       <thead>
-        <tr class="border-b border-white/[0.08]">
-          <th class="py-4 pr-6 font-medium text-white">MCP Tool</th>
-          <th class="py-4 pl-6 font-medium text-zinc-400">Behavior</th>
+        <tr class="border-b border-ink/[0.08]">
+          <th class="py-4 pr-6 font-medium text-ink">MCP Tool</th>
+          <th class="py-4 pl-6 font-medium text-ink-2">Behavior</th>
         </tr>
       </thead>
-      <tbody class="divide-y divide-white/[0.08]">
+      <tbody class="divide-y divide-ink/[0.08]">
         {tools.map((t) => (
           <tr>
             <td class="py-4 pr-6">
-              <span class="rounded-full bg-[#e8a962]/15 px-3 py-1 text-xs font-medium text-[#f0be82]">
+              <span class="rounded-full bg-[#e8a962]/15 px-3 py-1 text-xs font-medium text-amber-ink">
                 {t.name}
               </span>
             </td>
-            <td class="py-4 pl-6 text-zinc-400">{t.desc}</td>
+            <td class="py-4 pl-6 text-ink-2">{t.desc}</td>
           </tr>
         ))}
       </tbody>

@@ -94,16 +94,16 @@ export function WaitlistForm() {
 
   if (status) {
     return (
-      <div className="rounded-2xl border border-[#e8a962]/35 bg-[#e8a962]/10 p-6">
-        <div className="flex items-center gap-2.5 text-base font-medium text-white">
-          <Check size={18} className="text-[#e8a962]" />
+      <div className="rounded-2xl border border-amber/45 bg-amber-soft p-6">
+        <div className="flex items-center gap-2.5 text-base font-medium text-ink">
+          <Check size={18} className="text-amber-ink" />
           <span>
             {status === "already_joined"
               ? "Preferences updated. You're already on the waitlist."
               : "You're on the waitlist."}
           </span>
         </div>
-        <p className="mt-2 text-sm text-zinc-300">
+        <p className="mt-2 text-sm text-ink-2">
           {email.trim().toLowerCase()} · {plans.find((p) => p.id === plan)?.label}
         </p>
         <div className="mt-5">
@@ -136,7 +136,7 @@ export function WaitlistForm() {
       </div>
 
       <div>
-        <label htmlFor="waitlist-email" className="block text-sm font-medium text-white">
+        <label htmlFor="waitlist-email" className="block text-sm font-medium text-ink">
           Work email
         </label>
         <Input
@@ -154,7 +154,7 @@ export function WaitlistForm() {
 
       <div className="grid gap-6 sm:grid-cols-2">
         <div>
-          <span className="block text-sm font-medium text-white">Plan</span>
+          <span className="block text-sm font-medium text-ink">Plan</span>
           <div className="mt-2.5 flex flex-wrap gap-2">
             {plans.map((p) => {
               const selected = plan === p.id;
@@ -175,7 +175,7 @@ export function WaitlistForm() {
         </div>
 
         <div>
-          <span className="block text-sm font-medium text-white">Team size</span>
+          <span className="block text-sm font-medium text-ink">Team size</span>
           <div className="mt-2.5 flex flex-wrap gap-2">
             {sizes.map((s) => {
               const selected = teamSize === s.id;
@@ -197,7 +197,7 @@ export function WaitlistForm() {
       </div>
 
       <div>
-        <label htmlFor="waitlist-agent" className="block text-sm font-medium text-white">
+        <label htmlFor="waitlist-agent" className="block text-sm font-medium text-ink">
           Primary agents or bots <span className="font-normal text-muted-foreground">(optional)</span>
         </label>
         <Input
@@ -213,7 +213,7 @@ export function WaitlistForm() {
       </div>
 
       {error && (
-        <p role="alert" className="text-sm text-red-400">
+        <p role="alert" className="text-sm text-[#A8342A]">
           {error}
         </p>
       )}
@@ -222,9 +222,9 @@ export function WaitlistForm() {
         <Button type="submit" size="lg" disabled={submitting} className="w-full sm:w-auto">
           {submitting ? "Joining..." : "Join early access"}
         </Button>
-        <p className="mt-3 text-xs leading-relaxed text-zinc-500">
+        <p className="mt-3 text-xs leading-relaxed text-ink-3">
           We only email you about Memtwig Cloud. See the{" "}
-          <a href="/privacy" className="underline underline-offset-4 hover:text-zinc-300">
+          <a href="/privacy" className="underline underline-offset-4 hover:text-ink-2">
             privacy policy
           </a>
           .

@@ -26,7 +26,7 @@ export function HeroTwigBadge() {
         transition={{ type: "spring", stiffness: 340, damping: 20 }}
         onHoverStart={fire}
         onTap={fire}
-        className="twig-badge mx-1.5 inline-block size-11 cursor-pointer align-[-0.14em] rounded-2xl shadow-[0_12px_36px_rgba(232,169,98,0.32)] sm:mx-2.5 sm:size-16 xl:size-[4.25rem]"
+        className="twig-badge ml-3 inline-block size-10 cursor-pointer align-[-0.12em] rounded-[14px] bg-ink shadow-[0_10px_24px_-6px_rgba(27,38,54,0.4)] sm:ml-4 sm:size-14 xl:size-[3.75rem]"
         aria-hidden="true"
         tabIndex={-1}
       >

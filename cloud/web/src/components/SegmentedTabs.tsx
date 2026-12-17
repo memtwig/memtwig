@@ -39,12 +39,12 @@ export function SegmentedTabs({
       <TabsList
         ref={listRef}
         aria-label={label}
-        className="relative h-11 w-full rounded-md bg-background/70 p-1 sm:w-fit md:h-10"
+        className="relative h-11 w-full rounded-full bg-secondary p-1 sm:w-fit md:h-10"
       >
         {cursor && (
           <span
             aria-hidden="true"
-            className="absolute top-1 bottom-1 left-0 rounded-sm bg-accent shadow-[0_1px_2px_rgb(0_0_0/0.4)] transition-transform duration-[240ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none"
+            className="absolute top-1 bottom-1 left-0 rounded-full bg-surface shadow-[0_1px_2px_rgb(27_38_54/0.08),0_4px_12px_-4px_rgb(27_38_54/0.12)] dark:bg-raised dark:shadow-[0_1px_2px_rgb(0_0_0/0.4)] transition-transform duration-[240ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none"
             style={{ width: cursor.w, transform: `translateX(${cursor.x}px)` }}
           />
         )}
@@ -53,7 +53,7 @@ export function SegmentedTabs({
             key={it.value}
             value={it.value}
             data-value={it.value}
-            className="relative z-10 h-full flex-1 rounded-sm border-0 px-4 text-[13.5px] font-medium text-muted-foreground shadow-none data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none sm:flex-none dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-transparent"
+            className="relative z-10 h-full flex-1 rounded-full border-0 px-4 text-[13.5px] font-medium text-muted-foreground shadow-none data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none sm:flex-none dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-transparent"
           >
             {it.label}
           </TabsTrigger>

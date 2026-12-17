@@ -19,24 +19,24 @@ const DialogContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { title: React.ReactNode; size?: keyof typeof sizes }
 >(({ className, children, title, size = "lg", ...props }, ref) => (
   <DialogPrimitive.Portal>
-    <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-[60] bg-black/65 backdrop-blur-sm" />
+    <DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-[60] bg-ink/25 backdrop-blur-sm" />
     <DialogPrimitive.Content
       ref={ref}
       aria-describedby={undefined}
       className={cn(
-        "dialog-content fixed top-1/2 left-1/2 z-[61] flex max-h-[88dvh] w-[calc(100%-1.5rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[28px] border border-white/[0.1] bg-[#161618] shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)] outline-none",
+        "dialog-content fixed top-1/2 left-1/2 z-[61] flex max-h-[88dvh] w-[calc(100%-1.5rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[28px] border border-ink/[0.1] bg-white shadow-[0_40px_100px_-30px_rgba(27,38,54,0.3)] outline-none",
         sizes[size],
         className,
       )}
       {...props}
     >
-      <div className="flex shrink-0 items-center justify-between gap-4 border-b border-white/[0.06] py-3 pr-3 pl-6 sm:pl-8">
-        <DialogPrimitive.Title className="min-w-0 text-lg leading-snug text-balance font-medium tracking-[-0.01em] text-white sm:text-xl">
+      <div className="flex shrink-0 items-center justify-between gap-4 border-b border-ink/[0.06] py-3 pr-3 pl-6 sm:pl-8">
+        <DialogPrimitive.Title className="min-w-0 text-lg leading-snug text-balance font-medium tracking-[-0.01em] text-ink sm:text-xl">
           {title}
         </DialogPrimitive.Title>
         <DialogPrimitive.Close
           aria-label="Close"
-          className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:ring-2 focus-visible:ring-[#e8a962]/60 focus-visible:outline-none"
+          className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-2 transition-colors hover:bg-ink/[0.08] hover:text-ink focus-visible:ring-2 focus-visible:ring-[#e8a962]/60 focus-visible:outline-none"
         >
           <X size={18} aria-hidden="true" />
         </DialogPrimitive.Close>

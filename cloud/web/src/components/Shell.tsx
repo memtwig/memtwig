@@ -854,7 +854,7 @@ export function Shell() {
   ) : null;
 
   const iconBtn =
-    "size-8 rounded-md text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover";
+    "size-8 rounded-full text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover";
 
   if (onboardingOpen) {
     return (
@@ -889,7 +889,7 @@ export function Shell() {
           />
         )}
 
-        <div className="relative flex min-w-0 flex-1 overflow-hidden md:p-2.5 md:pl-2">
+        <div className="relative flex min-w-0 flex-1 overflow-hidden md:p-3 md:pl-2.5">
           <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <div
               className={cn(
@@ -911,9 +911,9 @@ export function Shell() {
                 !sidebarOpen && "md:pl-2",
               )}
             >
-              <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background md:rounded-[12px] md:border md:border-border">
+              <div className="pane-surface relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:rounded-[20px] md:border md:border-border">
                 <div aria-hidden="true" className="ambient pointer-events-none absolute inset-0" />
-                <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 px-3 pt-3 pb-6 md:px-4">
+                <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 px-3 pt-3 pb-3 md:px-4">
                   <div
                     aria-hidden="true"
                     className={cn(
@@ -927,7 +927,7 @@ export function Shell() {
                       size="icon-sm"
                       aria-label="Open menu"
                       onClick={() => setNavSheet(true)}
-                      className={cn(iconBtn, "size-10 rounded-lg md:hidden")}
+                      className={cn(iconBtn, "size-10 md:hidden")}
                     >
                       <List className="size-5" />
                     </Button>
@@ -939,7 +939,7 @@ export function Shell() {
                             size="icon-sm"
                             aria-label="Show sidebar"
                             onClick={() => setSidebarOpen(true)}
-                            className={cn(iconBtn, "hidden size-10 rounded-lg md:inline-flex")}
+                            className={cn(iconBtn, "hidden size-10 md:inline-flex")}
                           >
                             <SidebarSimple className="size-5" />
                           </Button>
@@ -999,7 +999,7 @@ export function Shell() {
                               size="sm"
                               onClick={toggleRail}
                               aria-pressed={railOpen}
-                              className="h-8 rounded-md px-2.5 text-[0.8125rem] font-normal text-foreground/85 hover:bg-hover hover:text-foreground dark:hover:bg-hover"
+                              className="h-8 rounded-full px-3 text-[0.8125rem] font-medium text-foreground/85 hover:bg-hover hover:text-foreground dark:hover:bg-hover"
                             >
                               {!note.inAiContext
                                 ? "Context off"
@@ -1208,7 +1208,7 @@ export function Shell() {
                   )}
                 >
                   <aside aria-label="AI context" className="h-full w-[316px]">
-                    <div className="glass-strong scroll-thin h-full overflow-y-auto rounded-[12px] px-5 pt-5 pb-6">
+                    <div className="glass-strong scroll-thin h-full overflow-y-auto rounded-[20px] px-5 pt-5 pb-6">
                       {contextPanel}
                     </div>
                   </aside>

@@ -8,11 +8,12 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-zinc-200",
-        outline: "border border-white/15 bg-white/[0.04] text-foreground hover:bg-white/[0.1]",
-        ghost: "text-muted-foreground hover:bg-white/[0.08] hover:text-foreground",
-        secondary: "bg-secondary text-secondary-foreground hover:bg-accent",
-        dark: "bg-[#1b2636] text-white hover:bg-[#263449]",
+        default: "bg-primary text-primary-foreground shadow-[0_8px_20px_-8px_rgba(27,38,54,0.45)] hover:bg-ink-hover hover:-translate-y-px",
+        outline: "border border-ink/[0.1] bg-white text-foreground shadow-[0_1px_2px_rgba(27,38,54,0.05)] hover:border-ink/20 hover:bg-white hover:-translate-y-px",
+        ghost: "text-muted-foreground hover:bg-ink/[0.06] hover:text-foreground",
+        secondary: "bg-secondary text-secondary-foreground hover:bg-well",
+        amber: "bg-amber text-ink shadow-[0_8px_20px_-8px_rgba(212,145,68,0.6)] hover:bg-[#eeb576] hover:-translate-y-px",
+        dark: "bg-ink text-canvas hover:bg-ink-hover",
       },
       size: {
         default: "h-10 px-5 py-2",

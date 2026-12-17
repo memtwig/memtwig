@@ -3,28 +3,32 @@
 @import "@fontsource-variable/jetbrains-mono";
 
 :root {
-  --background: #0e1116;
-  --foreground: #f5f5f7;
-  --card: #14171d;
-  --card-elevated: #1b212b;
-  --card-foreground: #f5f5f7;
-  --primary: #ffffff;
-  --primary-foreground: #141415;
-  --secondary: #242428;
-  --secondary-foreground: #f5f5f7;
-  --muted: #11151c;
-  --muted-foreground: #9b9ba6;
-  --accent: #1b2636;
-  --accent-foreground: #ffffff;
-  --border: rgba(255, 255, 255, 0.09);
-  --input: rgba(255, 255, 255, 0.14);
-  --ring: #e8a962;
+  /* Memtwig v2 warm paper system (mirrors ios/Memtwig/DesignSystem/Tokens.swift, light). */
+  --background: #f6f3ec;
+  --foreground: #1b2636;
+  --card: #ffffff;
+  --card-elevated: #ffffff;
+  --card-foreground: #1b2636;
+  --primary: #1b2636;
+  --primary-foreground: #f6f3ec;
+  --secondary: #efece4;
+  --secondary-foreground: #1b2636;
+  --muted: #f0ede6;
+  --muted-foreground: #4b5869;
+  --accent: #efece4;
+  --accent-foreground: #1b2636;
+  --border: rgba(27, 38, 54, 0.08);
+  --input: rgba(27, 38, 54, 0.14);
+  --ring: #d49144;
 
   --field-dawn: #e8a962;
-  --field-lavender: #d5a8f8;
-  --field-amber: #ebb85e;
-  --field-sky: #6bb5ff;
-  --field-coral: #f09a7a;
+  --field-lavender: #8e84b8;
+  --field-amber: #d49144;
+  --field-sky: #5e8b6f;
+  --field-coral: #c8644b;
+
+  --shadow-card: 0 1px 2px rgba(27, 38, 54, 0.04), 0 12px 32px rgba(27, 38, 54, 0.05);
+  --shadow-lift: 0 2px 4px rgba(27, 38, 54, 0.04), 0 22px 48px -12px rgba(27, 38, 54, 0.12);
 }
 
 @theme inline {
@@ -49,6 +53,25 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+
+  /* Named palette */
+  --color-canvas: #f6f3ec;
+  --color-sand: #efece4;
+  --color-well: #f0ede6;
+  --color-paper: #fbf9f5;
+  --color-ink: #1b2636;
+  --color-ink-2: #4b5869;
+  --color-ink-3: #6b7788;
+  --color-ink-4: #788596;
+  --color-ink-hover: #263449;
+  --color-amber: #e8a962;
+  --color-amber-deep: #d49144;
+  --color-amber-ink: #8f5212;
+  --color-amber-soft: rgba(232, 169, 98, 0.14);
+  --color-sage: #5e8b6f;
+  --color-sage-ink: #386347;
+  --color-terracotta: #c8644b;
+  --color-lavender: #8e84b8;
 }
 
 @layer base {
@@ -57,12 +80,12 @@
   }
   html {
     scroll-behavior: smooth;
-    color-scheme: dark;
+    color-scheme: light;
     font-family: var(--font-sans);
     background-color: var(--background);
     color: var(--foreground);
     caret-color: var(--ring);
-    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+    scrollbar-color: rgba(27, 38, 54, 0.2) transparent;
     -webkit-font-smoothing: antialiased;
     overflow-x: clip;
   }
@@ -70,19 +93,92 @@
     @apply bg-background text-foreground overflow-x-clip;
   }
   ::selection {
-    background-color: rgba(232, 169, 98, 0.28);
-    color: #ffffff;
+    background-color: rgba(232, 169, 98, 0.32);
+    color: #1b2636;
   }
   a {
     text-underline-offset: 4px;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
   }
 }
 
 .bg-architectural-grid {
   background-image:
-    linear-gradient(to right, rgba(17, 19, 18, 0.055) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(17, 19, 18, 0.055) 1px, transparent 1px);
+    linear-gradient(to right, rgba(27, 38, 54, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(27, 38, 54, 0.06) 1px, transparent 1px);
   background-size: 24px 24px;
+}
+
+@layer components {
+/* Eyebrow label above section titles. */
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #8f5212;
+}
+.eyebrow::before {
+  content: "";
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: 9999px;
+  background: #e8a962;
+}
+
+/* Frosted glass: header bar, floating pills, HUD overlays. Purely visual. */
+.glass {
+  background: rgba(255, 255, 255, 0.72);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 1px 1px rgba(27, 38, 54, 0.03), 0 10px 30px rgba(27, 38, 54, 0.07);
+}
+
+/* 3D studio renders: they ship on a warm paper backdrop, so they sit in a paper frame
+   (rounded, hairline, soft light) instead of being blended out of a black background. */
+.studio-frame {
+  position: relative;
+  overflow: hidden;
+  background: #f3efe6;
+  isolation: isolate;
+}
+.studio-frame > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.studio-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgba(27, 38, 54, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+/* Edge fade for renders that float directly on the canvas. */
+.render-fade {
+  -webkit-mask-image: radial-gradient(ellipse 72% 70% at 50% 50%, #000 58%, transparent 100%);
+  mask-image: radial-gradient(ellipse 72% 70% at 50% 50%, #000 58%, transparent 100%);
+}
+
+  /* Film grain: dithers the soft amber glows so they never band on 8-bit displays. */
+  .grain::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.5;
+    mix-blend-mode: soft-light;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  }
 }
 
 /* Code & prompt blocks: JetBrains Mono only inside code, tokens on the memtwig palette */
@@ -93,19 +189,19 @@
   tab-size: 2;
 }
 .tok-cmd { color: #e8a962; }
-.tok-flag { color: #6bb5ff; }
-.tok-str { color: #ebb85e; }
-.tok-var { color: #d5a8f8; }
-.tok-num { color: #d5a8f8; }
-.tok-com { color: #6e6e7a; }
-.tok-key { color: #6bb5ff; }
-.tok-punct { color: #7a7a86; }
-.tok-sec { color: #d5a8f8; }
+.tok-flag { color: #9cc6a9; }
+.tok-str { color: #f2c98f; }
+.tok-var { color: #c3bbe6; }
+.tok-num { color: #c3bbe6; }
+.tok-com { color: #8792a3; }
+.tok-key { color: #9cc6a9; }
+.tok-punct { color: #95a0b0; }
+.tok-sec { color: #c3bbe6; }
 .tok-head { color: #e8a962; }
-.tok-list { color: #d5a8f8; }
-.tok-code { color: #ebb85e; }
-.tok-url { color: #6bb5ff; text-decoration: underline; text-decoration-color: rgba(107, 181, 255, 0.35); text-underline-offset: 3px; }
-.tok-hunk { color: #6bb5ff; }
+.tok-list { color: #c3bbe6; }
+.tok-code { color: #f2c98f; }
+.tok-url { color: #9cc6a9; text-decoration: underline; text-decoration-color: rgba(156, 198, 169, 0.4); text-underline-offset: 3px; }
+.tok-hunk { color: #9cc6a9; }
 .tok-add { color: #7eb08e; background: rgba(126, 176, 142, 0.1); display: inline-block; min-width: 100%; }
 .tok-del { color: #f4a493; background: rgba(240, 138, 122, 0.1); display: inline-block; min-width: 100%; }
 
@@ -147,7 +243,7 @@
 .rail-h,
 .rail-v {
   position: absolute;
-  border-color: rgba(255, 255, 255, 0.13);
+  border-color: rgba(27, 38, 54, 0.14);
 }
 .rail-h {
   height: 0;
@@ -158,11 +254,17 @@
   border-left-width: 1px;
 }
 .rail-on {
-  border-color: color-mix(in srgb, var(--c, #e8a962) 42%, transparent);
+  border-color: color-mix(in srgb, var(--c, #e8a962) 62%, transparent);
 }
 .rail-off {
   border-style: dashed;
-  border-color: rgba(255, 255, 255, 0.1);
+  border-color: rgba(27, 38, 54, 0.14);
+}
+.rail-on.rail-h {
+  border-top-width: 1.5px;
+}
+.rail-on.rail-v {
+  border-left-width: 1.5px;
 }
 .rail-dot {
   position: absolute;
@@ -170,16 +272,102 @@
   height: 6px;
   border-radius: 9999px;
   background: var(--c, #e8a962);
-  box-shadow: 0 0 10px var(--c, #e8a962);
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 10px 2px color-mix(in srgb, var(--c, #e8a962) 55%, transparent);
   opacity: 0;
 }
 .rail-h > .rail-dot {
-  top: -3.5px;
+  top: -3.75px;
   left: 0;
 }
 .rail-v > .rail-dot {
-  left: -3.5px;
+  left: -3.75px;
   top: 0;
+}
+
+/* Architecture diagrams (integrations, MCP, comparisons): warm paper stage, glass nodes. */
+.diagram-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  background: linear-gradient(180deg, #fbf9f5 0%, #f4f0e7 100%);
+  box-shadow:
+    inset 0 1px 0 #fff,
+    0 0 0 1px rgba(27, 38, 54, 0.05),
+    0 24px 50px -30px rgba(27, 38, 54, 0.28);
+}
+.diagram-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(rgba(27, 38, 54, 0.14) 1px, transparent 1.3px);
+  background-size: 18px 18px;
+  -webkit-mask-image: radial-gradient(ellipse 75% 70% at 50% 45%, #000 20%, transparent 100%);
+  mask-image: radial-gradient(ellipse 75% 70% at 50% 45%, #000 20%, transparent 100%);
+  opacity: 0.5;
+}
+.diagram-glow {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 9999px;
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--c, #e8a962) 30%, transparent), transparent 68%);
+  filter: blur(18px);
+}
+.diagram-node {
+  position: relative;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  background: rgba(255, 255, 255, 0.82);
+  -webkit-backdrop-filter: blur(12px) saturate(1.3);
+  backdrop-filter: blur(12px) saturate(1.3);
+  box-shadow:
+    inset 0 1px 0 #fff,
+    0 0 0 1px rgba(27, 38, 54, 0.05),
+    0 10px 22px -16px rgba(27, 38, 54, 0.3);
+}
+.diagram-node-hero {
+  border-color: color-mix(in srgb, var(--c, #e8a962) 45%, white);
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow:
+    inset 0 1px 0 #fff,
+    0 0 0 1px color-mix(in srgb, var(--c, #e8a962) 28%, transparent),
+    0 0 0 6px color-mix(in srgb, var(--c, #e8a962) 9%, transparent),
+    0 18px 36px -18px color-mix(in srgb, var(--c, #e8a962) 75%, transparent);
+}
+.diagram-node-muted {
+  border: 1px dashed rgba(27, 38, 54, 0.16);
+  background: rgba(255, 255, 255, 0.35);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.diagram-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  background: rgba(255, 255, 255, 0.75);
+  padding: 0.25rem 0.625rem;
+  box-shadow: 0 0 0 1px rgba(27, 38, 54, 0.06), 0 2px 6px -3px rgba(27, 38, 54, 0.2);
+}
+/* The alternative column in comparisons: flat, cooler paper, no glow. */
+.diagram-stage-alt {
+  background: linear-gradient(180deg, #f7f6f3 0%, #efede8 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 0 0 1px rgba(27, 38, 54, 0.06);
+}
+.diagram-stage-alt::before {
+  opacity: 0.3;
+}
+.diagram-stage-alt .diagram-node {
+  background: rgba(255, 255, 255, 0.6);
+  box-shadow: 0 0 0 1px rgba(27, 38, 54, 0.06);
 }
 @media (prefers-reduced-motion: no-preference) {
   .rail-h > .rail-dot {
@@ -380,17 +568,7 @@ details[open] > p {
   }
 }
 
-/* 3D renders: their near-black background is dropped with lighten (it never shows over the
-   darker-or-equal surfaces behind), and a soft edge mask hides the frame where beams reach it. */
-.render {
-  mix-blend-mode: lighten;
-  -webkit-mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 62%, transparent 100%);
-  mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 62%, transparent 100%);
-}
-.render-wide {
-  -webkit-mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 55%, transparent 100%);
-  mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 55%, transparent 100%);
-}
+/* Gentle float for hero renders. */
 @media (prefers-reduced-motion: no-preference) {
   .render-float {
     animation: render-float 9s ease-in-out infinite;
@@ -401,7 +579,7 @@ details[open] > p {
 }
 @keyframes render-float {
   50% {
-    transform: translate3d(0, -10px, 0);
+    transform: translate3d(0, -8px, 0);
   }
 }
 @keyframes render-glow {
@@ -411,14 +589,22 @@ details[open] > p {
   }
 }
 
-/* Card surface: dark glass with a thin top reflection and a quiet hover. */
+@layer components {
+/* Card surface: white paper card, hairline border, warm soft elevation. */
 .surface {
-  background: linear-gradient(180deg, #1b212b 0%, #14171d 100%);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 30px 60px -40px rgba(0, 0, 0, 0.8);
-  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+  background: #ffffff;
+  border: 1px solid rgba(27, 38, 54, 0.08);
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;
 }
 .surface:hover {
-  border-color: rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 30px 70px -40px rgba(0, 0, 0, 0.9);
+  border-color: rgba(27, 38, 54, 0.12);
+  box-shadow: var(--shadow-lift);
+}
+
+/* Code surface: deep slate navy so snippets pop on paper. */
+.code-dark {
+  background: #1b2636;
+  color: #f6f3ec;
+}
 }

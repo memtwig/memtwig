@@ -45,7 +45,7 @@ function StepPanel({
   onNext: () => void;
 }) {
   return (
-    <section aria-label={titles[step]} className="min-w-0 rounded-xl border border-border p-4 sm:p-5">
+    <section aria-label={titles[step]} className="paper-card min-w-0 rounded-[20px] p-4 sm:p-5">
       {step === 0 && (
         <div>
           <h3 className="text-[0.9375rem] font-medium text-foreground">{titles[0]}</h3>
@@ -259,7 +259,7 @@ export function ConnectWizard({
               aria-pressed={selected}
               onClick={() => onToolChange(g.id)}
               className={cn(
-                "h-9 gap-2 rounded-lg border px-3 text-[0.8125rem] font-normal transition-colors",
+                "h-9 gap-2 rounded-full border bg-surface px-3.5 text-[0.8125rem] font-normal transition-colors",
                 selected
                   ? "border-brand/60 bg-brand/[0.08] font-medium text-foreground hover:bg-brand/[0.1] dark:border-brand/50 dark:bg-brand/[0.12] dark:hover:bg-brand/[0.16]"
                   : "border-input text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover",

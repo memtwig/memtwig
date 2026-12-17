@@ -311,21 +311,21 @@ export function OnboardingView({
     return state.verified;
   };
 
-  // Shared surface tokens faithful to ref 2 in both dark (#050507) and light (#ffffff)
+  // Shared surface tokens: white fields and tiles on the warm paper canvas, deep navy primary CTA.
   const fieldClass =
-    "rounded-lg border border-border bg-[#f4f4f3] text-base text-foreground shadow-none placeholder:text-muted-foreground/70 focus-visible:border-black/25 focus-visible:ring-0 md:text-sm dark:bg-[#16161a] dark:placeholder:text-white/35 dark:focus-visible:border-white/25";
+    "rounded-xl border border-input bg-surface text-base text-foreground shadow-none placeholder:text-faint focus-visible:border-amber focus-visible:ring-[3px] focus-visible:ring-ring/40 md:text-sm dark:bg-surface";
   const tileBtnClass =
-    "h-11 rounded-lg border border-input bg-transparent text-[0.875rem] font-normal text-foreground hover:bg-black/[0.03] dark:bg-transparent dark:text-white/90 dark:hover:bg-white/[0.05]";
+    "h-11 rounded-xl border border-input bg-surface text-[0.875rem] font-normal text-foreground hover:bg-raised dark:bg-surface dark:hover:bg-raised";
   const primaryCtaClass =
-    "h-11 w-full rounded-lg bg-[#111114] text-[0.9375rem] font-medium text-white shadow-none hover:bg-[#222228] dark:bg-white dark:text-[#09090b] dark:hover:bg-white/90";
+    "h-11 w-full rounded-xl bg-primary text-[0.9375rem] font-medium text-primary-foreground shadow-[0_1px_2px_rgb(27_38_54/0.12)] hover:bg-primary/90 dark:shadow-none";
 
   return (
-    <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-white text-foreground lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] dark:bg-[#050507]">
+    <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-canvas text-foreground lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
       {/* LEFT ATMOSPHERIC PANEL (Desktop: full-height inset rounded card; Mobile: compact top glow header) */}
       <div className="shrink-0 p-3 pb-0 lg:h-full lg:p-4">
         <aside
           aria-label="Onboarding steps"
-          className="onboarding-glow-panel relative flex flex-col justify-between overflow-hidden rounded-[20px] px-5 pt-4 pb-5 text-white lg:h-full lg:justify-end lg:px-10 lg:pb-14"
+          className="onboarding-glow-panel relative flex flex-col justify-between overflow-hidden rounded-[24px] px-5 pt-4 pb-5 text-white lg:h-full lg:justify-end lg:px-10 lg:pb-14"
         >
           <div aria-hidden="true" className="onboarding-orb onboarding-orb-c" />
           <div aria-hidden="true" className="onboarding-orb onboarding-orb-a" />
@@ -377,14 +377,14 @@ export function OnboardingView({
                   className={cn(
                     "h-10 justify-start gap-2 rounded-lg px-2.5 text-xs font-medium transition-all",
                     active
-                      ? "bg-white text-[#0b0b0e] hover:bg-white/95"
+                      ? "bg-[#f6f3ec] text-[#1b2636] hover:bg-[#f6f3ec]/95"
                       : "border border-white/10 bg-white/[0.1] text-white/80 hover:bg-white/[0.16] hover:text-white",
                   )}
                 >
                   <span
                     className={cn(
                       "tabular inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[0.6875rem] font-medium",
-                      active ? "bg-[#0b0b0e] text-white" : "bg-white/[0.16] text-white",
+                      active ? "bg-[#1b2636] text-[#f6f3ec]" : "bg-white/[0.16] text-white",
                     )}
                   >
                     {done && !active ? <Check className="size-3" weight="bold" /> : s.index + 1}
@@ -423,7 +423,7 @@ export function OnboardingView({
                     className={cn(
                       "h-[54px] w-full justify-start gap-3.5 rounded-[12px] px-4 text-[0.9375rem] font-normal transition-all duration-200",
                       active
-                        ? "bg-white font-medium text-[#0c0c0f] shadow-[0_12px_32px_-8px_rgba(0,0,0,0.45)] hover:bg-white/95"
+                        ? "bg-[#f6f3ec] font-medium text-[#1b2636] shadow-[0_12px_32px_-8px_rgba(0,0,0,0.45)] hover:bg-[#f6f3ec]/95"
                         : "border border-white/[0.08] bg-white/[0.08] text-white/75 backdrop-blur-md hover:bg-white/[0.13] hover:text-white",
                     )}
                   >
@@ -431,7 +431,7 @@ export function OnboardingView({
                       className={cn(
                         "tabular inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium",
                         active
-                          ? "bg-[#0c0c0f] text-white"
+                          ? "bg-[#1b2636] text-[#f6f3ec]"
                           : done
                             ? "bg-brand/25 text-brand"
                             : "bg-white/[0.14] text-white/80",
@@ -497,7 +497,7 @@ export function OnboardingView({
                 <div
                   role="tablist"
                   aria-label="How to seed your memory"
-                  className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-[#f4f4f3] p-1 dark:bg-[#16161a]"
+                  className="grid grid-cols-2 gap-1 rounded-full border border-border bg-secondary p-1"
                 >
                   {(
                     [
@@ -513,9 +513,9 @@ export function OnboardingView({
                       aria-selected={seedMode === m.id}
                       onClick={() => setSeedMode(m.id)}
                       className={cn(
-                        "h-8 rounded-md text-[0.8125rem] font-normal",
+                        "h-8 rounded-full text-[0.8125rem] font-normal",
                         seedMode === m.id
-                          ? "bg-white font-medium text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.06)] hover:bg-white dark:bg-[#0e0e11] dark:hover:bg-[#0e0e11]"
+                          ? "bg-surface font-medium text-foreground shadow-[0_1px_2px_rgb(27_38_54/0.08)] hover:bg-surface dark:bg-raised dark:hover:bg-raised"
                           : "text-muted-foreground hover:bg-transparent hover:text-foreground",
                       )}
                     >
@@ -543,7 +543,7 @@ export function OnboardingView({
                           <span>{copiedKey === "extract" ? "Copied" : "Copy prompt"}</span>
                         </Button>
                       </div>
-                      <p className="line-clamp-2 rounded-lg border border-border bg-[#f4f4f3] px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground dark:bg-[#16161a]">
+                      <p className="line-clamp-2 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
                         {extractPrompt ?? "Loading prompt…"}
                       </p>
                       <p className="text-xs text-muted-foreground">
@@ -569,7 +569,7 @@ export function OnboardingView({
                               className={cn(
                                 "h-6 rounded-[4px] px-2 text-[0.6875rem] font-normal capitalize",
                                 pasteSource === src
-                                  ? "bg-black/[0.06] text-foreground dark:bg-white/[0.1]"
+                                  ? "bg-brand-soft text-foreground"
                                   : "text-muted-foreground hover:text-foreground",
                               )}
                             >
@@ -625,7 +625,7 @@ export function OnboardingView({
                             {pasteResult.projects.map((p) => (
                               <span
                                 key={p.path}
-                                className="inline-flex items-center gap-1.5 rounded-[4px] border border-border bg-white px-2 py-0.5 text-xs text-foreground dark:bg-[#0e0e11]"
+                                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-raised px-2 py-0.5 text-xs text-foreground"
                               >
                                 <FileText className="size-4 text-muted-foreground" />
                                 <span className="max-w-[160px] truncate">{p.name}</span>
@@ -700,7 +700,7 @@ export function OnboardingView({
                   <div
                     role="status"
                     aria-live="polite"
-                    className="-mt-2 space-y-1 rounded-lg border border-border bg-[#f4f4f3] px-3 py-2 text-[0.8125rem] dark:bg-[#16161a]"
+                    className="-mt-2 space-y-1 rounded-lg border border-border bg-surface px-3 py-2 text-[0.8125rem]"
                   >
                     <div className="flex items-center gap-2">
                       {importJob.state.phase === "preview" ? (
@@ -744,7 +744,7 @@ export function OnboardingView({
                       {magic.projects.map((p) => (
                         <span
                           key={p.path}
-                          className="inline-flex items-center gap-1.5 rounded-[4px] border border-border bg-white px-2 py-0.5 text-xs text-foreground dark:bg-[#0e0e11]"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-raised px-2 py-0.5 text-xs text-foreground"
                         >
                           <FileText className="size-4 text-muted-foreground" />
                           <span className="max-w-[160px] truncate">{p.name}</span>
@@ -801,7 +801,7 @@ export function OnboardingView({
                       {state.importedFiles.map((f, idx) => (
                         <span
                           key={`${f.name}-${idx}`}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-[#f4f4f3] px-2.5 py-1 text-xs text-foreground dark:bg-[#16161a]"
+                          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-xs text-foreground"
                         >
                           <FileText className="size-4 text-muted-foreground" />
                           <span className="max-w-[150px] truncate">{f.name}</span>
@@ -900,7 +900,7 @@ export function OnboardingView({
                 </div>
 
                 {/* Prompt box */}
-                <div className="space-y-3 rounded-lg border border-border bg-[#f4f4f3] p-4 dark:bg-[#16161a]">
+                <div className="space-y-3 rounded-lg border border-border bg-surface p-4">
                   <p className="text-[0.875rem] leading-relaxed text-foreground">&ldquo;{effectiveSamplePrompt}&rdquo;</p>
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
@@ -908,7 +908,7 @@ export function OnboardingView({
                       variant="outline"
                       size="sm"
                       onClick={() => void copyText(effectiveSamplePrompt, "prompt", "Prompt copied")}
-                      className="h-8 gap-1.5 rounded-md border-black/10 bg-white px-3 text-xs font-normal text-foreground hover:bg-black/[0.03] dark:border-white/12 dark:bg-[#0e0e11] dark:hover:bg-white/[0.06]"
+                      className="h-8 gap-1.5 rounded-lg border-input bg-surface px-3 text-xs font-normal text-foreground hover:bg-raised dark:bg-surface dark:hover:bg-raised"
                     >
                       {copiedKey === "prompt" ? <Check className="size-4 text-brand" /> : <Copy className="size-4" />}
                       <span>
@@ -930,7 +930,7 @@ export function OnboardingView({
                 </div>
 
                 {/* Live note reaction card */}
-                <div className="rounded-lg border border-border bg-[#f4f4f3] p-4 dark:bg-[#16161a]">
+                <div className="rounded-lg border border-border bg-surface p-4">
                   <div className="flex items-center justify-between gap-2 pb-3 text-xs">
                     <span className="font-medium text-foreground">Live sync</span>
                     <span className="inline-flex items-center gap-1.5 text-muted-foreground">
@@ -990,7 +990,7 @@ export function OnboardingView({
 
 function MagicPromptCard({ prompt, copied, onCopy }: { prompt: string; copied: boolean; onCopy: () => void }) {
   return (
-    <div className="space-y-2 rounded-md border border-border bg-white p-3 dark:bg-[#0c0c0f]">
+    <div className="space-y-2 rounded-xl border border-border bg-raised p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-foreground">Magic test prompt</span>
         <Button
@@ -998,7 +998,7 @@ function MagicPromptCard({ prompt, copied, onCopy }: { prompt: string; copied: b
           variant="outline"
           size="sm"
           onClick={onCopy}
-          className="h-7 gap-1.5 rounded-md border-black/10 bg-white px-2.5 text-xs font-normal text-foreground hover:bg-black/[0.03] dark:border-white/12 dark:bg-[#0e0e11] dark:hover:bg-white/[0.06]"
+          className="h-7 gap-1.5 rounded-lg border-input bg-surface px-2.5 text-xs font-normal text-foreground hover:bg-raised dark:bg-surface dark:hover:bg-raised"
         >
           {copied ? <Check className="size-4 text-brand" /> : <Copy className="size-4" />}
           <span>{copied ? "Copied" : "Copy Magic Test Prompt"}</span>

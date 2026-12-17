@@ -17,8 +17,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 
 /**
- * Floating dark vertical icon rail inspired by ref 6:
- * two frosted outer capsules (primary views + bottom utilities) with a deep inner dark pill.
+ * Floating icon rail: two crisp frosted capsules on the paper frame (primary views + bottom utilities).
+ * The active view gets the soft amber highlight used for active pills on iOS; the brand tile stays deep navy.
  */
 export function AppRail({
   section,
@@ -53,14 +53,16 @@ export function AppRail({
     { id: "account", label: "Account", icon: UserCircle },
   ];
 
+  const capsule = "glass flex flex-col items-center gap-1 rounded-[20px] p-1.5";
+  const idle = "size-10 rounded-[14px] text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover";
+
   return (
     <aside
       aria-label="Primary navigation"
-      className="hidden h-full shrink-0 flex-col items-center justify-between py-2.5 pl-2.5 select-none md:flex"
+      className="hidden h-full shrink-0 flex-col items-center justify-between py-3 pl-3 select-none md:flex"
     >
-      {/* Top frosted capsule containing the dark floating rail (faithful to ref 6) */}
       <div className="flex flex-col items-center">
-        <div className="flex flex-col items-center gap-1 rounded-[10px] bg-[#141a24] p-1.5 text-white/70 shadow-[inset_0_1px_0_rgb(255_255_255/0.09)] dark:bg-[#0b0e13] dark:ring-1 dark:ring-white/[0.07]">
+        <div className={capsule}>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -69,9 +71,9 @@ export function AppRail({
                 size="icon-sm"
                 aria-label="Memtwig notes"
                 onClick={() => onSection("notes")}
-                className="mb-1 size-9 rounded-[8px] hover:bg-white/10"
+                className="mb-1 size-10 rounded-[14px] bg-[#1b2636] shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_4px_12px_-4px_rgb(27_38_54/0.45)] hover:bg-[#243246] dark:bg-[#222a39] dark:hover:bg-[#2a3445]"
               >
-                <BrandMark className="size-[22px] text-[#F6F3EC] dark:text-[#F6F3EC]" />
+                <BrandMark className="size-[24px] text-[#F6F3EC] dark:text-[#F6F3EC]" />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="right">Memtwig Cloud</TooltipContent>
@@ -91,13 +93,19 @@ export function AppRail({
                     aria-current={active ? "page" : undefined}
                     onClick={() => onSection(item.id)}
                     className={cn(
-                      "relative size-9 rounded-[8px] transition-all",
-                      active
-                        ? "bg-white/[0.18] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.22)] hover:bg-white/[0.22] hover:text-white"
-                        : "text-white/55 hover:bg-white/[0.08] hover:text-white/95",
+                      "relative transition-all",
+                      idle,
+                      active &&
+                        "bg-amber/20 text-foreground shadow-[inset_0_0_0_1px_rgb(232_169_98/0.35)] hover:bg-amber/25 hover:text-foreground dark:bg-brand-soft dark:text-brand dark:hover:bg-brand-soft dark:hover:text-brand",
                     )}
                   >
                     <Icon className="size-5" weight={active ? "fill" : "regular"} />
+                    {item.badge ? (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1.5 right-1.5 size-2 rounded-full bg-amber ring-2 ring-[var(--glass-strong)]"
+                      />
+                    ) : null}
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="right">
@@ -108,7 +116,7 @@ export function AppRail({
             );
           })}
 
-          <div aria-hidden="true" className="my-1 h-px w-6 bg-white/10" />
+          <div aria-hidden="true" className="my-1 h-px w-6 bg-border" />
 
           <Tooltip>
             <TooltipTrigger asChild>
@@ -119,7 +127,7 @@ export function AppRail({
                 aria-label="New note"
                 disabled={readOnly}
                 onClick={onNewNote}
-                className="size-9 rounded-[8px] text-white/60 hover:bg-white/[0.08] hover:text-white"
+                className={cn(idle, "text-brand hover:text-brand")}
               >
                 <NotePencil className="size-5" />
               </Button>
@@ -131,9 +139,8 @@ export function AppRail({
         </div>
       </div>
 
-      {/* Bottom compact frosted capsule (theme + setup) */}
       <div className="flex flex-col items-center">
-        <div className="flex flex-col items-center gap-1 rounded-[10px] bg-[#141a24] p-1.5 text-white/70 shadow-[inset_0_1px_0_rgb(255_255_255/0.09)] dark:bg-[#0b0e13] dark:ring-1 dark:ring-white/[0.07]">
+        <div className={capsule}>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -142,7 +149,7 @@ export function AppRail({
                 size="icon-sm"
                 aria-label={theme === "dark" ? "Light theme" : "Dark theme"}
                 onClick={onToggleTheme}
-                className="size-9 rounded-[8px] text-white/60 hover:bg-white/[0.08] hover:text-white"
+                className={idle}
               >
                 {theme === "dark" ? <Sun className="size-5" /> : <Moon className="size-5" />}
               </Button>
@@ -158,7 +165,7 @@ export function AppRail({
                 size="icon-sm"
                 aria-label="Open onboarding setup"
                 onClick={onOpenOnboarding}
-                className="size-9 rounded-[8px] text-white/60 hover:bg-white/[0.08] hover:text-white"
+                className={idle}
               >
                 <SlidersHorizontal className="size-5" />
               </Button>

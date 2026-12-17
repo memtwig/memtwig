@@ -107,25 +107,25 @@ const workspaces: WorkspaceCase[] = [
 ];
 
 const marqueeRowOne = [
-  { label: "Claude Code", href: "/integrations/claude-code", dot: "#d5a8f8" },
+  { label: "Claude Code", href: "/integrations/claude-code", dot: "#8E84B8" },
   { label: "Cursor", href: "/integrations/cursor", dot: "#e8a962" },
-  { label: "OpenAI Codex", href: "/integrations/codex", dot: "#6bb5ff" },
-  { label: "Hermes Agent", href: "/integrations/hermes", dot: "#ebb85e" },
-  { label: "T3 Code", href: "/integrations/t3-code", dot: "#f09a7a" },
+  { label: "OpenAI Codex", href: "/integrations/codex", dot: "#5E8B6F" },
+  { label: "Hermes Agent", href: "/integrations/hermes", dot: "#D49144" },
+  { label: "T3 Code", href: "/integrations/t3-code", dot: "#C8644B" },
 ];
 
 const marqueeRowTwo = [
-  { label: "Grok Bot", href: "/integrations/grok-bot", dot: "#6bb5ff" },
-  { label: "OpenBot", href: "/integrations/openbot", dot: "#d5a8f8" },
+  { label: "Grok Bot", href: "/integrations/grok-bot", dot: "#5E8B6F" },
+  { label: "OpenBot", href: "/integrations/openbot", dot: "#8E84B8" },
   { label: "Antigravity", href: "/integrations/antigravity", dot: "#e8a962" },
-  { label: "Stdio MCP", href: "/mcp-memory", dot: "#ebb85e" },
-  { label: "HTTP RBAC", href: "/mcp-memory", dot: "#f09a7a" },
+  { label: "Stdio MCP", href: "/mcp-memory", dot: "#D49144" },
+  { label: "HTTP RBAC", href: "/mcp-memory", dot: "#C8644B" },
 ];
 
 const diffLines = [
   { text: "- region: us-east-1", cls: "bg-red-500/12 text-red-300" },
-  { text: "+ region: eu-central-1", cls: "bg-[#e8a962]/14 text-[#f0be82]" },
-  { text: "+ pool_max_conns: 40", cls: "bg-[#e8a962]/14 text-[#f0be82]" },
+  { text: "+ region: eu-central-1", cls: "bg-[#e8a962]/14 text-amber-ink" },
+  { text: "+ pool_max_conns: 40", cls: "bg-[#e8a962]/14 text-amber-ink" },
 ];
 
 /** Centre of column i in an n-column grid with `gap` px gutters, as a CSS length. */
@@ -264,9 +264,9 @@ export function ProductBento() {
           onMouseLeave={() => setWsPaused(false)}
           onFocus={() => setWsPaused(true)}
           onBlur={() => setWsPaused(false)}
-          className="flex min-w-0 flex-col justify-between rounded-[28px] border border-white/[0.08] bg-[#1c1c1f] p-6 sm:p-8 lg:col-span-7"
+          className="flex min-w-0 flex-col justify-between rounded-[28px] border border-ink/[0.08] bg-white p-6 sm:p-8 lg:col-span-7"
         >
-          <div className="rounded-2xl border border-white/[0.07] bg-[#141415] p-4 sm:p-5">
+          <div className="rounded-2xl border border-ink/[0.07] bg-canvas p-4 sm:p-5">
             <Tabs
               value={activeWs}
               onValueChange={(next) => {
@@ -276,13 +276,13 @@ export function ProductBento() {
               className="w-full"
             >
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <span className="text-xs font-medium text-zinc-400">Workspace</span>
+                <span className="text-xs font-medium text-ink-2">Workspace</span>
                 <TabsList className="grid w-full grid-cols-3 gap-0.5 sm:inline-flex sm:w-auto">
                   {workspaces.map((ws) => (
                     <TabsTrigger
                       key={ws.id}
                       value={ws.id}
-                      className="relative z-10 px-2 text-xs text-zinc-400 transition-colors data-[state=active]:bg-transparent data-[state=active]:text-[#141415] data-[state=active]:shadow-none sm:px-3.5 sm:text-sm"
+                      className="relative z-10 px-2 text-xs text-ink-2 transition-colors data-[state=active]:bg-transparent data-[state=active]:text-ink data-[state=active]:shadow-none sm:px-3.5 sm:text-sm"
                     >
                       {activeWs === ws.id && (
                         <motion.span
@@ -307,7 +307,7 @@ export function ProductBento() {
                     transition={{ duration: 0.22 }}
                     className="space-y-3.5"
                   >
-                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-zinc-400 sm:justify-center">
+                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-2 sm:justify-center">
                       <span className="truncate">cwd: {ws.cwd}</span>
                       <span className="truncate">remote: {ws.remote}</span>
                     </div>
@@ -325,32 +325,32 @@ export function ProductBento() {
                           transition={{ duration: 0.2, delay: idx * 0.04 }}
                           className={
                             v.active
-                              ? "rounded-xl border border-white/10 bg-[#1c1c1f] px-3.5 py-3"
-                              : "rounded-xl border border-white/[0.05] bg-[#17171a] px-3.5 py-3 opacity-50"
+                              ? "rounded-xl border border-ink/10 bg-white px-3.5 py-3"
+                              : "rounded-xl border border-ink/[0.05] bg-canvas px-3.5 py-3 opacity-50"
                           }
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-medium text-white">{v.name}</span>
+                            <span className="text-sm font-medium text-ink">{v.name}</span>
                             {v.active ? (
                               <span className="relative flex size-2" aria-label="active">
                                 <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-[#e8a962] opacity-60" />
                                 <span className="relative inline-flex size-2 rounded-full bg-[#e8a962]" />
                               </span>
                             ) : (
-                              <LockSimple size={14} className="text-zinc-500" aria-label="isolated" />
+                              <LockSimple size={14} className="text-ink-3" aria-label="isolated" />
                             )}
                           </div>
-                          <div className="mt-1 text-xs text-zinc-400">{v.mode}</div>
+                          <div className="mt-1 text-xs text-ink-2">{v.mode}</div>
                         </motion.div>
                       ))}
                     </div>
 
-                    <div className="rounded-xl border border-white/[0.06] bg-[#19191c] p-4">
-                      <div className="flex items-center justify-between gap-2 text-xs font-medium text-zinc-400">
+                    <div className="rounded-xl border border-ink/[0.06] bg-canvas p-4">
+                      <div className="flex items-center justify-between gap-2 text-xs font-medium text-ink-2">
                         <span>$ memtwig search &quot;deploy&quot;</span>
-                        <MagnifyingGlass size={14} className="shrink-0 text-zinc-500" aria-hidden="true" />
+                        <MagnifyingGlass size={14} className="shrink-0 text-ink-3" aria-hidden="true" />
                       </div>
-                      <div className="mt-3 divide-y divide-white/[0.06]">
+                      <div className="mt-3 divide-y divide-ink/[0.06]">
                         {ws.results.map((r, rIdx) => (
                           <motion.div
                             key={`${r.vault}:${r.path}`}
@@ -360,10 +360,10 @@ export function ProductBento() {
                             className="py-2.5 first:pt-0 last:pb-0"
                           >
                             <div className="flex flex-wrap items-baseline gap-2 text-xs sm:text-sm">
-                              <span className="font-medium text-[#e8a962]">{r.vault}</span>
-                              <span className="font-medium text-zinc-200 break-all">{r.path}</span>
+                              <span className="font-medium text-amber-ink">{r.vault}</span>
+                              <span className="font-medium text-ink break-all">{r.path}</span>
                             </div>
-                            <p className="mt-1 text-xs leading-relaxed text-zinc-400 sm:text-sm">{r.snippet}</p>
+                            <p className="mt-1 text-xs leading-relaxed text-ink-2 sm:text-sm">{r.snippet}</p>
                           </motion.div>
                         ))}
                       </div>
@@ -375,8 +375,8 @@ export function ProductBento() {
           </div>
 
           <div className="mt-7">
-            <h3 className="text-2xl font-medium tracking-[-0.02em] text-white">One vault per client</h3>
-            <p className="mt-2 max-w-xl text-sm leading-relaxed text-zinc-400 sm:text-base">
+            <h3 className="text-2xl font-medium tracking-[-0.02em] text-ink">One vault per client</h3>
+            <p className="mt-2 max-w-xl text-sm leading-relaxed text-ink-2 sm:text-base">
               Switch client repositories and memtwig isolates context automatically by directory and Git remote.
             </p>
           </div>
@@ -390,7 +390,7 @@ export function ProductBento() {
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, amount: "some" }}
             transition={{ duration: 0.4, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
-            className="flex flex-col justify-between overflow-hidden rounded-[28px] border border-white/[0.08] bg-[#1c1c1f] py-6 sm:py-7"
+            className="flex flex-col justify-between overflow-hidden rounded-[28px] border border-ink/[0.08] bg-white py-6 sm:py-7"
           >
             <div className="marquee-group marquee-mask overflow-hidden">
               <div className="marquee-track gap-2.5">
@@ -398,7 +398,7 @@ export function ProductBento() {
                   <a
                     key={`r1-${idx}-${item.label}`}
                     href={item.href}
-                    className="inline-flex shrink-0 items-center gap-2 rounded-full border border-white/10 bg-[#252529] px-4 py-2 text-sm font-medium text-zinc-100 transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.03] hover:border-[#e8a962]/60 hover:bg-[#2c2c32]"
+                    className="inline-flex shrink-0 items-center gap-2 rounded-full border border-ink/10 bg-[#252529] px-4 py-2 text-sm font-medium text-ink transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.03] hover:border-[#e8a962]/60 hover:bg-white"
                   >
                     <span
                       className="size-2 shrink-0 rounded-full"
@@ -414,7 +414,7 @@ export function ProductBento() {
                   <a
                     key={`r2-${idx}-${item.label}`}
                     href={item.href}
-                    className="inline-flex shrink-0 items-center gap-2 rounded-full border border-white/10 bg-[#252529] px-4 py-2 text-sm font-medium text-zinc-100 transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.03] hover:border-[#e8a962]/60 hover:bg-[#2c2c32]"
+                    className="inline-flex shrink-0 items-center gap-2 rounded-full border border-ink/10 bg-[#252529] px-4 py-2 text-sm font-medium text-ink transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.03] hover:border-[#e8a962]/60 hover:bg-white"
                   >
                     <span
                       className="size-2 shrink-0 rounded-full"
@@ -428,10 +428,10 @@ export function ProductBento() {
             </div>
 
             <div className="mt-6 px-6 sm:px-7">
-              <h3 className="text-2xl font-medium tracking-[-0.02em] text-white">Use every agent you run</h3>
-              <p className="mt-2 text-sm leading-relaxed text-zinc-400">
+              <h3 className="text-2xl font-medium tracking-[-0.02em] text-ink">Use every agent you run</h3>
+              <p className="mt-2 text-sm leading-relaxed text-ink-2">
                 Share one curated memory layer across terminal agents and always-on bots via MCP and native hooks.{" "}
-                <a href="/integrations" className="font-medium text-zinc-200 underline hover:text-white">
+                <a href="/integrations" className="font-medium text-ink underline hover:text-ink">
                   All 8 integrations
                 </a>
               </p>
@@ -446,14 +446,14 @@ export function ProductBento() {
             transition={{ duration: 0.4, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
             onPointerMove={handleVaultPointerMove}
             onPointerLeave={resetVaultTilt}
-            className="group overflow-hidden rounded-[28px] bg-[#e8a962] p-6 text-[#1b2636] sm:p-7"
+            className="group overflow-hidden rounded-[28px] bg-[#e8a962] p-6 text-ink sm:p-7"
           >
             <div className="grid items-center gap-5 sm:grid-cols-12">
               <div className="sm:col-span-6">
-                <h3 className="text-2xl font-medium leading-[1.12] tracking-[-0.025em] text-[#1b2636]">
+                <h3 className="text-2xl font-medium leading-[1.12] tracking-[-0.025em] text-ink">
                   Stored in plain Git
                 </h3>
-                <p className="mt-2.5 text-sm leading-relaxed text-[#1b2636]/80">
+                <p className="mt-2.5 text-sm leading-relaxed text-ink/80">
                   Notes stay as readable Markdown files in your repos, indexed locally in SQLite FTS5. Zero cloud database.
                 </p>
               </div>
@@ -465,7 +465,7 @@ export function ProductBento() {
                       ? undefined
                       : { rotateX: smoothRotateX, rotateY: smoothRotateY }
                   }
-                  className="rounded-2xl border border-black/12 bg-white/45 p-4 text-[#1b2636] shadow-[0_14px_34px_rgba(0,0,0,0.14)] backdrop-blur-xs"
+                  className="rounded-2xl border border-black/12 bg-ink/45 p-4 text-ink shadow-[0_14px_34px_rgba(27,38,54,0.022)] backdrop-blur-xs"
                 >
                   <div className="flex items-center justify-between gap-2 border-b border-black/10 pb-2.5 text-xs font-medium">
                     <span>Your vault</span>
@@ -477,7 +477,7 @@ export function ProductBento() {
                         key={dir}
                         className="flex items-center gap-2.5 transition-transform duration-200 group-hover:translate-x-0.5"
                       >
-                        <Folder size={16} className="shrink-0 text-[#1b2636]/75" aria-hidden="true" />
+                        <Folder size={16} className="shrink-0 text-ink/75" aria-hidden="true" />
                         <span>{dir}</span>
                       </li>
                     ))}
@@ -494,15 +494,15 @@ export function ProductBento() {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: "some" }}
           transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-          className="flex min-w-0 flex-col justify-between rounded-[28px] border border-white/[0.08] bg-[#1c1c1f] p-6 sm:p-8 lg:col-span-7"
+          className="flex min-w-0 flex-col justify-between rounded-[28px] border border-ink/[0.08] bg-white p-6 sm:p-8 lg:col-span-7"
         >
-          <div className="flex min-h-[220px] flex-col justify-between rounded-2xl border border-white/[0.07] bg-[#141415] p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3.5">
-              <div className="flex items-center gap-2 text-sm font-medium text-white">
-                <LockSimple size={15} className="text-zinc-400" aria-hidden="true" />
+          <div className="flex min-h-[220px] flex-col justify-between rounded-2xl border border-ink/[0.07] bg-canvas p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink/[0.07] pb-3.5">
+              <div className="flex items-center gap-2 text-sm font-medium text-ink">
+                <LockSimple size={15} className="text-ink-2" aria-hidden="true" />
                 <span>acme / infra/postgres.md</span>
               </div>
-              <span className="rounded-full bg-white/[0.07] px-2.5 py-0.5 text-xs font-medium text-zinc-300">
+              <span className="rounded-full bg-ink/[0.07] px-2.5 py-0.5 text-xs font-medium text-ink-2">
                 claude-code
               </span>
             </div>
@@ -555,15 +555,15 @@ export function ProductBento() {
                   <div
                     className={
                       diffState === "approved"
-                        ? "flex items-center gap-2.5 rounded-xl border border-[#e8a962]/30 bg-[#e8a962]/12 px-4 py-3 text-sm font-medium text-[#f0be82]"
-                        : "flex items-center gap-2.5 rounded-xl border border-white/10 bg-[#1c1c1f] px-4 py-3 text-sm font-medium text-zinc-300"
+                        ? "flex items-center gap-2.5 rounded-xl border border-[#e8a962]/30 bg-[#e8a962]/12 px-4 py-3 text-sm font-medium text-amber-ink"
+                        : "flex items-center gap-2.5 rounded-xl border border-ink/10 bg-white px-4 py-3 text-sm font-medium text-ink-2"
                     }
                   >
                     {diffState === "approved" && (
                       <svg
                         viewBox="0 0 20 20"
                         fill="none"
-                        className="size-4 shrink-0 text-[#e8a962]"
+                        className="size-4 shrink-0 text-amber-ink"
                         aria-hidden="true"
                       >
                         <motion.path
@@ -596,8 +596,8 @@ export function ProductBento() {
           </div>
 
           <div className="mt-7">
-            <h3 className="text-2xl font-medium tracking-[-0.02em] text-white">Agents propose, you approve</h3>
-            <p className="mt-2 max-w-xl text-sm leading-relaxed text-zinc-400 sm:text-base">
+            <h3 className="text-2xl font-medium tracking-[-0.02em] text-ink">Agents propose, you approve</h3>
+            <p className="mt-2 max-w-xl text-sm leading-relaxed text-ink-2 sm:text-base">
               Protected org notes never get silently overwritten. Every edit queues as a clean Git diff.
             </p>
           </div>
@@ -609,13 +609,13 @@ export function ProductBento() {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: "some" }}
           transition={{ duration: 0.4, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
-          className="flex min-w-0 flex-col justify-between rounded-[28px] border border-white/[0.08] bg-[#1c1c1f] p-6 sm:p-8 lg:col-span-5"
+          className="flex min-w-0 flex-col justify-between rounded-[28px] border border-ink/[0.08] bg-white p-6 sm:p-8 lg:col-span-5"
         >
           <div>
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#141415] px-4 py-3">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-ink/[0.07] bg-canvas px-4 py-3">
               <div>
-                <div className="text-xs font-medium text-white">Pre-turn hook</div>
-                <div className="mt-0.5 text-xs text-zinc-400">Inject top-3 snippets (~400 chars)</div>
+                <div className="text-xs font-medium text-ink">Pre-turn hook</div>
+                <div className="mt-0.5 text-xs text-ink-2">Inject top-3 snippets (~400 chars)</div>
               </div>
               <span className="relative flex size-2 shrink-0" aria-hidden="true">
                 <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-[#e8a962] opacity-60" />
@@ -626,32 +626,32 @@ export function ProductBento() {
             <RailFork active={[true, true]} className="h-7" />
 
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-xl border border-white/[0.07] bg-[#141415] p-3">
-                <div className="text-xs font-medium text-white">8 KB cap</div>
-                <div className="mt-0.5 text-xs text-zinc-400">Auto-archive stale notes</div>
+              <div className="rounded-xl border border-ink/[0.07] bg-canvas p-3">
+                <div className="text-xs font-medium text-ink">8 KB cap</div>
+                <div className="mt-0.5 text-xs text-ink-2">Auto-archive stale notes</div>
               </div>
-              <div className="rounded-xl border border-white/[0.07] bg-[#141415] p-3">
-                <div className="text-xs font-medium text-white">Secret scan</div>
-                <div className="mt-0.5 text-xs text-zinc-400">Block tokens pre-sync</div>
+              <div className="rounded-xl border border-ink/[0.07] bg-canvas p-3">
+                <div className="text-xs font-medium text-ink">Secret scan</div>
+                <div className="mt-0.5 text-xs text-ink-2">Block tokens pre-sync</div>
               </div>
             </div>
 
             <RailFork active={[true, true]} merge delay={2.1} className="h-7" />
 
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#141415] px-4 py-3">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-ink/[0.07] bg-canvas px-4 py-3">
               <div>
-                <div className="text-xs font-medium text-white">Curator review</div>
-                <div className="mt-0.5 text-xs text-zinc-400">Open diff in Studio UI</div>
+                <div className="text-xs font-medium text-ink">Curator review</div>
+                <div className="mt-0.5 text-xs text-ink-2">Open diff in Studio UI</div>
               </div>
-              <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-medium text-[#141415]">
+              <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-medium text-ink">
                 Approve
               </span>
             </div>
           </div>
 
           <div className="mt-7">
-            <h3 className="text-2xl font-medium tracking-[-0.02em] text-white">Memory that stays sharp</h3>
-            <p className="mt-2 text-sm leading-relaxed text-zinc-400">
+            <h3 className="text-2xl font-medium tracking-[-0.02em] text-ink">Memory that stays sharp</h3>
+            <p className="mt-2 text-sm leading-relaxed text-ink-2">
               Curation, secret scanning, and append-only archives run locally without bloating prompts.
             </p>
           </div>

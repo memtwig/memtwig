@@ -10,7 +10,7 @@ export function applyTheme(theme: Theme) {
   const root = document.documentElement;
   root.classList.toggle("dark", theme === "dark");
   root.style.colorScheme = theme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0d0d0f" : "#f7f7f5");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0D1015" : "#F6F3EC");
   try {
     localStorage.setItem("memtwig-theme", theme);
   } catch {
@@ -25,7 +25,7 @@ export function applyTheme(theme: Theme) {
 
 /** Runs synchronously from main.tsx before React mounts (keeps CSP script-src 'self' strict). */
 export function initTheme() {
-  let next: Theme = "dark";
+  let next: Theme = "light";
   try {
     const q = new URLSearchParams(window.location.search).get("theme");
     if (q === "light" || q === "dark") {

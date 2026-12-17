@@ -10,9 +10,9 @@ const description =
   "Talk to Claude or ChatGPT as usual. Memtwig remembers everything, links it in one graph and tidies it every night. Early access.";
 
 const recap = [
-  "Merged two notes about the Acme proposal",
-  "Moved the Q2 launch to May 14, owner Sara",
-  "Split your reading notes by book",
+  { tag: "Merged", text: "Merged two notes about the Acme proposal" },
+  { tag: "Updated", text: "Moved the Q2 launch to May 14, owner Sara" },
+  { tag: "Split", text: "Split your reading notes by book" },
 ];
 
 const personal = [
@@ -71,98 +71,123 @@ const faqLd = {
 <ArticleLayout title={title} description={description} path="/cloud" updated="2026-12-02" schemaType="WebPage">
   <script type="application/ld+json" set:html={JSON.stringify(faqLd)} />
 
-  <div class="pointer-events-none absolute inset-x-0 top-0 h-[720px] overflow-hidden" aria-hidden="true">
-    <div class="hero-beam absolute -top-48 left-1/2 h-[600px] w-[820px] -translate-x-1/2 rounded-full bg-[radial-gradient(circle_at_center,rgba(232,169,98,0.14)_0%,rgba(107,181,255,0.06)_45%,transparent_72%)] blur-3xl"></div>
+  <div class="grain pointer-events-none absolute inset-x-0 top-0 h-[720px] overflow-hidden" aria-hidden="true">
+    <div class="hero-beam absolute -top-48 left-1/2 h-[600px] w-[820px] -translate-x-1/2 rounded-full bg-[radial-gradient(circle_at_center,rgba(232,169,98,0.2)_0%,rgba(232,169,98,0.05)_45%,transparent_72%)] blur-3xl"></div>
   </div>
 
   <!-- Hero -->
   <section class="relative">
     <div class="mx-auto max-w-4xl text-center">
-      <h1 class="text-balance text-5xl leading-[1.02] font-medium tracking-[-0.045em] text-white sm:text-7xl">
+      <a href="#early-access" class="glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] font-semibold text-amber-ink transition-transform hover:-translate-y-px">
+        <span class="size-1.5 rounded-full bg-amber" aria-hidden="true"></span>
+        Memtwig Cloud · Early access
+      </a>
+      <h1 class="mt-7 text-balance text-5xl leading-[1.02] font-semibold tracking-[-0.045em] text-ink sm:text-7xl">
         The second brain you never have to think about.
       </h1>
-      <p class="mx-auto mt-6 max-w-xl text-lg leading-relaxed text-zinc-400 sm:mt-7 sm:text-xl">
+      <p class="mx-auto mt-6 max-w-xl text-lg leading-relaxed text-ink-2 sm:mt-7 sm:text-xl">
         Talk to Claude or ChatGPT like you always do. Memtwig remembers everything, like a colleague who never forgets.
       </p>
       <div class="mt-8 flex flex-wrap items-center justify-center gap-3 sm:mt-10">
-        <a href="#early-access" class={cn(buttonVariants({ variant: "default", size: "lg" }))}>Join early access</a>
-        <a href="#pricing" class={cn(buttonVariants({ variant: "outline", size: "lg" }))}>See pricing</a>
+        <a href="#early-access" class={cn(buttonVariants({ variant: "default", size: "lg" }), "h-[52px] px-7")}><span class="size-2 rounded-full bg-amber" aria-hidden="true"></span>Join early access</a>
+        <a href="#pricing" class={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-[52px] px-7")}>See pricing</a>
       </div>
     </div>
 
     <div class="relative mx-auto mt-12 max-w-5xl sm:mt-16">
-      <div class="pointer-events-none absolute inset-x-[10%] inset-y-[15%] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(232,169,98,0.12),rgba(107,181,255,0.05)_45%,transparent_70%)] blur-3xl" aria-hidden="true"></div>
-      <CloudGraph client:load />
+      <div class="render-glow pointer-events-none absolute inset-x-[6%] inset-y-[10%] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(232,169,98,0.24),transparent_70%)] blur-3xl" aria-hidden="true"></div>
+      <div class="relative rounded-[32px] border border-white bg-white/55 p-1 shadow-[0_30px_80px_-30px_rgba(27,38,54,0.28),0_2px_6px_rgba(27,38,54,0.04)] backdrop-blur-sm sm:p-1">
+        <CloudGraph client:load />
+      </div>
     </div>
   </section>
 
   <!-- Instant recall, any chat -->
   <section class="mt-28 sm:mt-40">
     <div class="mx-auto max-w-3xl text-center">
-      <h2 class="text-balance text-4xl font-medium tracking-[-0.04em] text-white sm:text-6xl">
+      <h2 class="text-balance text-4xl font-semibold tracking-[-0.04em] text-ink sm:text-6xl">
         Ask from any chat. It already knows.
       </h2>
-      <p class="mx-auto mt-5 max-w-xl text-lg leading-relaxed text-zinc-400">
+      <p class="mx-auto mt-5 max-w-xl text-lg leading-relaxed text-ink-2">
         Tell ChatGPT on your phone, ask Claude at your desk. The answer comes back instantly.
       </p>
     </div>
 
-    <div class="relative mx-auto mt-8 max-w-6xl sm:mt-10">
-      <div class="render-glow pointer-events-none absolute inset-x-[20%] top-[20%] bottom-[25%] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(232,169,98,0.18),rgba(107,181,255,0.06)_45%,transparent_70%)] blur-3xl" aria-hidden="true"></div>
-      <img
-        src="/illustrations/cloud-hero.webp"
-        alt=""
-        width="1056"
-        height="760"
-        loading="lazy"
-        decoding="async"
-        class="render render-wide relative mx-auto block h-auto w-full max-w-3xl"
-      />
+    <div class="relative mx-auto mt-6 max-w-6xl sm:mt-8">
+      <div class="render-glow pointer-events-none absolute inset-x-[18%] top-[12%] bottom-[18%] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(232,169,98,0.26),rgba(232,169,98,0.08)_45%,transparent_72%)] blur-3xl" aria-hidden="true"></div>
+      <div class="relative mx-auto max-w-[52rem]">
+        <img
+          src="/illustrations/cloud-hero.webp"
+          alt=""
+          width="1055"
+          height="788"
+          loading="lazy"
+          decoding="async"
+          class="render-float cloud-feather block h-auto w-full"
+        />
+      </div>
 
-      <div class="relative -mt-20 grid gap-3 sm:-mt-28 sm:grid-cols-2 lg:static lg:mt-0 lg:block" role="img" aria-label="Example: a note saved in ChatGPT and recalled in Claude">
-        <figure class="cloud-chat lg:absolute lg:top-[16%] lg:left-0 lg:w-80">
+      <div class="relative -mt-14 grid gap-3 sm:-mt-24 sm:grid-cols-2 sm:gap-4 sm:px-6 lg:static lg:mt-0 lg:block lg:px-0" role="img" aria-label="Example: a note saved in ChatGPT and recalled in Claude">
+        <figure class="cloud-chat glass mr-6 sm:mr-0 lg:absolute lg:top-[13%] lg:left-0 lg:w-[19.5rem] xl:left-4">
           <figcaption class="cloud-chat-head">
-            <span>ChatGPT on phone</span>
+            <span class="cloud-app"><span class="cloud-app-mark" style="--a:#5E8B6F">G</span>ChatGPT<span class="cloud-device">· phone</span></span>
             <span class="tabular-nums">08:12</span>
           </figcaption>
           <p class="cloud-bubble-user">Remember that we moved the Q2 launch to May 14.</p>
-          <p class="cloud-bubble-saved"><span class="cloud-dot"></span>Remembered</p>
+          <p class="cloud-status"><span class="cloud-dot"></span>Remembered<span class="cloud-source">q2-launch.md</span></p>
         </figure>
-        <figure class="cloud-chat lg:absolute lg:right-0 lg:bottom-[14%] lg:w-80">
+        <figure class="cloud-chat glass ml-6 sm:ml-0 sm:translate-y-8 lg:absolute lg:right-0 lg:bottom-[10%] lg:w-[19.5rem] lg:translate-y-0 xl:right-4">
           <figcaption class="cloud-chat-head">
-            <span>Claude on laptop</span>
+            <span class="cloud-app"><span class="cloud-app-mark" style="--a:#C8644B">C</span>Claude<span class="cloud-device">· laptop</span></span>
             <span class="tabular-nums">10:40</span>
           </figcaption>
           <p class="cloud-bubble-user">When is the Q2 launch?</p>
-          <p class="text-sm leading-relaxed text-zinc-200">May 14. Sara owns it.</p>
+          <p class="cloud-bubble-ai">May 14. Sara owns it.</p>
+          <p class="cloud-status cloud-status-sage"><span class="cloud-dot cloud-dot-sage"></span>From memory<span class="cloud-source">saved 08:12 on phone</span></p>
         </figure>
       </div>
     </div>
   </section>
 
   <!-- Tidies itself -->
-  <section class="mt-28 grid items-center gap-10 sm:mt-40 lg:grid-cols-12 lg:gap-12">
+  <section class="mt-20 grid items-center gap-6 sm:mt-28 sm:gap-10 lg:grid-cols-12 lg:gap-12">
     <div class="lg:col-span-5">
-      <h2 class="text-balance text-4xl font-medium tracking-[-0.04em] text-white sm:text-6xl">
+      <h2 class="text-balance text-4xl font-semibold tracking-[-0.04em] text-ink sm:text-6xl">
         It tidies up while you sleep.
       </h2>
-      <p class="mt-5 max-w-md text-lg leading-relaxed text-zinc-400">
+      <p class="mt-5 max-w-md text-lg leading-relaxed text-ink-2">
         You never file or tag anything again.
       </p>
     </div>
 
-    <div class="lg:col-span-7">
-      <div class="surface overflow-hidden rounded-[28px]" role="img" aria-label="Example of a morning recap">
-        <div class="flex items-center justify-between gap-3 border-b border-white/[0.06] px-6 py-5 sm:px-8">
-          <p class="text-lg font-medium text-white">This morning</p>
-          <span class="cloud-fake-btn">Undo</span>
+    <div class="relative lg:col-span-7">
+      <div class="render-glow pointer-events-none absolute inset-x-[8%] top-[4%] bottom-[22%] rounded-full bg-[radial-gradient(ellipse_at_60%_40%,rgba(232,169,98,0.26),rgba(232,169,98,0.07)_48%,transparent_72%)] blur-3xl" aria-hidden="true"></div>
+      <div class="relative ml-auto w-full sm:w-[88%] lg:w-[92%]">
+        <img
+          src="/illustrations/cloud-curator.webp"
+          alt=""
+          width="1055"
+          height="791"
+          loading="lazy"
+          decoding="async"
+          class="render-float cloud-feather block h-auto w-full"
+        />
+      </div>
+
+      <div class="cloud-recap glass relative -mt-16 overflow-hidden rounded-[24px] sm:-mt-[26%] sm:w-[78%] lg:-mt-[24%] lg:w-[72%]" role="img" aria-label="Example of a morning recap">
+        <div class="flex items-center justify-between gap-3 border-b border-ink/[0.06] px-5 py-4 sm:px-6">
+          <div class="min-w-0">
+            <p class="text-base font-semibold text-ink sm:text-lg">This morning</p>
+            <p class="mt-0.5 text-xs font-medium text-ink-3 tabular-nums">Tidied at 03:40 · 3 changes</p>
+          </div>
+          <span class="cloud-fake-btn"><svg viewBox="0 0 16 16" class="size-3.5" fill="none" aria-hidden="true"><path d="M5.5 4 2.5 7l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path><path d="M3 7h6.5a3.5 3.5 0 0 1 0 7H8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path></svg>Undo</span>
         </div>
-        <ul class="divide-y divide-white/[0.06]">
+        <ul class="divide-y divide-ink/[0.06]">
           {
-            recap.map((line) => (
-              <li class="flex items-center gap-3 px-6 py-5 text-base text-zinc-200 sm:px-8">
-                <span class="cloud-dot" />
-                <span class="min-w-0">{line}</span>
+            recap.map((item) => (
+              <li class="flex items-center gap-3 px-5 py-3.5 text-[15px] text-ink sm:px-6 sm:py-4">
+                <span class="cloud-tag">{item.tag}</span>
+                <span class="min-w-0 leading-snug">{item.text}</span>
               </li>
             ))
           }
@@ -173,27 +198,27 @@ const faqLd = {
 
   <!-- Pricing -->
   <section id="pricing" class="mt-28 scroll-mt-24 sm:mt-40">
-    <h2 class="text-4xl font-medium tracking-[-0.04em] text-white sm:text-6xl">Pricing</h2>
+    <h2 class="text-4xl font-semibold tracking-[-0.04em] text-ink sm:text-6xl">Pricing</h2>
 
-    <div class="mt-10 rounded-[28px] bg-[#e8a962] p-7 text-[#1b2636] sm:p-10">
+    <div class="mt-10 rounded-[28px] border border-white/60 bg-amber p-7 text-ink shadow-[0_30px_60px_-30px_rgba(212,145,68,0.55)] sm:p-10">
       <div class="grid gap-10 lg:grid-cols-12 lg:items-end">
         <div class="lg:col-span-6">
           <div class="flex flex-wrap items-center gap-3">
             <h3 class="text-2xl font-medium">Personal</h3>
-            <span class="rounded-full bg-black/10 px-3 py-1 text-sm font-medium text-[#1b2636]/80">Early access</span>
+            <span class="rounded-full bg-white/55 px-3 py-1 text-sm font-semibold text-ink/80">Early access</span>
           </div>
           <div class="mt-6 flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <span class="text-7xl font-normal tracking-[-0.045em] tabular-nums">$9</span>
-            <span class="text-lg text-[#1b2636]/75">/mo billed yearly</span>
+            <span class="text-lg text-ink/75">/mo billed yearly</span>
           </div>
-          <p class="mt-2 text-base text-[#1b2636]/80">or $12/mo billed monthly. 14-day free trial, no card required.</p>
+          <p class="mt-2 text-base text-ink/80">or $12/mo billed monthly. 14-day free trial, no card required.</p>
           <a href="#early-access" class={cn(buttonVariants({ variant: "dark", size: "lg" }), "mt-8 w-full sm:w-auto")}>Join early access</a>
         </div>
-        <ul class="grid gap-4 text-lg text-[#1b2636]/90 sm:grid-cols-2 lg:col-span-6 lg:grid-cols-1">
+        <ul class="grid gap-4 text-lg text-ink/90 sm:grid-cols-2 lg:col-span-6 lg:grid-cols-1">
           {
             personal.map((item) => (
               <li class="flex items-center gap-3">
-                <span class="size-1.5 shrink-0 rounded-full bg-[#1b2636]" />
+                <span class="size-1.5 shrink-0 rounded-full bg-ink" />
                 <span>{item}</span>
               </li>
             ))
@@ -202,27 +227,27 @@ const faqLd = {
       </div>
     </div>
 
-    <div class="mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-[24px] border border-white/[0.08] px-7 py-5 sm:px-10">
-      <p class="text-base text-zinc-300">
-        <span class="font-medium text-white">Open Source</span>
+    <div class="surface mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-[24px] px-7 py-5 sm:px-10">
+      <p class="text-base text-ink-2">
+        <span class="font-medium text-ink">Open Source</span>
         <span class="ml-2 tabular-nums">$0 forever</span>
-        <span class="ml-2 hidden text-zinc-500 sm:inline">on your own computer</span>
+        <span class="ml-2 hidden text-ink-3 sm:inline">on your own computer</span>
       </p>
-      <a href="/" class="text-sm font-medium text-zinc-300 transition-colors hover:text-white">Memtwig for developers →</a>
+      <a href="/" class="text-sm font-medium text-ink-2 transition-colors hover:text-ink">Memtwig for developers →</a>
     </div>
   </section>
 
   <!-- Early access -->
   <section id="early-access" class="mt-28 scroll-mt-24 sm:mt-40">
     <div class="surface relative overflow-hidden rounded-[32px] p-7 sm:p-12 lg:p-16">
-      <div class="pointer-events-none absolute -top-40 -right-32 size-[520px] rounded-full bg-[radial-gradient(circle_at_center,rgba(232,169,98,0.16),transparent_65%)] blur-2xl" aria-hidden="true"></div>
+      <div class="pointer-events-none absolute -top-40 -right-32 size-[520px] rounded-full bg-[radial-gradient(circle_at_center,rgba(232,169,98,0.2),transparent_65%)] blur-2xl" aria-hidden="true"></div>
 
       <div class="relative grid gap-12 lg:grid-cols-12 lg:gap-16">
         <div class="lg:col-span-6">
-          <h2 class="text-balance text-4xl font-medium tracking-[-0.04em] text-white sm:text-6xl">Get in early.</h2>
+          <h2 class="text-balance text-4xl font-semibold tracking-[-0.04em] text-ink sm:text-6xl">Get in early.</h2>
           <div class="mt-8 flex items-baseline gap-4">
-            <span class="text-7xl font-normal tracking-[-0.05em] text-[#e8a962] tabular-nums sm:text-8xl">40</span>
-            <span class="max-w-40 text-lg leading-snug text-zinc-300 sm:max-w-none">spots in the private beta</span>
+            <span class="text-7xl font-semibold tracking-[-0.05em] text-amber-deep tabular-nums sm:text-8xl">40</span>
+            <span class="max-w-40 text-lg leading-snug text-ink-2 sm:max-w-none">spots in the private beta</span>
           </div>
         </div>
 
@@ -233,8 +258,8 @@ const faqLd = {
                 <li class="flex gap-4">
                   <span class="cloud-dot mt-2.5" />
                   <div>
-                    <p class="text-lg font-medium text-white">{p.title}</p>
-                    <p class="mt-1 text-base leading-relaxed text-zinc-400">{p.text}</p>
+                    <p class="text-lg font-medium text-ink">{p.title}</p>
+                    <p class="mt-1 text-base leading-relaxed text-ink-2">{p.text}</p>
                   </div>
                 </li>
               ))
@@ -250,19 +275,19 @@ const faqLd = {
   </section>
 
   <!-- Questions -->
-  <section class="mt-24 grid gap-10 border-t border-white/[0.08] pt-16 lg:grid-cols-12">
+  <section class="mt-24 grid gap-10 border-t border-ink/[0.08] pt-16 lg:grid-cols-12">
     <div class="lg:col-span-4">
-      <h2 class="text-4xl font-medium tracking-[-0.035em] text-white sm:text-5xl">Questions</h2>
+      <h2 class="text-4xl font-semibold tracking-[-0.035em] text-ink sm:text-5xl">Questions</h2>
     </div>
-    <div class="divide-y divide-white/[0.08] lg:col-span-8">
+    <div class="divide-y divide-ink/[0.08] lg:col-span-8">
       {
         faqs.map((item) => (
           <details class="group py-5 first:pt-0">
-            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-base font-medium text-white sm:text-lg [&::-webkit-details-marker]:hidden">
+            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-base font-medium text-ink sm:text-lg [&::-webkit-details-marker]:hidden">
               <span>{item.q}</span>
-              <span class="shrink-0 text-xl font-normal text-zinc-400 transition-transform duration-150 group-open:rotate-45">+</span>
+              <span class="shrink-0 text-xl font-normal text-ink-2 transition-transform duration-150 group-open:rotate-45">+</span>
             </summary>
-            <p class="mt-3 max-w-2xl text-sm leading-relaxed text-zinc-400 sm:text-base">{item.a}</p>
+            <p class="mt-3 max-w-2xl text-sm leading-relaxed text-ink-2 sm:text-base">{item.a}</p>
           </details>
         ))
       }
@@ -271,22 +296,118 @@ const faqLd = {
 </ArticleLayout>
 
 <style>
+  /* 3D renders that float straight on the paper canvas: feathered edges, no frame. */
+  .cloud-feather {
+    -webkit-mask-image: radial-gradient(closest-side, #000 58%, rgba(0, 0, 0, 0.55) 78%, transparent 100%);
+    mask-image: radial-gradient(closest-side, #000 58%, rgba(0, 0, 0, 0.55) 78%, transparent 100%);
+  }
   .cloud-chat {
-    border-radius: 1.25rem;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    background: rgba(24, 24, 27, 0.82);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    padding: 1rem 1.125rem 1.125rem;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 24px 60px -30px rgba(0, 0, 0, 0.9);
+    border-radius: 1.375rem;
+    padding: 0.875rem 1rem 1rem;
+    background: rgba(255, 255, 255, 0.78);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.95),
+      0 1px 2px rgba(27, 38, 54, 0.04),
+      0 24px 48px -20px rgba(27, 38, 54, 0.22),
+      0 10px 24px -14px rgba(143, 82, 18, 0.2);
   }
   .cloud-chat-head {
     display: flex;
+    align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    font-size: 0.8125rem;
-    color: #8b8b96;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: #6b7788;
     margin-bottom: 0.75rem;
+    padding-bottom: 0.625rem;
+    border-bottom: 1px solid rgba(27, 38, 54, 0.06);
+  }
+  .cloud-app {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: #1b2636;
+  }
+  .cloud-app-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.375rem;
+    height: 1.375rem;
+    border-radius: 0.5rem;
+    background: var(--a);
+    color: #fff;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 6px -2px var(--a);
+  }
+  .cloud-device {
+    margin-left: -0.25rem;
+    font-weight: 500;
+    color: #6b7788;
+  }
+  .cloud-bubble-ai {
+    width: fit-content;
+    max-width: 92%;
+    margin-bottom: 0.75rem;
+    border-radius: 1rem 1rem 1rem 0.375rem;
+    background: #f6f3ec;
+    border: 1px solid rgba(27, 38, 54, 0.05);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    line-height: 1.45;
+    color: #1b2636;
+  }
+  .cloud-status {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: #8f5212;
+  }
+  .cloud-status-sage {
+    color: #386347;
+  }
+  .cloud-source {
+    margin-left: auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border-radius: 9999px;
+    background: rgba(27, 38, 54, 0.05);
+    padding: 0.125rem 0.5rem;
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    color: #4b5869;
+  }
+  :global(.cloud-dot-sage) {
+    background: #5e8b6f !important;
+    box-shadow: 0 0 0 3px rgba(94, 139, 111, 0.2) !important;
+  }
+  .cloud-recap {
+    background: rgba(255, 255, 255, 0.74);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.95),
+      0 1px 2px rgba(27, 38, 54, 0.04),
+      0 30px 60px -28px rgba(27, 38, 54, 0.28),
+      0 12px 28px -16px rgba(143, 82, 18, 0.22);
+  }
+  .cloud-tag {
+    flex-shrink: 0;
+    width: 4.75rem;
+    border-radius: 9999px;
+    background: rgba(232, 169, 98, 0.16);
+    padding: 0.1875rem 0;
+    text-align: center;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #8f5212;
   }
   .cloud-bubble-user {
     width: fit-content;
@@ -294,18 +415,19 @@ const faqLd = {
     margin-left: auto;
     margin-bottom: 0.625rem;
     border-radius: 1rem 1rem 0.375rem 1rem;
-    background: #2a2a30;
+    background: #1b2636;
     padding: 0.5rem 0.75rem;
     font-size: 0.875rem;
     line-height: 1.45;
-    color: #f5f5f7;
+    color: #f6f3ec;
   }
   .cloud-bubble-saved {
     display: flex;
     align-items: center;
     gap: 0.5rem;
     font-size: 0.875rem;
-    color: #f0be82;
+    font-weight: 600;
+    color: #8f5212;
   }
   :global(.cloud-dot) {
     display: inline-block;
@@ -314,18 +436,21 @@ const faqLd = {
     flex-shrink: 0;
     border-radius: 9999px;
     background: #e8a962;
-    box-shadow: 0 0 10px rgba(232, 169, 98, 0.6);
+    box-shadow: 0 0 0 3px rgba(232, 169, 98, 0.2);
   }
   .cloud-fake-btn {
     display: inline-flex;
+    flex-shrink: 0;
     align-items: center;
+    gap: 0.375rem;
     height: 2rem;
     border-radius: 9999px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(27, 38, 54, 0.1);
+    background: #ffffff;
     padding: 0 0.875rem;
     font-size: 0.8125rem;
-    font-weight: 500;
-    color: #e4e4e7;
+    font-weight: 600;
+    color: #1b2636;
+    box-shadow: 0 1px 2px rgba(27, 38, 54, 0.05);
   }
 </style>

@@ -21,7 +21,7 @@ const installCards: CardSpec[] = [
     badge: "HOOKS + MCP",
     title: "Claude Code",
     body: "Native UserPromptSubmit & SessionStart hooks wired with one command.",
-    bg: "#d5a8f8",
+    bg: "#dcd7ef",
     span: "md:col-span-2 min-h-[240px]",
     links: [{ label: "Setup guide →", href: "/integrations/claude-code" }],
   },
@@ -42,7 +42,7 @@ const installCards: CardSpec[] = [
     badge: "WORKTREE SAFE",
     title: "Hermes & T3 Code",
     body: "One SOUL.md identity and Git-remote vault routing across providers.",
-    bg: "#ebb85e",
+    bg: "#f3d6ad",
     span: "md:col-span-2 min-h-[240px]",
     links: [
       { label: "Hermes →", href: "/integrations/hermes" },
@@ -54,7 +54,7 @@ const installCards: CardSpec[] = [
     badge: "HTTP RBAC",
     title: "Grok Bot & OpenBot",
     body: "Scoped Bearer tokens, path globs, and append-only audit logs for always-on bots.",
-    bg: "#6bb5ff",
+    bg: "#cddfd1",
     span: "md:col-span-3 min-h-[230px]",
     links: [
       { label: "Grok Bot →", href: "/integrations/grok-bot" },
@@ -66,7 +66,7 @@ const installCards: CardSpec[] = [
     badge: "v2.0.2",
     title: "macOS, Linux & Windows",
     body: "Zero runtime dependencies, Antigravity PreInvocation hooks, embedded Studio UI & TUI.",
-    bg: "#f09a7a",
+    bg: "#f2d2c4",
     span: "md:col-span-3 min-h-[230px]",
     badgeClass: "tabular-nums",
     links: [
@@ -77,7 +77,7 @@ const installCards: CardSpec[] = [
 ];
 
 function CardIcon({ id }: { id: string }) {
-  const cls = "text-[#1b2636]/80 transition-transform duration-200 group-hover:scale-110 group-hover:-rotate-3";
+  const cls = "text-ink/80 transition-transform duration-200 group-hover:scale-110 group-hover:-rotate-3";
   if (id === "claude") return <Terminal size={30} weight="regular" className={cls} aria-hidden="true" />;
   if (id === "cursor-codex") return <Code size={30} weight="regular" className={cls} aria-hidden="true" />;
   if (id === "hermes-t3") return <GitFork size={30} weight="regular" className={cls} aria-hidden="true" />;
@@ -101,22 +101,22 @@ export function InstallGrid() {
               ease: [0.22, 1, 0.36, 1],
             }}
             whileHover={{ y: -5 }}
-            className={`group flex flex-col justify-between rounded-[26px] p-7 text-[#1b2636] sm:p-8 ${card.span}`}
+            className={`group flex flex-col justify-between rounded-[24px] border border-white/60 p-7 text-ink shadow-[0_12px_32px_rgba(27,38,54,0.05)] sm:p-8 ${card.span}`}
             style={{ backgroundColor: card.bg }}
           >
             <div className="flex items-start justify-between gap-2">
               <CardIcon id={card.id} />
               <span
-                className={`rounded-full bg-black/10 px-3 py-1 text-xs font-medium text-[#1b2636]/80 ${card.badgeClass ?? ""}`}
+                className={`rounded-full bg-white/55 px-3 py-1 text-xs font-semibold text-ink/80 ${card.badgeClass ?? ""}`}
               >
                 {card.badge}
               </span>
             </div>
             <div className="mt-8">
-              <h3 className="text-2xl font-medium tracking-[-0.025em] text-[#1b2636]">
+              <h3 className="text-2xl font-medium tracking-[-0.025em] text-ink">
                 {card.title}
               </h3>
-              <p className="mt-2 max-w-md text-sm leading-relaxed text-[#1b2636]/80">
+              <p className="mt-2 max-w-md text-sm leading-relaxed text-ink/80">
                 {card.body}
               </p>
               <div className="mt-5 flex flex-wrap gap-5 text-sm font-medium">

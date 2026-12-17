@@ -42,7 +42,7 @@ export function MobileNav({ currentPath = "/" }: { currentPath?: string }) {
             variant="outline"
             size="icon"
             aria-label={open ? "Close navigation" : "Open navigation"}
-            className="bg-[#1d1d20]/90 backdrop-blur-md"
+            className="glass size-10 bg-white/75 text-ink hover:bg-white"
           >
             <AnimatePresence mode="wait">
               {open ? (
@@ -82,7 +82,7 @@ export function MobileNav({ currentPath = "/" }: { currentPath?: string }) {
             initial={{ opacity: 0, y: -10, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            className="rounded-[24px] border border-white/12 bg-[#1a1a1d]/95 p-3 shadow-[0_24px_70px_rgba(0,0,0,0.75)] backdrop-blur-2xl"
+            className="glass rounded-[24px] bg-white/90 p-3 shadow-[0_24px_60px_-12px_rgba(27,38,54,0.22)]"
           >
             <nav aria-label="Mobile navigation" className="grid grid-cols-2 gap-1">
               {navLinks.map((item) => (
@@ -95,8 +95,8 @@ export function MobileNav({ currentPath = "/" }: { currentPath?: string }) {
                   className={cn(
                     "rounded-2xl px-3.5 py-2.5 text-sm font-medium transition-colors",
                     isActive(item.match)
-                      ? "bg-white/10 text-white"
-                      : "text-zinc-300 hover:bg-white/[0.07] hover:text-white",
+                      ? "bg-ink/[0.06] text-ink"
+                      : "text-ink-2 hover:bg-ink/[0.05] hover:text-ink",
                   )}
                 >
                   {item.label}
@@ -104,7 +104,7 @@ export function MobileNav({ currentPath = "/" }: { currentPath?: string }) {
               ))}
             </nav>
 
-            <div className="mt-2 grid grid-cols-2 gap-2 border-t border-white/[0.08] pt-3">
+            <div className="mt-2 grid grid-cols-2 gap-2 border-t border-ink/[0.08] pt-3">
               <a
                 href={repoUrl}
                 target="_blank"
@@ -117,7 +117,7 @@ export function MobileNav({ currentPath = "/" }: { currentPath?: string }) {
               <a
                 href={currentPath === "/" ? "#install" : "/#install"}
                 onClick={() => setOpen(false)}
-                className={cn(buttonVariants({ variant: "default", size: "default" }), "w-full")}
+                className={cn(buttonVariants({ variant: "amber", size: "default" }), "w-full")}
               >
                 Install
               </a>

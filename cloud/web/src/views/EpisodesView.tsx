@@ -31,7 +31,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 
 const FIELD =
-  "hairline-field h-9 rounded-md border-0 bg-black/[0.03] text-[0.875rem] shadow-none placeholder:text-faint focus-visible:bg-background dark:bg-white/[0.035] dark:focus-visible:bg-white/[0.06]";
+  "hairline-field h-9 rounded-lg border-0 bg-surface text-[0.875rem] shadow-none placeholder:text-faint focus-visible:bg-background dark:bg-white/[0.035] dark:focus-visible:bg-white/[0.06]";
 
 /** Everything the timeline is keyed by. A new object means a new tiling. */
 type TimelineCtx = { scope: string; budget: number };
@@ -56,7 +56,7 @@ function PendingPanel({
   const inputs = block.inputs ?? [];
 
   return (
-    <div className="glass flex flex-col gap-3 rounded-xl px-4 py-4">
+    <div className="glass flex flex-col gap-3 rounded-[20px] px-4 py-4">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[0.8125rem]">
         <span className="flex flex-wrap items-baseline gap-x-2">
           <span className="text-foreground tabular-nums">
@@ -507,7 +507,7 @@ export function EpisodesView() {
         <div
           role="group"
           aria-label="Timeline budget"
-          className="inline-flex rounded-md border border-border p-0.5"
+          className="inline-flex rounded-lg border border-border bg-surface p-0.5"
         >
           {EPISODE_BUDGETS.map((b) => (
             <Button
@@ -520,7 +520,7 @@ export function EpisodesView() {
                 if (b !== budget) applyCtx({ ...ctx, budget: b });
               }}
               className={cn(
-                "h-7 rounded-[5px] px-2.5 text-xs tabular-nums text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover",
+                "h-7 rounded-md px-2.5 text-xs tabular-nums text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover",
                 budget === b && "bg-accent text-foreground",
               )}
             >
@@ -599,7 +599,7 @@ export function EpisodesView() {
           </div>
         )}
         {rows.length > 0 && (
-          <ol className="glass flex flex-col divide-y divide-border overflow-hidden rounded-xl">
+          <ol className="glass flex flex-col divide-y divide-border overflow-hidden rounded-[20px]">
             {rows.map(({ span, depth }) => {
               const key = spanKey(span);
               return (

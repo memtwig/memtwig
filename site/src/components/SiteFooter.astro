@@ -4,21 +4,21 @@ const releasesUrl = "https://github.com/memtwig/memtwig/releases";
 const docsUrl = "https://github.com/memtwig/memtwig/tree/main/docs";
 ---
 
-<footer class="border-t border-white/[0.08] bg-[#111112] pt-20 pb-12">
+<footer class="border-t border-ink/[0.08] bg-sand pt-20 pb-12">
   <div class="mx-auto max-w-6xl px-5 sm:px-8">
     <div class="grid gap-12 lg:grid-cols-12">
       <div class="lg:col-span-5">
-        <a href="/" class="inline-flex items-center gap-2.5 text-base font-semibold tracking-tight text-white">
+        <a href="/" class="inline-flex items-center gap-2.5 text-base font-semibold tracking-tight text-ink">
           <img src="/favicon.svg" alt="" width="24" height="24" class="rounded-lg" />
           <span>memtwig</span>
         </a>
-        <p class="mt-6 max-w-md text-2xl font-normal leading-[1.28] tracking-[-0.025em] text-zinc-100 sm:text-[1.7rem]">
-          Git-native Markdown memory on your own machine. Isolated per client, shared across every AI agent you run.
+        <p class="mt-6 max-w-md text-2xl font-normal leading-[1.28] tracking-[-0.025em] text-ink sm:text-[1.7rem]">
+          Your personal memory in plain Markdown. Shared across Claude, ChatGPT, Gemini and Cursor, on your own machine or in Memtwig Cloud.
         </p>
         <div class="mt-6">
           <a
             href="/#install"
-            class="inline-flex items-center gap-1.5 text-sm font-medium text-[#e8a962] transition-colors hover:text-[#f0be82]"
+            class="inline-flex items-center gap-1.5 text-sm font-medium text-amber-ink transition-colors hover:text-ink"
           >
             Install memtwig →
           </a>
@@ -27,48 +27,48 @@ const docsUrl = "https://github.com/memtwig/memtwig/tree/main/docs";
 
       <div class="grid grid-cols-2 gap-8 text-sm sm:grid-cols-3 lg:col-span-7">
         <div>
-          <h3 class="text-sm font-medium text-white">Product</h3>
-          <ul class="mt-4 space-y-2.5 text-zinc-400">
-            <li><a href="/#studio" class="transition-colors hover:text-white">Studio UI</a></li>
-            <li><a href="/#features" class="transition-colors hover:text-white">How it works</a></li>
-            <li><a href="/cloud" class="transition-colors hover:text-white">Memtwig Cloud</a></li>
-            <li><a href="/#install" class="transition-colors hover:text-white">Quickstart</a></li>
-            <li><a href={releasesUrl} target="_blank" rel="noreferrer" class="transition-colors hover:text-white">Releases</a></li>
+          <h3 class="text-sm font-medium text-ink">Product</h3>
+          <ul class="mt-4 space-y-2.5 text-ink-2">
+            <li><a href="/#studio" class="transition-colors hover:text-ink">Studio UI</a></li>
+            <li><a href="/#features" class="transition-colors hover:text-ink">How it works</a></li>
+            <li><a href="/cloud" class="transition-colors hover:text-ink">Memtwig Cloud</a></li>
+            <li><a href="/#install" class="transition-colors hover:text-ink">Quickstart</a></li>
+            <li><a href={releasesUrl} target="_blank" rel="noreferrer" class="transition-colors hover:text-ink">Releases</a></li>
           </ul>
         </div>
 
         <div>
-          <h3 class="text-sm font-medium text-white">Integrations</h3>
-          <ul class="mt-4 space-y-2.5 text-zinc-400">
-            <li><a href="/integrations" class="transition-colors hover:text-white">All integrations</a></li>
-            <li><a href="/integrations/claude-code" class="transition-colors hover:text-white">Claude Code</a></li>
-            <li><a href="/integrations/cursor" class="transition-colors hover:text-white">Cursor</a></li>
-            <li><a href="/integrations/codex" class="transition-colors hover:text-white">OpenAI Codex</a></li>
-            <li><a href="/integrations/hermes" class="transition-colors hover:text-white">Hermes Agent</a></li>
-            <li><a href="/integrations/grok-bot" class="transition-colors hover:text-white">Grok Bot</a></li>
-            <li><a href="/integrations/openbot" class="transition-colors hover:text-white">OpenBot</a></li>
-            <li><a href="/integrations/t3-code" class="transition-colors hover:text-white">T3 Code</a></li>
-            <li><a href="/integrations/antigravity" class="transition-colors hover:text-white">Antigravity</a></li>
+          <h3 class="text-sm font-medium text-ink">Integrations</h3>
+          <ul class="mt-4 space-y-2.5 text-ink-2">
+            <li><a href="/integrations" class="transition-colors hover:text-ink">All integrations</a></li>
+            <li><a href="/integrations/claude-code" class="transition-colors hover:text-ink">Claude Code</a></li>
+            <li><a href="/integrations/cursor" class="transition-colors hover:text-ink">Cursor</a></li>
+            <li><a href="/integrations/codex" class="transition-colors hover:text-ink">OpenAI Codex</a></li>
+            <li><a href="/integrations/hermes" class="transition-colors hover:text-ink">Hermes Agent</a></li>
+            <li><a href="/integrations/grok-bot" class="transition-colors hover:text-ink">Grok Bot</a></li>
+            <li><a href="/integrations/openbot" class="transition-colors hover:text-ink">OpenBot</a></li>
+            <li><a href="/integrations/t3-code" class="transition-colors hover:text-ink">T3 Code</a></li>
+            <li><a href="/integrations/antigravity" class="transition-colors hover:text-ink">Antigravity</a></li>
           </ul>
         </div>
 
         <div>
-          <h3 class="text-sm font-medium text-white">Compare &amp; Docs</h3>
-          <ul class="mt-4 space-y-2.5 text-zinc-400">
-            <li><a href="/vs/mem0" class="transition-colors hover:text-white">vs Mem0</a></li>
-            <li><a href="/vs/claude-md" class="transition-colors hover:text-white">vs CLAUDE.md</a></li>
-            <li><a href="/mcp-memory" class="transition-colors hover:text-white">MCP Memory Server</a></li>
-            <li><a href={docsUrl} target="_blank" rel="noreferrer" class="transition-colors hover:text-white">Documentation</a></li>
-            <li><a href={repoUrl} target="_blank" rel="noreferrer" class="transition-colors hover:text-white">GitHub</a></li>
-            <li><a href="/llms.txt" class="transition-colors hover:text-white">llms.txt</a></li>
+          <h3 class="text-sm font-medium text-ink">Compare &amp; Docs</h3>
+          <ul class="mt-4 space-y-2.5 text-ink-2">
+            <li><a href="/vs/mem0" class="transition-colors hover:text-ink">vs Mem0</a></li>
+            <li><a href="/vs/claude-md" class="transition-colors hover:text-ink">vs CLAUDE.md</a></li>
+            <li><a href="/mcp-memory" class="transition-colors hover:text-ink">MCP Memory Server</a></li>
+            <li><a href={docsUrl} target="_blank" rel="noreferrer" class="transition-colors hover:text-ink">Documentation</a></li>
+            <li><a href={repoUrl} target="_blank" rel="noreferrer" class="transition-colors hover:text-ink">GitHub</a></li>
+            <li><a href="/llms.txt" class="transition-colors hover:text-ink">llms.txt</a></li>
           </ul>
         </div>
       </div>
     </div>
 
-    <div class="mt-16 flex flex-col items-start justify-between gap-4 border-t border-white/[0.07] pt-8 text-xs text-muted-foreground sm:flex-row sm:items-center">
-      <span>© 2026 <a href="https://vittoriocompagno.com" rel="author" class="transition-colors hover:text-white">Vittorio Compagno</a> · Apache 2.0 · <a href="/privacy" class="transition-colors hover:text-white">Privacy</a></span>
-      <span class="inline-flex items-center gap-2 text-zinc-300">
+    <div class="mt-16 flex flex-col items-start justify-between gap-4 border-t border-ink/[0.07] pt-8 text-xs text-muted-foreground sm:flex-row sm:items-center">
+      <span>© 2026 <a href="https://vittoriocompagno.com" rel="author" class="transition-colors hover:text-ink">Vittorio Compagno</a> · Apache 2.0 · <a href="/privacy" class="transition-colors hover:text-ink">Privacy</a></span>
+      <span class="inline-flex items-center gap-2 text-ink-2">
         <span class="size-2 rounded-full bg-[#e8a962]" aria-hidden="true"></span>
         <span>Single binary for macOS, Linux, and Windows</span>
       </span>

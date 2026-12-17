@@ -81,17 +81,17 @@ export function StudioShowcase({ flat = false }: { flat?: boolean }) {
       <div ref={stageRef} style={{ perspective: "1400px" }}>
         <motion.div
           style={reduceMotion || flat ? undefined : { rotateX, scale, transformOrigin: "50% 25%" }}
-          className="overflow-hidden rounded-[24px] border border-white/12 bg-[#1a1a1d] shadow-[0_32px_100px_rgba(0,0,0,0.72)]"
+          className="overflow-hidden rounded-[24px] border border-ink/[0.08] bg-white shadow-[0_30px_80px_-30px_rgba(27,38,54,0.3)]"
         >
           <Tabs value={active} onValueChange={setActive} className="w-full">
-            <div className="flex flex-col gap-3 border-b border-white/[0.08] bg-[#1f1f23] px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+            <div className="flex flex-col gap-3 border-b border-ink/[0.08] bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
               <div className="flex items-center gap-3">
                 <div className="flex items-center gap-1.5" aria-hidden="true">
                   <span className="size-3 rounded-full bg-[#ff5f57]" />
                   <span className="size-3 rounded-full bg-[#febc2e]" />
                   <span className="size-3 rounded-full bg-[#28c840]" />
                 </div>
-                <span className="hidden text-xs font-medium text-zinc-400 sm:inline tabular-nums">
+                <span className="hidden text-xs font-medium text-ink-2 sm:inline tabular-nums">
                   memtwig ui · localhost:4197
                 </span>
               </div>
@@ -101,13 +101,13 @@ export function StudioShowcase({ flat = false }: { flat?: boolean }) {
                   <TabsTrigger
                     key={view.id}
                     value={view.id}
-                    className="relative z-10 min-w-0 rounded-xl px-1 text-[11px] text-zinc-400 transition-colors data-[state=active]:bg-transparent data-[state=active]:text-[#141415] data-[state=active]:shadow-none sm:rounded-full sm:px-3 sm:text-sm"
+                    className="relative z-10 min-w-0 rounded-xl px-1 text-[11px] text-ink-2 transition-colors data-[state=active]:bg-transparent data-[state=active]:text-ink data-[state=active]:shadow-none sm:rounded-full sm:px-3 sm:text-sm"
                   >
                     {active === view.id && (
                       <motion.span
                         layoutId="studio-tab-pill"
                         transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                        className="absolute inset-0 -z-10 rounded-xl bg-white sm:rounded-full"
+                        className="absolute inset-0 -z-10 rounded-xl bg-white shadow-[0_1px_3px_rgba(27,38,54,0.12)] sm:rounded-full"
                         aria-hidden="true"
                       />
                     )}
@@ -124,7 +124,7 @@ export function StudioShowcase({ flat = false }: { flat?: boolean }) {
                   initial={active === "overview" && !mounted ? false : { opacity: 0, y: 8, filter: "blur(3px)" }}
                   animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
                   transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                  className="bg-[#0e0e11]"
+                  className="bg-sand"
                 >
                   <img
                     src={view.src}

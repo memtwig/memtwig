@@ -44,7 +44,7 @@ export function ZeroShowcase() {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: "some" }}
           transition={{ duration: 0.35 }}
-          className="text-base text-zinc-400 sm:text-lg"
+          className="text-base text-ink-2 sm:text-lg"
         >
           Free and open source
         </motion.p>
@@ -61,12 +61,12 @@ export function ZeroShowcase() {
           >
             <defs>
               <linearGradient id="sculpt-chrome" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#2a2b30" />
+                <stop offset="0%" stopColor="#2b3a50" />
                 <stop offset="28%" stopColor="#9ca3af" />
                 <stop offset="46%" stopColor="#e8f3ff" />
                 <stop offset="56%" stopColor="#9be7b5" />
                 <stop offset="72%" stopColor="#ebb89a" />
-                <stop offset="100%" stopColor="#1c1c20" />
+                <stop offset="100%" stopColor="#1b2636" />
               </linearGradient>
               <linearGradient id="sculpt-rim" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="rgba(255,255,255,0.22)" />
@@ -117,7 +117,7 @@ export function ZeroShowcase() {
           </svg>
         </motion.div>
 
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-x-7 gap-y-2 text-sm text-zinc-300 sm:text-base">
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-x-7 gap-y-2 text-sm text-ink-2 sm:text-base">
           {highlights.map((label, idx) => (
             <motion.span
               key={label}
@@ -127,7 +127,7 @@ export function ZeroShowcase() {
               transition={{ duration: 0.3, delay: idx * 0.08 }}
               className="inline-flex items-center gap-2"
             >
-              <span className="text-[#e8a962]" aria-hidden="true">✓</span>
+              <span className="text-amber-ink" aria-hidden="true">✓</span>
               <span>{label}</span>
             </motion.span>
           ))}

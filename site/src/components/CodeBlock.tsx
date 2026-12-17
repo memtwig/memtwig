@@ -59,8 +59,8 @@ export function CopyButton({ text, label, name }: { text: string; label?: string
         "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border text-xs font-medium transition-[color,background-color,border-color] duration-200 outline-none focus-visible:ring-2 focus-visible:ring-[#e8a962]/60",
         label ? "h-8 px-3.5" : "size-8",
         copied
-          ? "border-[#e8a962]/40 bg-[#e8a962]/12 text-[#f0be82]"
-          : "border-white/[0.09] bg-white/[0.03] text-zinc-400 hover:border-white/20 hover:bg-white/[0.07] hover:text-white",
+          ? "border-amber/50 bg-amber/15 text-amber"
+          : "border-white/[0.12] bg-white/[0.06] text-[#c9cfd8] hover:border-white/25 hover:bg-white/[0.12] hover:text-white",
       )}
     >
       <span className="relative inline-flex size-[15px] items-center justify-center" aria-hidden="true">
@@ -116,27 +116,27 @@ export function CodeBlock({
   return (
     <figure
       className={cn(
-        "min-w-0 overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#111113] shadow-[inset_0_1px_0_rgba(255,255,255,0.04),0_18px_50px_-30px_rgba(0,0,0,0.9)]",
+        "code-dark min-w-0 overflow-hidden rounded-[20px] border border-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_18px_40px_-24px_rgba(27,38,54,0.45)]",
         className,
       )}
     >
-      <figcaption className="flex min-h-12 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#18181b] py-2 pr-2 pl-4 sm:pl-5">
+      <figcaption className="flex min-h-12 items-center justify-between gap-3 border-b border-white/[0.07] bg-[#222e40] py-2 pr-2 pl-4 sm:pl-5">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex shrink-0 items-center gap-1.5" aria-hidden="true">
-            <span className="size-2 rounded-full bg-white/[0.12]" />
-            <span className="size-2 rounded-full bg-white/[0.12]" />
-            <span className="size-2 rounded-full bg-white/[0.12]" />
+            <span className="size-2 rounded-full bg-[#C8644B]/80" />
+            <span className="size-2 rounded-full bg-amber/85" />
+            <span className="size-2 rounded-full bg-[#5E8B6F]/85" />
           </span>
-          {title && <span className="truncate text-sm font-medium text-zinc-200">{title}</span>}
+          {title && <span className="truncate text-sm font-medium text-[#e9e5dc]">{title}</span>}
         </div>
         <div className="flex shrink-0 items-center gap-2.5">
-          {metaNode && <span className="code-surface hidden text-[11px] text-zinc-500 sm:inline">{metaNode}</span>}
+          {metaNode && <span className="code-surface hidden text-[11px] text-[#95a0b0] sm:inline">{metaNode}</span>}
           <CopyButton text={code} label={copyLabel} name={copyName} />
         </div>
       </figcaption>
       <pre
         className={cn(
-          "code-surface m-0 overflow-x-auto px-4 py-4 text-[12.5px] leading-[1.75] text-zinc-200 sm:px-5 sm:text-[13px]",
+          "code-surface m-0 overflow-x-auto px-4 py-4 text-[12.5px] leading-[1.75] text-[#f6f3ec] sm:px-5 sm:text-[13px]",
           wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
           bodyClassName,
         )}

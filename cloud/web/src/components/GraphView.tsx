@@ -555,8 +555,8 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
 
   const segBtn = (on: boolean) =>
     cn(
-      "h-7 rounded-md px-3 text-xs font-normal",
-      on ? "bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:bg-brand-soft dark:text-brand dark:hover:bg-brand-soft" : "text-muted-foreground hover:bg-hover hover:text-foreground",
+      "h-7 rounded-full px-3 text-xs font-medium",
+      on ? "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 hover:text-primary-foreground dark:bg-brand-soft dark:text-brand dark:shadow-none dark:hover:bg-brand-soft" : "text-muted-foreground hover:bg-hover hover:text-foreground",
     );
   const iconBtn = "size-7 rounded-md text-muted-foreground hover:bg-hover hover:text-foreground";
 
@@ -582,7 +582,7 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
         {/* Floating toolbar: right-aligned on phones so it never meets the menu button */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="glass absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-lg p-1 md:right-auto md:left-1/2 md:-translate-x-1/2"
+          className="glass absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-full p-1 md:right-auto md:left-1/2 md:-translate-x-1/2"
         >
           <Button
             type="button"
@@ -640,10 +640,10 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
               <stop offset="100%" style={{ stopColor: "var(--g-disc-out)" }} />
             </radialGradient>
             <radialGradient id={id("sphere")} cx="36%" cy="30%" r="72%">
-              <stop offset="0%" stopColor="#e6fff0" />
-              <stop offset="28%" stopColor="#8ae8ad" />
-              <stop offset="62%" stopColor="#d68c45" />
-              <stop offset="100%" stopColor="#0f5a2e" />
+              <stop offset="0%" style={{ stopColor: "var(--g-sphere-a)" }} />
+              <stop offset="30%" style={{ stopColor: "var(--g-sphere-b)" }} />
+              <stop offset="66%" style={{ stopColor: "var(--g-sphere-c)" }} />
+              <stop offset="100%" style={{ stopColor: "var(--g-sphere-d)" }} />
             </radialGradient>
             <radialGradient id={id("sphere-glow")} cx="50%" cy="50%" r="50%">
               <stop offset="0%" stopColor="#e8a962" stopOpacity="0.55" />
@@ -976,7 +976,7 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
         {mode === "free" && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="glass absolute bottom-3 left-3 z-10 hidden items-center gap-4 rounded-lg px-3 py-2 text-xs text-muted-foreground lg:flex"
+            className="glass absolute bottom-3 left-3 z-10 hidden items-center gap-4 rounded-xl px-3 py-2 text-xs text-muted-foreground lg:flex"
           >
             <span className="inline-flex items-center gap-1.5">
               <svg aria-hidden="true" width="10" height="10"><circle cx="5" cy="5" r="3.5" style={{ fill: "var(--g-node)" }} /></svg>
@@ -1001,7 +1001,7 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
         {selectedNote && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="glass absolute right-3 bottom-3 left-3 z-20 flex items-center justify-between gap-3 rounded-xl py-2.5 pr-2.5 pl-3.5 lg:hidden"
+            className="glass absolute right-3 bottom-3 left-3 z-20 flex items-center justify-between gap-3 rounded-2xl py-2.5 pr-2.5 pl-3.5 lg:hidden"
           >
             <div className="min-w-0">
               <p className="truncate text-[0.8125rem] font-medium text-foreground">{selectedNote.title || "Untitled"}</p>
@@ -1022,7 +1022,7 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
       {/* Inspector */}
       {selectedNote && (
         <aside aria-label="Selected note" className="hidden h-full w-[340px] shrink-0 flex-col p-3 pl-0 lg:flex">
-          <div className="glass-strong flex min-h-0 flex-1 flex-col overflow-hidden rounded-[14px]">
+          <div className="glass-strong flex min-h-0 flex-1 flex-col overflow-hidden rounded-[20px]">
             <div className="scroll-thin flex-1 space-y-3 overflow-y-auto p-5">
               <p className="tabular flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span>{selectedNote.folder}</span>
@@ -1032,7 +1032,7 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
                 {selectedNote.title || "Untitled"}
               </h2>
 
-              <div className="flex items-center justify-between gap-3 rounded-[10px] border border-border bg-[var(--g-inset)] py-2 pr-2 pl-3.5">
+              <div className="flex items-center justify-between gap-3 rounded-[14px] border border-border bg-[var(--g-inset)] py-2 pr-2 pl-3.5">
                 <p className={cn("min-w-0 truncate text-xs", selectedNote.inAiContext ? "text-brand" : "text-muted-foreground")}>
                   {selectedNote.inAiContext ? "Shared with your AI" : "Private, AI can't read it"}
                 </p>
@@ -1048,7 +1048,7 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
               </div>
 
               {selectedNote.proposal && (
-                <div className="rounded-[10px] border border-brand/25 bg-brand-soft/50 p-3.5">
+                <div className="rounded-[14px] border border-brand/25 bg-brand-soft/50 p-3.5">
                   <p className="flex items-center gap-2 text-[0.8125rem] font-medium text-foreground">
                     <AgentAvatar agent={selectedNote.proposal.agent} size="xs" />
                     {AGENTS[selectedNote.proposal.agent].name} proposes{" "}
@@ -1058,7 +1058,7 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
                 </div>
               )}
 
-              <div className="rounded-[10px] border border-border bg-[var(--g-inset)] p-3.5">
+              <div className="rounded-[14px] border border-border bg-[var(--g-inset)] p-3.5">
                 <div className="flex items-end justify-between gap-3">
                   <div>
                     <p className="text-xs text-muted-foreground">Vault shared with AI</p>
@@ -1091,12 +1091,12 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
                   { v: String(selectedNote.links.length), l: "Linked notes" },
                   { v: String(wordCount(selectedNote.content)), l: "Words" },
                 ].map((s) => (
-                  <div key={s.l} className="rounded-[10px] border border-border bg-[var(--g-inset)] px-3 py-2.5">
+                  <div key={s.l} className="rounded-[14px] border border-border bg-[var(--g-inset)] px-3 py-2.5">
                     <p className="tabular text-lg font-medium text-foreground">{s.v}</p>
                     <p className="text-xs text-muted-foreground">{s.l}</p>
                   </div>
                 ))}
-                <div className="rounded-[10px] border border-border bg-[var(--g-inset)] px-3 py-2.5">
+                <div className="rounded-[14px] border border-border bg-[var(--g-inset)] px-3 py-2.5">
                   <p className="flex items-center gap-1.5 text-lg font-medium text-foreground">
                     {selectedNote.source !== "you" && <ServiceIcon id={selectedNote.source} className="size-[18px]" />}
                     <span className="truncate">{selectedNote.source === "you" ? "You" : AGENTS[selectedNote.source].name}</span>
@@ -1118,7 +1118,7 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
               )}
 
               {askAnswer && (
-                <div className="flex items-start justify-between gap-2 rounded-[10px] border border-border bg-[var(--g-inset)] px-3 py-2.5 text-xs text-foreground">
+                <div className="flex items-start justify-between gap-2 rounded-[14px] border border-border bg-[var(--g-inset)] px-3 py-2.5 text-xs text-foreground">
                   <span>{askAnswer}</span>
                   <Button
                     type="button"
@@ -1139,7 +1139,7 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
             </div>
 
             <form onSubmit={handleAskSubmit} className="graph-ask border-t border-border p-3">
-              <div className="flex items-center gap-1.5 rounded-[10px] border border-border bg-card py-1 pr-1 pl-2.5 shadow-xs">
+              <div className="flex items-center gap-1.5 rounded-[14px] border border-border bg-card py-1 pr-1 pl-2.5 shadow-xs">
                 <Input
                   value={askInput}
                   onChange={(e) => setAskInput(e.target.value)}

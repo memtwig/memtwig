@@ -81,14 +81,14 @@ function Profile() {
           </span>
         </div>
         <div
-          className="mt-2 h-1.5 overflow-hidden rounded-[3px] bg-background/70"
+          className="mt-2 h-1.5 overflow-hidden rounded-full bg-secondary"
           role="progressbar"
           aria-valuenow={Math.round(pct)}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-label="Storage used"
         >
-          <div className={pct > 90 ? "h-full rounded-[3px] bg-[#f0604f]" : "h-full rounded-[3px] bg-brand"} style={{ width: `${Math.max(pct, 1)}%` }} />
+          <div className={pct > 90 ? "h-full rounded-full bg-terracotta" : "h-full rounded-full bg-amber"} style={{ width: `${Math.max(pct, 1)}%` }} />
         </div>
       </div>
     </Section>
@@ -257,8 +257,8 @@ function Passkeys() {
       }
     >
       {problem && (
-        <div role="alert" className="mb-3 flex flex-col gap-3 rounded-sm bg-[#f0604f]/[0.08] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="flex items-start gap-2 text-sm text-[#f4a493]">
+        <div role="alert" className="mb-3 flex flex-col gap-3 rounded-2xl border border-terracotta/20 bg-remove-soft px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="flex items-start gap-2 text-sm text-destructive">
             <span className="mt-[0.5em]">
               <Dot tone="bad" />
             </span>
@@ -273,7 +273,7 @@ function Passkeys() {
       )}
       {list === null && !failed && (
         <div className="space-y-2" aria-busy="true">
-          <Skeleton className="h-14 rounded-sm bg-background/70" />
+          <Skeleton className="h-14 rounded-[14px] bg-secondary" />
         </div>
       )}
       {failed && <p className="text-sm text-muted-foreground">Couldn't load passkeys.</p>}
@@ -294,7 +294,7 @@ function Passkeys() {
                   variant="ghost"
                   size="icon"
                   aria-label={`Delete passkey ${p.label || ""}`.trim()}
-                  className="size-10 shrink-0 text-muted-foreground hover:text-[#f4a493] md:size-9"
+                  className="size-10 shrink-0 text-muted-foreground hover:text-destructive md:size-9"
                   onClick={() => setToDelete(p)}
                 >
                   <Trash className="size-5" />
@@ -478,7 +478,7 @@ function Sessions() {
         </Button>
         <Button
           variant="ghost"
-          className="h-10 text-[#f4a493] hover:bg-[#f0604f]/10 hover:text-[#f4a493] dark:hover:bg-[#f0604f]/10"
+          className="h-10 text-destructive hover:bg-remove-soft hover:text-destructive dark:hover:bg-remove-soft"
           onClick={() => setConfirm(true)}
         >
           Sign out all devices and chats

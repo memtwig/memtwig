@@ -129,7 +129,7 @@ function ProposalCard({
   return (
     <section
       aria-labelledby="proposal-title"
-      className="glass relative mt-8 overflow-hidden rounded-lg animate-in fade-in-0 slide-in-from-bottom-1 duration-300"
+      className="glass relative mt-8 overflow-hidden rounded-[18px] animate-in fade-in-0 slide-in-from-bottom-1 duration-300"
     >
       <header className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="flex min-w-0 items-center gap-2.5">

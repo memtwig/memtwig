@@ -9,54 +9,55 @@ const { variant } = Astro.props;
 <div class="grid gap-4 md:grid-cols-2">
   {variant === "mem0" && (
     <>
-      <div class="rounded-[24px] border border-[#e8a962]/30 bg-[#1b212b] p-6 sm:p-7">
+      <div class="diagram-stage p-6 sm:p-7">
+        <div class="diagram-glow -top-24 -right-16 size-72" aria-hidden="true"></div>
         <div class="flex items-center justify-between gap-3">
-          <span class="inline-flex items-center gap-2 text-lg font-medium text-white">
-            <span class="size-2 rounded-full bg-[#e8a962]" aria-hidden="true"></span>
+          <span class="inline-flex items-center gap-2 text-lg font-medium text-ink">
+            <span class="size-2 rounded-full bg-[#e8a962] shadow-[0_0_0_3px_rgba(232,169,98,0.25)]" aria-hidden="true"></span>
             memtwig
           </span>
-          <span class="text-xs text-[#f0be82]">local · git-native</span>
+          <span class="text-xs text-amber-ink">local · git-native</span>
         </div>
         <div class="mt-5">
-          <div class="rounded-xl border border-white/10 bg-[#141415] px-4 py-3">
-            <div class="text-sm font-medium text-white">Workspace</div>
-            <div class="text-xs text-zinc-400">~/work/acme · automatic cwd &amp; remote routing</div>
+          <div class="diagram-node rounded-xl px-4 py-3">
+            <div class="text-sm font-medium text-ink">Workspace</div>
+            <div class="text-xs text-ink-2">~/work/acme · automatic cwd &amp; remote routing</div>
           </div>
-          <div class="relative mx-auto h-4 w-px" aria-hidden="true" style="--c:#e8a962"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0s"></span></span></div>
-          <div class="rounded-xl border border-white/10 bg-[#141415] px-4 py-3">
-            <div class="text-sm font-medium text-white">Git Markdown Vault</div>
-            <div class="text-xs text-zinc-400">Readable .md files in your repo</div>
+          <div class="relative mx-auto h-5 w-px" aria-hidden="true" style="--c:#e8a962"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0s"></span></span></div>
+          <div class="diagram-node rounded-xl px-4 py-3">
+            <div class="text-sm font-medium text-ink">Git Markdown Vault</div>
+            <div class="text-xs text-ink-2">Readable .md files in your repo</div>
           </div>
-          <div class="relative mx-auto h-4 w-px" aria-hidden="true" style="--c:#e8a962"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0.7s"></span></span></div>
-          <div class="flex items-center justify-between gap-3 rounded-xl border border-[#e8a962]/30 bg-[#141415] px-4 py-3">
+          <div class="relative mx-auto h-5 w-px" aria-hidden="true" style="--c:#e8a962"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0.7s"></span></span></div>
+          <div class="flex items-center justify-between gap-3 diagram-node diagram-node-hero rounded-xl px-4 py-3">
             <div>
-              <div class="text-sm font-medium text-white">Diff Approval + Local Index</div>
-              <div class="text-xs text-[#f0be82]">Works 100% offline · zero cloud DB</div>
+              <div class="text-sm font-medium text-ink">Diff Approval + Local Index</div>
+              <div class="text-xs text-amber-ink">Works 100% offline · zero cloud DB</div>
             </div>
-            <span class="rounded-full bg-white px-3 py-1 text-xs font-medium text-[#141415]">Approve</span>
+            <span class="rounded-full bg-ink px-3 py-1 text-xs font-semibold text-canvas shadow-[0_6px_14px_-6px_rgba(27,38,54,0.5)]">Approve</span>
           </div>
         </div>
       </div>
 
-      <div class="rounded-[24px] border border-white/[0.08] bg-[#1c1c1f] p-6 sm:p-7">
+      <div class="diagram-stage diagram-stage-alt p-6 sm:p-7">
         <div class="flex items-center justify-between gap-3">
-          <span class="text-lg font-medium text-zinc-300">Mem0</span>
-          <span class="text-xs text-zinc-500">cloud · vector API</span>
+          <span class="text-lg font-medium text-ink-2">Mem0</span>
+          <span class="text-xs text-ink-3">cloud · vector API</span>
         </div>
         <div class="mt-5">
-          <div class="rounded-xl border border-white/[0.06] bg-[#141415] px-4 py-3">
-            <div class="text-sm font-medium text-zinc-200">App SDK</div>
-            <div class="text-xs text-zinc-500">Manual tenant &amp; user IDs</div>
+          <div class="diagram-node rounded-xl px-4 py-3">
+            <div class="text-sm font-medium text-ink">App SDK</div>
+            <div class="text-xs text-ink-3">Manual tenant &amp; user IDs</div>
           </div>
-          <div class="relative mx-auto h-4 w-px" aria-hidden="true"><span class="rail-v rail-off top-0 bottom-0 left-0"></span></div>
-          <div class="rounded-xl border border-white/[0.06] bg-[#141415] px-4 py-3">
-            <div class="text-sm font-medium text-zinc-200">Cloud LLM Extractor</div>
-            <div class="text-xs text-zinc-500">Requires API key &amp; network</div>
+          <div class="relative mx-auto h-5 w-px" aria-hidden="true"><span class="rail-v rail-off top-0 bottom-0 left-0"></span></div>
+          <div class="diagram-node rounded-xl px-4 py-3">
+            <div class="text-sm font-medium text-ink">Cloud LLM Extractor</div>
+            <div class="text-xs text-ink-3">Requires API key &amp; network</div>
           </div>
-          <div class="relative mx-auto h-4 w-px" aria-hidden="true"><span class="rail-v rail-off top-0 bottom-0 left-0"></span></div>
-          <div class="rounded-xl border border-dashed border-white/10 bg-[#141415]/60 px-4 py-3">
-            <div class="text-sm font-medium text-zinc-400">Vector + Graph DB</div>
-            <div class="text-xs text-zinc-500">Background overwrites · no Git diff</div>
+          <div class="relative mx-auto h-5 w-px" aria-hidden="true"><span class="rail-v rail-off top-0 bottom-0 left-0"></span></div>
+          <div class="diagram-node diagram-node-muted rounded-xl px-4 py-3">
+            <div class="text-sm font-medium text-ink-2">Vector + Graph DB</div>
+            <div class="text-xs text-ink-3">Background overwrites · no Git diff</div>
           </div>
         </div>
       </div>
@@ -65,65 +66,66 @@ const { variant } = Astro.props;
 
   {variant === "claude-md" && (
     <>
-      <div class="rounded-[24px] border border-[#e8a962]/30 bg-[#1b212b] p-6 sm:p-7">
+      <div class="diagram-stage p-6 sm:p-7">
+        <div class="diagram-glow -top-24 -right-16 size-72" aria-hidden="true"></div>
         <div class="flex items-center justify-between gap-3">
-          <span class="inline-flex items-center gap-2 text-lg font-medium text-white">
-            <span class="size-2 rounded-full bg-[#e8a962]" aria-hidden="true"></span>
+          <span class="inline-flex items-center gap-2 text-lg font-medium text-ink">
+            <span class="size-2 rounded-full bg-[#e8a962] shadow-[0_0_0_3px_rgba(232,169,98,0.25)]" aria-hidden="true"></span>
             memtwig
           </span>
-          <span class="text-xs text-[#f0be82]">top-3 snippets</span>
+          <span class="text-xs text-amber-ink">top-3 snippets</span>
         </div>
         <div class="mt-5 space-y-2.5">
           <div class="grid grid-cols-2 gap-2.5">
-            <div class="rounded-xl border border-white/10 bg-[#141415] px-4 py-3">
-              <div class="text-sm font-medium text-white">Vault</div>
-              <div class="text-xs text-zinc-400">109 curated notes</div>
+            <div class="diagram-node rounded-xl px-4 py-3">
+              <div class="text-sm font-medium text-ink">Vault</div>
+              <div class="text-xs text-ink-2">109 curated notes</div>
             </div>
-            <div class="rounded-xl border border-white/10 bg-[#141415] px-4 py-3">
-              <div class="text-sm font-medium text-white">Top-K Index</div>
-              <div class="text-xs text-[#f0be82]">~400 chars / snippet</div>
+            <div class="diagram-node rounded-xl px-4 py-3">
+              <div class="text-sm font-medium text-ink">Top-K Index</div>
+              <div class="text-xs text-amber-ink">~400 chars / snippet</div>
             </div>
           </div>
-          <div class="rounded-xl border border-white/10 bg-[#141415] px-4 py-3" data-budget>
+          <div class="diagram-node rounded-xl px-4 py-3" data-budget>
             <div class="flex items-center justify-between text-xs">
-              <span class="font-medium text-white">Prompt context</span>
-              <span class="budget-count tabular-nums text-[#f0be82]" style="--delay:0.9s">3 × ~400 chars</span>
+              <span class="font-medium text-ink">Prompt context</span>
+              <span class="budget-count tabular-nums text-amber-ink" style="--delay:0.9s">3 × ~400 chars</span>
             </div>
-            <div class="mt-2 flex h-2 w-full gap-[3px] overflow-hidden rounded-full bg-white/10" aria-hidden="true">
+            <div class="mt-2 flex h-2 w-full gap-[3px] overflow-hidden rounded-full bg-ink/10" aria-hidden="true">
               <div class="budget-fill h-full w-[6.5%] rounded-l-full bg-[#e8a962]" style="--delay:0.1s"></div>
               <div class="budget-fill h-full w-[6.5%] bg-[#e8a962]" style="--delay:0.3s"></div>
               <div class="budget-fill h-full w-[6.5%] rounded-r-full bg-[#e8a962]" style="--delay:0.5s"></div>
             </div>
           </div>
-          <div class="flex flex-wrap gap-2 pt-1 text-xs text-zinc-200">
-            <span class="rounded-full border border-white/10 bg-[#141415] px-3 py-1">Claude Code</span>
-            <span class="rounded-full border border-white/10 bg-[#141415] px-3 py-1">Cursor</span>
-            <span class="rounded-full border border-white/10 bg-[#141415] px-3 py-1">Codex</span>
+          <div class="flex flex-wrap gap-2 pt-1 text-xs text-ink">
+            <span class="diagram-pill px-3 py-1 font-medium">Claude Code</span>
+            <span class="diagram-pill px-3 py-1 font-medium">Cursor</span>
+            <span class="diagram-pill px-3 py-1 font-medium">Codex</span>
           </div>
         </div>
       </div>
 
-      <div class="rounded-[24px] border border-white/[0.08] bg-[#1c1c1f] p-6 sm:p-7">
+      <div class="diagram-stage diagram-stage-alt p-6 sm:p-7">
         <div class="flex items-center justify-between gap-3">
-          <span class="text-lg font-medium text-zinc-300">Static rules files</span>
-          <span class="text-xs text-zinc-500">full file loaded</span>
+          <span class="text-lg font-medium text-ink-2">Static rules files</span>
+          <span class="text-xs text-ink-3">full file loaded</span>
         </div>
         <div class="mt-5 space-y-2.5">
-          <div class="grid grid-cols-3 gap-2 text-center text-xs text-zinc-300">
-            <div class="rounded-xl border border-white/[0.06] bg-[#141415] py-3">CLAUDE.md</div>
-            <div class="rounded-xl border border-white/[0.06] bg-[#141415] py-3">AGENTS.md</div>
-            <div class="rounded-xl border border-white/[0.06] bg-[#141415] py-3">.cursorrules</div>
+          <div class="grid grid-cols-3 gap-2 text-center text-xs text-ink-2">
+            <div class="diagram-node rounded-xl py-3">CLAUDE.md</div>
+            <div class="diagram-node rounded-xl py-3">AGENTS.md</div>
+            <div class="diagram-node rounded-xl py-3">.cursorrules</div>
           </div>
-          <div class="rounded-xl border border-white/[0.06] bg-[#141415] px-4 py-3" data-budget>
+          <div class="diagram-node rounded-xl px-4 py-3" data-budget>
             <div class="flex items-center justify-between text-xs">
-              <span class="font-medium text-zinc-300">Prompt context</span>
-              <span class="budget-count text-zinc-500" style="--delay:1.1s">whole file, every turn</span>
+              <span class="font-medium text-ink-2">Prompt context</span>
+              <span class="budget-count text-ink-3" style="--delay:1.1s">whole file, every turn</span>
             </div>
-            <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/10" aria-hidden="true">
-              <div class="budget-fill h-full w-full rounded-full bg-zinc-500" style="--delay:0.1s"></div>
+            <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-ink/10" aria-hidden="true">
+              <div class="budget-fill h-full w-full rounded-full bg-ink-3" style="--delay:0.1s"></div>
             </div>
           </div>
-          <div class="rounded-xl border border-dashed border-white/10 bg-[#141415]/60 px-4 py-2.5 text-center text-xs text-zinc-500">
+          <div class="diagram-node diagram-node-muted rounded-xl px-4 py-2.5 text-center text-xs text-ink-3">
             Manual copy-paste · duplicated per repo
           </div>
         </div>
@@ -133,60 +135,62 @@ const { variant } = Astro.props;
 
   {variant === "mcp" && (
     <>
-      <div class="rounded-[24px] border border-[#e8a962]/30 bg-[#1b212b] p-6 sm:p-7">
+      <div class="diagram-stage p-6 sm:p-7">
+        <div class="diagram-glow -top-24 -right-16 size-72" aria-hidden="true"></div>
         <div class="flex items-center justify-between gap-3">
-          <span class="inline-flex items-center gap-2 text-lg font-medium text-white">
-            <span class="size-2 rounded-full bg-[#e8a962]" aria-hidden="true"></span>
+          <span class="inline-flex items-center gap-2 text-lg font-medium text-ink">
+            <span class="size-2 rounded-full bg-[#e8a962] shadow-[0_0_0_3px_rgba(232,169,98,0.25)]" aria-hidden="true"></span>
             Local stdio
           </span>
-          <span class="text-xs text-[#f0be82]">memtwig mcp</span>
+          <span class="text-xs text-amber-ink">memtwig mcp</span>
         </div>
         <div class="mt-5">
-          <div class="flex flex-wrap justify-center gap-2 text-xs text-zinc-200">
-            <span class="rounded-full border border-white/10 bg-[#141415] px-3 py-1">Claude Code</span>
-            <span class="rounded-full border border-white/10 bg-[#141415] px-3 py-1">Cursor</span>
-            <span class="rounded-full border border-white/10 bg-[#141415] px-3 py-1">Codex</span>
+          <div class="flex flex-wrap justify-center gap-2 text-xs text-ink">
+            <span class="diagram-pill px-3 py-1 font-medium">Claude Code</span>
+            <span class="diagram-pill px-3 py-1 font-medium">Cursor</span>
+            <span class="diagram-pill px-3 py-1 font-medium">Codex</span>
           </div>
-          <div class="relative mx-auto h-4 w-px" aria-hidden="true" style="--c:#e8a962"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0s"></span></span></div>
-          <div class="rounded-xl border border-white/10 bg-[#141415] px-4 py-3">
-            <div class="text-sm font-medium text-white">memtwig mcp</div>
-            <div class="text-xs text-zinc-400">6 scoped tools · zero network calls</div>
+          <div class="relative mx-auto h-5 w-px" aria-hidden="true" style="--c:#e8a962"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0s"></span></span></div>
+          <div class="diagram-node rounded-xl px-4 py-3">
+            <div class="text-sm font-medium text-ink">memtwig mcp</div>
+            <div class="text-xs text-ink-2">6 scoped tools · zero network calls</div>
           </div>
-          <div class="relative mx-auto h-4 w-px" aria-hidden="true" style="--c:#e8a962"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0.7s"></span></span></div>
-          <div class="rounded-xl border border-[#e8a962]/30 bg-[#141415] px-4 py-3">
-            <div class="text-sm font-medium text-white">Local Vaults</div>
-            <div class="text-xs text-[#f0be82]">cwd &amp; git remote isolation</div>
+          <div class="relative mx-auto h-5 w-px" aria-hidden="true" style="--c:#e8a962"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0.7s"></span></span></div>
+          <div class="diagram-node diagram-node-hero rounded-xl px-4 py-3">
+            <div class="text-sm font-medium text-ink">Local Vaults</div>
+            <div class="text-xs text-amber-ink">cwd &amp; git remote isolation</div>
           </div>
         </div>
       </div>
 
-      <div class="rounded-[24px] border border-white/[0.08] bg-[#1c1c1f] p-6 sm:p-7">
+      <div class="diagram-stage p-6 sm:p-7" style="--c:#5E8B6F">
+        <div class="diagram-glow -top-24 -right-16 size-72" aria-hidden="true"></div>
         <div class="flex items-center justify-between gap-3">
-          <span class="inline-flex items-center gap-2 text-lg font-medium text-white">
-            <span class="size-2 rounded-full bg-[#6bb5ff]" aria-hidden="true"></span>
+          <span class="inline-flex items-center gap-2 text-lg font-medium text-ink">
+            <span class="size-2 rounded-full bg-[#5E8B6F] shadow-[0_0_0_3px_rgba(94,139,111,0.22)]" aria-hidden="true"></span>
             Team HTTP
           </span>
-          <span class="text-xs text-[#6bb5ff]">memtwig serve</span>
+          <span class="text-xs text-[#5E8B6F]">memtwig serve</span>
         </div>
         <div class="mt-5">
-          <div class="rounded-xl border border-white/[0.07] bg-[#141415] px-4 py-3">
-            <div class="text-sm font-medium text-white">Team Agents</div>
-            <div class="text-xs text-zinc-400">POST /mcp · per-bot Bearer auth</div>
+          <div class="diagram-node rounded-xl px-4 py-3">
+            <div class="text-sm font-medium text-ink">Team Agents</div>
+            <div class="text-xs text-ink-2">POST /mcp · per-bot Bearer auth</div>
           </div>
-          <div class="relative mx-auto h-4 w-px" aria-hidden="true" style="--c:#6bb5ff"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0s"></span></span></div>
-          <div class="rounded-xl border border-white/[0.07] bg-[#141415] px-4 py-3">
-            <div class="text-sm font-medium text-white">RBAC Gate</div>
-            <div class="text-xs text-[#6bb5ff]">role + vault + path globs</div>
+          <div class="relative mx-auto h-5 w-px" aria-hidden="true" style="--c:#5E8B6F"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0s"></span></span></div>
+          <div class="diagram-node rounded-xl px-4 py-3">
+            <div class="text-sm font-medium text-ink">RBAC Gate</div>
+            <div class="text-xs text-[#5E8B6F]">role + vault + path globs</div>
           </div>
-          <div class="relative mx-auto h-4 w-px" aria-hidden="true" style="--c:#6bb5ff"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0.7s"></span></span></div>
+          <div class="relative mx-auto h-5 w-px" aria-hidden="true" style="--c:#5E8B6F"><span class="rail-v rail-on top-0 bottom-0 left-0"><span class="rail-dot" style="--delay:0.7s"></span></span></div>
           <div class="grid grid-cols-2 gap-2.5">
-            <div class="rounded-xl border border-white/[0.07] bg-[#141415] px-4 py-2.5">
-              <div class="text-xs font-medium text-white">Audit Log</div>
-              <div class="text-xs text-zinc-500">audit.jsonl</div>
+            <div class="diagram-node rounded-xl px-4 py-2.5">
+              <div class="text-xs font-medium text-ink">Audit Log</div>
+              <div class="text-xs text-ink-3">audit.jsonl</div>
             </div>
-            <div class="rounded-xl border border-white/[0.07] bg-[#141415] px-4 py-2.5">
-              <div class="text-xs font-medium text-white">Proposals</div>
-              <div class="text-xs text-zinc-500">diff queue</div>
+            <div class="diagram-node rounded-xl px-4 py-2.5">
+              <div class="text-xs font-medium text-ink">Proposals</div>
+              <div class="text-xs text-ink-3">diff queue</div>
             </div>
           </div>
         </div>

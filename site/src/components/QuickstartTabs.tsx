@@ -68,13 +68,13 @@ export function QuickstartTabs() {
             <TabsTrigger
               key={s.id}
               value={s.id}
-              className="relative z-10 rounded-xl px-3 text-xs text-zinc-400 transition-colors data-[state=active]:bg-transparent data-[state=active]:text-[#141415] data-[state=active]:shadow-none sm:rounded-full sm:px-4 sm:text-sm"
+              className="relative z-10 rounded-xl px-3 text-xs text-ink-2 transition-colors hover:text-ink data-[state=active]:bg-transparent data-[state=active]:text-ink data-[state=active]:shadow-none sm:rounded-full sm:px-4 sm:text-sm"
             >
               {activeTab === s.id && (
                 <motion.span
                   layoutId="quickstart-tab-pill"
                   transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                  className="absolute inset-0 -z-10 rounded-xl bg-white sm:rounded-full"
+                  className="absolute inset-0 -z-10 rounded-xl bg-white shadow-[0_1px_3px_rgba(27,38,54,0.12)] sm:rounded-full"
                   aria-hidden="true"
                 />
               )}

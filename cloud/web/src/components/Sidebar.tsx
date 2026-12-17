@@ -344,7 +344,7 @@ export function Sidebar({
                       tree.expandFolders([node.path]);
                       actions.newNote(node.path);
                     }}
-                    className="-mr-1 ml-1 size-7 shrink-0 rounded-sm text-faint hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+                    className="-mr-1 ml-1 size-7 shrink-0 rounded-md text-faint hover:bg-hover hover:text-foreground dark:hover:bg-hover"
                   >
                     <Plus className="size-4" />
                   </Button>
@@ -502,7 +502,7 @@ export function Sidebar({
               size="icon-xs"
               aria-label={`New note in ${section.id === "ai" ? "Inbox" : section.title}`}
               onClick={() => actions.newNote(section.newNoteDir)}
-              className="ml-1 size-7 shrink-0 rounded-sm text-faint hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+              className="ml-1 size-7 shrink-0 rounded-md text-faint hover:bg-hover hover:text-foreground dark:hover:bg-hover"
             >
               <Plus className="size-[18px]" />
             </Button>
@@ -529,7 +529,7 @@ export function Sidebar({
           onClick={() => onSection("account")}
           className="flex min-w-0 items-center gap-2.5 rounded-md py-1 pr-2 text-left transition-colors hover:bg-hover"
         >
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#1b2636] text-[0.8125rem] font-medium text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#1b2636] text-[0.8125rem] font-medium text-[#f6f3ec] shadow-[inset_0_1px_0_rgb(255_255_255/0.2)] ring-2 ring-amber/35 dark:bg-[#222a39]">
             {(userName?.trim()[0] || userEmail?.trim()[0] || "M").toUpperCase()}
           </span>
           <div className="min-w-0">
@@ -589,7 +589,7 @@ export function Sidebar({
               }}
               placeholder="Search"
               aria-label="Search notes"
-              className="hairline-field h-9 rounded-md border-0 bg-black/[0.03] pr-9 pl-9 text-[0.875rem] shadow-none placeholder:text-faint focus-visible:bg-background md:text-[0.875rem] dark:bg-white/[0.035] dark:focus-visible:bg-white/[0.06] [&::-webkit-search-cancel-button]:hidden"
+              className="hairline-field h-9 rounded-lg border-0 bg-surface/80 pr-9 pl-9 text-[0.875rem] shadow-none placeholder:text-faint focus-visible:bg-background md:text-[0.875rem] dark:bg-white/[0.035] dark:focus-visible:bg-white/[0.06] [&::-webkit-search-cancel-button]:hidden"
             />
             {isSearching || searchOpen ? (
               <Button
@@ -600,7 +600,7 @@ export function Sidebar({
                   onQuery("");
                   onSearchOpenChange(false);
                 }}
-                className="absolute top-1/2 right-1.5 size-6 -translate-y-1/2 rounded-xs text-faint hover:bg-transparent hover:text-foreground"
+                className="absolute top-1/2 right-1.5 size-6 -translate-y-1/2 rounded-full text-faint hover:bg-transparent hover:text-foreground"
               >
                 <X className="size-4" />
               </Button>
@@ -618,7 +618,7 @@ export function Sidebar({
                     variant="ghost"
                     size="icon-sm"
                     aria-label="View options"
-                    className="hairline-field size-9 shrink-0 rounded-md bg-black/[0.03] text-muted-foreground hover:bg-hover hover:text-foreground dark:bg-white/[0.035] dark:hover:bg-hover"
+                    className="hairline-field size-9 shrink-0 rounded-lg bg-surface/80 text-muted-foreground hover:bg-hover hover:text-foreground dark:bg-white/[0.035] dark:hover:bg-hover"
                   >
                     <SlidersHorizontal className="size-[18px]" />
                   </Button>
@@ -719,9 +719,9 @@ export function Sidebar({
       {editable && (
         <div className="flex shrink-0 items-center gap-1.5 border-t border-[var(--line)] px-3 py-2.5">
           <Button
-            variant="secondary"
+            variant="default"
             onClick={onNewNote}
-            className="h-9 flex-1 justify-center gap-2 rounded-md text-[0.875rem] font-medium"
+            className="h-9 flex-1 justify-center gap-2 rounded-lg text-[0.875rem] font-medium"
           >
             <NotePencil className="size-[18px]" />
             New note
@@ -729,7 +729,7 @@ export function Sidebar({
           <Button
             variant="ghost"
             onClick={() => newFolderIn(toolbarFolderDir)}
-            className="hairline-field h-9 gap-2 rounded-md px-3 text-[0.875rem] font-medium text-muted-foreground hover:bg-hover hover:text-foreground"
+            className="hairline-field h-9 gap-2 rounded-lg px-3 text-[0.875rem] font-medium text-muted-foreground hover:bg-hover hover:text-foreground"
           >
             <FolderPlus className="size-[18px]" />
             Folder
@@ -742,7 +742,7 @@ export function Sidebar({
           <Button
             variant="ghost"
             onClick={onOpenOnboarding}
-            className="h-auto w-full flex-col items-stretch gap-1.5 rounded-lg border border-border bg-background/70 px-3 py-2.5 text-left font-normal hover:bg-background dark:bg-white/[0.03] dark:hover:bg-white/[0.06]"
+            className="h-auto w-full flex-col items-stretch gap-1.5 rounded-2xl border border-border bg-surface/80 px-3.5 py-3 text-left font-normal shadow-[0_1px_2px_rgb(27_38_54/0.03)] hover:bg-surface dark:bg-white/[0.03] dark:shadow-none dark:hover:bg-white/[0.06]"
           >
             <div className="flex items-center justify-between gap-2 text-[0.8125rem]">
               <span className="font-medium text-foreground">Finish setup</span>
@@ -752,7 +752,7 @@ export function Sidebar({
             </div>
             <div aria-hidden="true" className="h-1 w-full overflow-hidden rounded-full bg-secondary">
               <div
-                className="h-full origin-left rounded-full bg-brand transition-transform duration-300"
+                className="h-full origin-left rounded-full bg-amber transition-transform duration-300"
                 style={{
                   transform: `scaleX(${Math.max(0.15, setupProgress.done / setupProgress.total)})`,
                 }}
@@ -818,7 +818,7 @@ function RenameInput({
       }}
       aria-label="Name"
       placeholder={placeholder}
-      className="hairline-field mr-1 ml-0.5 h-[26px] min-w-0 flex-1 rounded-[5px] bg-background px-1.5 text-base text-foreground outline-none md:text-[0.875rem]"
+      className="hairline-field mr-1 ml-0.5 h-[26px] min-w-0 flex-1 rounded-md bg-background px-1.5 text-base text-foreground outline-none md:text-[0.875rem]"
     />
   );
 }

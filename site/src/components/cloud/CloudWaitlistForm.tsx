@@ -58,13 +58,13 @@ export function CloudWaitlistForm() {
 
   if (joined) {
     return (
-      <div className="flex flex-col gap-4 rounded-[28px] border border-[#e8a962]/35 bg-[#e8a962]/10 p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
+      <div className="flex flex-col gap-4 rounded-[28px] border border-amber/45 bg-amber-soft p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
         <div>
-          <p className="flex items-center gap-2.5 text-xl font-medium text-white">
-            <Check size={20} className="text-[#e8a962]" aria-hidden />
+          <p className="flex items-center gap-2.5 text-xl font-medium text-ink">
+            <Check size={20} className="text-amber-ink" aria-hidden />
             You're on the list.
           </p>
-          <p className="mt-2 text-base text-zinc-300">We'll write to {joined} when your spot opens.</p>
+          <p className="mt-2 text-base text-ink-2">We'll write to {joined} when your spot opens.</p>
         </div>
         <Button type="button" variant="outline" onClick={() => setJoined(null)}>
           Use another email
@@ -88,7 +88,7 @@ export function CloudWaitlistForm() {
         />
       </div>
 
-      <div className="flex flex-col gap-2 rounded-[28px] border border-white/12 bg-[#111113] p-2 transition-colors focus-within:border-[#e8a962]/60 sm:flex-row sm:items-center sm:rounded-full">
+      <div className="flex flex-col gap-2 rounded-[28px] border border-ink/[0.1] bg-white p-2 shadow-[0_12px_32px_rgba(27,38,54,0.06)] transition-colors focus-within:border-amber-deep/70 sm:flex-row sm:items-center sm:rounded-full">
         <label htmlFor="cloud-waitlist-email" className="sr-only">
           Email
         </label>
@@ -109,15 +109,15 @@ export function CloudWaitlistForm() {
       </div>
 
       {error && (
-        <p role="alert" className="mt-3 px-5 text-sm text-red-400">
+        <p role="alert" className="mt-3 px-5 text-sm text-[#A8342A]">
           {error}
         </p>
       )}
 
       <div className="mt-5 flex flex-col gap-4 px-1 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-3">
-          <legend className="float-left mr-1 text-sm text-zinc-400">I mostly use</legend>
-          <div className="inline-flex rounded-full border border-white/10 bg-white/[0.03] p-1">
+          <legend className="float-left mr-1 text-sm text-ink-2">I mostly use</legend>
+          <div className="inline-flex rounded-full border border-ink/[0.06] bg-sand p-1">
             {chats.map((c) => (
               <Button
                 key={c.id}
@@ -126,14 +126,14 @@ export function CloudWaitlistForm() {
                 variant="ghost"
                 aria-pressed={chat === c.id}
                 onClick={() => setChat(c.id)}
-                className={chat === c.id ? "bg-white/12 text-white hover:bg-white/12" : "text-zinc-400"}
+                className={chat === c.id ? "bg-white text-ink shadow-[0_1px_3px_rgba(27,38,54,0.12)] hover:bg-white" : "text-ink-2"}
               >
                 {c.label}
               </Button>
             ))}
           </div>
         </fieldset>
-        <a href="/privacy" className="text-sm text-zinc-500 underline-offset-4 hover:text-zinc-300 hover:underline">
+        <a href="/privacy" className="text-sm text-ink-3 underline-offset-4 hover:text-ink-2 hover:underline">
           Privacy policy
         </a>
       </div>

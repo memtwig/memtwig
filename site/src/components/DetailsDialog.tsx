@@ -19,7 +19,7 @@ export function DetailsDialog({
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button variant={variant} size={variant === "ghost" ? "default" : "lg"} className={variant === "ghost" ? "text-zinc-300" : undefined}>
+        <Button variant={variant} size={variant === "ghost" ? "default" : "lg"} className={variant === "ghost" ? "text-ink-2" : undefined}>
           {label}
         </Button>
       </DialogTrigger>

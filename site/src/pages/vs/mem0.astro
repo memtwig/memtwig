@@ -49,10 +49,10 @@ const faqs = [
   faqs={faqs}
 >
   <header class="max-w-3xl">
-    <h1 class="text-balance text-5xl font-medium leading-[1.04] tracking-[-0.04em] text-white sm:text-6xl">
+    <h1 class="text-balance text-5xl font-semibold leading-[1.04] tracking-[-0.04em] text-ink sm:text-6xl">
       memtwig vs Mem0
     </h1>
-    <p class="mt-4 text-base leading-relaxed text-zinc-400 sm:text-xl">
+    <p class="mt-4 text-base leading-relaxed text-ink-2 sm:text-xl">
       Local Git Markdown vaults with diff approval vs cloud vector extraction APIs.
     </p>
   </header>
@@ -64,23 +64,23 @@ const faqs = [
   <section class="mt-14 overflow-x-auto">
     <table class="w-full min-w-[540px] border-collapse text-left text-sm sm:text-base">
       <thead>
-        <tr class="border-b border-white/[0.08]">
-          <th class="py-4 pr-6 font-medium text-zinc-400">Dimension</th>
-          <th class="px-6 py-4 font-medium text-white">
+        <tr class="border-b border-ink/[0.08]">
+          <th class="py-4 pr-6 font-medium text-ink-2">Dimension</th>
+          <th class="px-6 py-4 font-medium text-ink">
             <span class="inline-flex items-center gap-2">
               <span class="size-2 rounded-full bg-[#e8a962]" aria-hidden="true"></span>
               memtwig
             </span>
           </th>
-          <th class="py-4 pl-6 font-medium text-zinc-400">Mem0</th>
+          <th class="py-4 pl-6 font-medium text-ink-2">Mem0</th>
         </tr>
       </thead>
-      <tbody class="divide-y divide-white/[0.08]">
+      <tbody class="divide-y divide-ink/[0.08]">
         {rows.map((r) => (
           <tr>
-            <td class="py-4 pr-6 font-medium text-white">{r.dim}</td>
-            <td class="px-6 py-4 text-zinc-200">{r.memtwig}</td>
-            <td class="py-4 pl-6 text-zinc-400">{r.mem0}</td>
+            <td class="py-4 pr-6 font-medium text-ink">{r.dim}</td>
+            <td class="px-6 py-4 text-ink">{r.memtwig}</td>
+            <td class="py-4 pl-6 text-ink-2">{r.mem0}</td>
           </tr>
         ))}
       </tbody>
@@ -88,12 +88,12 @@ const faqs = [
   </section>
 
   <section class="mt-12 grid gap-4 sm:grid-cols-2">
-    <div class="rounded-[24px] border border-white/[0.08] bg-[#1c1c1f] p-7">
-      <h2 class="flex items-center gap-2.5 text-lg font-medium text-white">
+    <div class="rounded-[24px] border border-ink/[0.08] bg-white shadow-[0_12px_32px_rgba(27,38,54,0.05)] p-7">
+      <h2 class="flex items-center gap-2.5 text-lg font-medium text-ink">
         <span class="size-2 rounded-full bg-[#e8a962]" aria-hidden="true"></span>
         <span>Choose memtwig when</span>
       </h2>
-      <ul class="mt-4 space-y-2.5 text-sm leading-relaxed text-zinc-400 sm:text-base">
+      <ul class="mt-4 space-y-2.5 text-sm leading-relaxed text-ink-2 sm:text-base">
         {memtwigWins.map((item) => (
           <li class="flex items-start gap-2.5">
             <span class="mt-2 size-1.5 shrink-0 rounded-full bg-[#e8a962]" aria-hidden="true"></span>
@@ -102,15 +102,15 @@ const faqs = [
         ))}
       </ul>
     </div>
-    <div class="rounded-[24px] border border-white/[0.08] bg-[#1c1c1f] p-7">
-      <h2 class="flex items-center gap-2.5 text-lg font-medium text-white">
-        <span class="size-2 rounded-full bg-zinc-500" aria-hidden="true"></span>
+    <div class="rounded-[24px] border border-ink/[0.08] bg-white shadow-[0_12px_32px_rgba(27,38,54,0.05)] p-7">
+      <h2 class="flex items-center gap-2.5 text-lg font-medium text-ink">
+        <span class="size-2 rounded-full bg-ink-3" aria-hidden="true"></span>
         <span>Choose Mem0 when</span>
       </h2>
-      <ul class="mt-4 space-y-2.5 text-sm leading-relaxed text-zinc-400 sm:text-base">
+      <ul class="mt-4 space-y-2.5 text-sm leading-relaxed text-ink-2 sm:text-base">
         {mem0Wins.map((item) => (
           <li class="flex items-start gap-2.5">
-            <span class="mt-2 size-1.5 shrink-0 rounded-full bg-zinc-500" aria-hidden="true"></span>
+            <span class="mt-2 size-1.5 shrink-0 rounded-full bg-ink-3" aria-hidden="true"></span>
             <span>{item}</span>
           </li>
         ))}
