@@ -1,7 +1,50 @@
 import * as React from "react";
-import { ArrowsOutSimple, GitDiff, Plus } from "@phosphor-icons/react";
+import { ArrowsOutSimple, CheckCircle, FileText, GitDiff, LinkBreak, Plus, Warning } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import type { GraphEdge, GraphNode } from "@/components/GraphView";
+
+export type SleepBrief = {
+  vault: string;
+  clean: boolean;
+  elapsed_ms: number;
+  watermark: {
+    dirty_notes: number;
+    total_notes: number;
+    full_scan: boolean;
+  };
+  conflict_clusters: Array<{
+    id: string;
+    notes: string[];
+    score: number;
+    pairs: Array<{
+      note_a: string;
+      note_b: string;
+      score: number;
+      trigger_signals?: string[];
+    }>;
+  }>;
+  near_duplicates: Array<{
+    note_a: string;
+    note_b: string;
+    score: number;
+  }>;
+  decay_candidates: Array<{
+    path: string;
+    tier: string;
+    idle_days: number;
+  }>;
+  broken_links: Array<{
+    path: string;
+    line: number;
+    target: string;
+  }>;
+  hygiene: {
+    open_proposals: number;
+    oversize_notes: string[];
+    unsynced_decisions: string[];
+  };
+  next_steps: string[];
+};
 
 type VaultInfo = {
   name: string;
@@ -48,10 +91,12 @@ export function OverviewView({
   nodes,
   edges,
   proposals,
+  briefs,
   auditEvents,
   busy,
   onCurate,
   onOpenSection,
+  onOpenNote,
   onOpenProposal,
 }: {
   vaults: VaultInfo[];
@@ -59,10 +104,12 @@ export function OverviewView({
   nodes: GraphNode[];
   edges: GraphEdge[];
   proposals: ProposalItem[];
+  briefs: SleepBrief[];
   auditEvents: AuditEvent[];
   busy: boolean;
   onCurate: () => void;
   onOpenSection: (sec: "notes" | "graph" | "proposals" | "settings") => void;
+  onOpenNote: (vault: string, path: string) => void;
   onOpenProposal: (id: string) => void;
 }) {
   const noteLinks = React.useMemo(() => edges.filter((e) => e.kind !== "contains"), [edges]);
@@ -168,6 +215,90 @@ export function OverviewView({
       return Math.max(12, Math.min(72, Math.round(wave * boost * 56)));
     });
   }, []);
+
+  const briefSummary = React.useMemo(() => {
+    let conflicts = 0;
+    let nearDups = 0;
+    let brokenLinks = 0;
+    let oversize = 0;
+    let decay = 0;
+    type Finding = {
+      key: string;
+      vault: string;
+      path: string;
+      badge: string;
+      detail: string;
+      tone: "warn" | "muted";
+    };
+    const findings: Finding[] = [];
+    for (const b of briefs) {
+      const cList = b.conflict_clusters ?? [];
+      const nList = b.near_duplicates ?? [];
+      const blList = b.broken_links ?? [];
+      const ovList = b.hygiene?.oversize_notes ?? [];
+      const decList = b.decay_candidates ?? [];
+      conflicts += cList.length;
+      nearDups += nList.length;
+      brokenLinks += blList.length;
+      oversize += ovList.length;
+      decay += decList.length;
+
+      for (const c of cList) {
+        const pair = c.pairs?.[0];
+        if (!pair) continue;
+        findings.push({
+          key: `conflict:${b.vault}:${c.id}`,
+          vault: b.vault,
+          path: pair.note_a,
+          badge: "conflict",
+          detail: `${pair.note_a} <-> ${pair.note_b}`,
+          tone: "warn",
+        });
+      }
+      for (const bl of blList) {
+        findings.push({
+          key: `link:${b.vault}:${bl.path}:${bl.line}:${bl.target}`,
+          vault: b.vault,
+          path: bl.path,
+          badge: "broken link",
+          detail: `${bl.path}:${bl.line} -> ${bl.target}`,
+          tone: "warn",
+        });
+      }
+      for (const p of ovList) {
+        findings.push({
+          key: `oversize:${b.vault}:${p}`,
+          vault: b.vault,
+          path: p,
+          badge: "oversize",
+          detail: `${p} exceeds note size cap`,
+          tone: "muted",
+        });
+      }
+      for (const nd of nList) {
+        findings.push({
+          key: `dup:${b.vault}:${nd.note_a}:${nd.note_b}`,
+          vault: b.vault,
+          path: nd.note_a,
+          badge: "duplicate",
+          detail: `${nd.note_a} ~ ${nd.note_b} (${Math.round(nd.score * 100)}%)`,
+          tone: "muted",
+        });
+      }
+      for (const d of decList) {
+        findings.push({
+          key: `decay:${b.vault}:${d.path}`,
+          vault: b.vault,
+          path: d.path,
+          badge: "decay",
+          detail: `${d.path} · idle ${d.idle_days}d`,
+          tone: "muted",
+        });
+      }
+    }
+    const total = conflicts + nearDups + brokenLinks + oversize + decay;
+    return { conflicts, nearDups, brokenLinks, oversize, decay, total, findings: findings.slice(0, 6) };
+  }, [briefs]);
 
   return (
     <div className="flex-1 overflow-y-auto px-6 py-6 md:px-10 md:py-8">
@@ -461,6 +592,86 @@ export function OverviewView({
             )}
           </div>
         </div>
+
+        {/* Row 3: Curation Sleep Brief (from GET /api/v1/curate/brief) */}
+        {briefs.length > 0 && (
+          <div className="rounded-lg border border-border bg-[#121317] p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="text-sm font-medium text-foreground">Curation Brief</span>
+                {briefSummary.total === 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                    <CheckCircle size={12} />
+                    Clean
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300 tabular-nums">
+                    <Warning size={12} />
+                    {briefSummary.total} {briefSummary.total === 1 ? "item" : "items"}
+                  </span>
+                )}
+              </div>
+              <Button variant="outline" size="sm" disabled={busy} onClick={onCurate}>
+                Run Curate
+              </Button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 divide-y divide-border rounded-md border border-border bg-[#0e0f13] sm:grid-cols-5 sm:divide-x sm:divide-y-0">
+              {[
+                { label: "Conflicts", value: briefSummary.conflicts },
+                { label: "Duplicates", value: briefSummary.nearDups },
+                { label: "Broken Links", value: briefSummary.brokenLinks },
+                { label: "Oversize", value: briefSummary.oversize },
+                { label: "Decay", value: briefSummary.decay },
+              ].map((kpi) => (
+                <div key={kpi.label} className="px-4 py-3">
+                  <div className="text-[11px] text-muted-foreground">{kpi.label}</div>
+                  <div className="mt-1 text-xl font-normal tabular-nums text-foreground">{kpi.value}</div>
+                </div>
+              ))}
+            </div>
+
+            {briefSummary.findings.length > 0 ? (
+              <div className="mt-4 space-y-2">
+                {briefSummary.findings.map((f) => (
+                  <Button
+                    key={f.key}
+                    variant="outline"
+                    onClick={() => onOpenNote(f.vault, f.path)}
+                    className="h-auto w-full justify-between bg-[#0e0f13]/80 px-3.5 py-2.5 text-left"
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      {f.badge === "broken link" ? (
+                        <LinkBreak size={14} className="shrink-0 text-amber-300" />
+                      ) : f.badge === "conflict" ? (
+                        <Warning size={14} className="shrink-0 text-amber-300" />
+                      ) : (
+                        <FileText size={14} className="shrink-0 text-muted-foreground" />
+                      )}
+                      <span className="truncate text-xs text-foreground">{f.detail}</span>
+                    </span>
+                    <span className="ml-3 flex shrink-0 items-center gap-2 text-[11px]">
+                      <span
+                        className={
+                          f.tone === "warn"
+                            ? "rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300"
+                            : "rounded bg-zinc-800 px-1.5 py-0.5 text-muted-foreground"
+                        }
+                      >
+                        {f.badge}
+                      </span>
+                      <span className="text-muted-foreground">{f.vault}</span>
+                    </span>
+                  </Button>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-4 text-xs text-muted-foreground">
+                No conflicts, broken links, near-duplicates, oversize notes, or decay candidates detected across active vaults.
+              </p>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

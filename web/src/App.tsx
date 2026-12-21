@@ -19,7 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { MarkdownView } from "@/components/MarkdownView";
 import { GraphView, type GraphEdge, type GraphNode } from "@/components/GraphView";
 import { SettingsView } from "@/components/SettingsView";
-import { OverviewView } from "@/components/OverviewView";
+import { OverviewView, type SleepBrief } from "@/components/OverviewView";
 import { EpisodesView, type EpisodeFocus } from "@/components/EpisodesView";
 import { cn } from "@/lib/utils";
 
@@ -69,12 +69,15 @@ type ProposalItem = {
   id: string;
   vault: string;
   kind: string;
+  edit_op?: string;
+  section?: string;
   path: string;
   reason: string;
   author: string;
   status: string;
   created_at: string;
   diff: string;
+  stale?: boolean;
 };
 
 type AuditEvent = {
@@ -142,6 +145,7 @@ export function App() {
 
   const [proposals, setProposals] = React.useState<ProposalItem[]>([]);
   const [selectedPropId, setSelectedPropId] = React.useState<string | null>(null);
+  const [briefs, setBriefs] = React.useState<SleepBrief[]>([]);
   const [auditEvents, setAuditEvents] = React.useState<AuditEvent[]>([]);
 
   const [busy, setBusy] = React.useState(false);
@@ -156,12 +160,13 @@ export function App() {
 
   const loadAll = React.useCallback(async () => {
     try {
-      const [stRes, notesRes, graphRes, propRes, audRes] = await Promise.all([
+      const [stRes, notesRes, graphRes, propRes, audRes, briefRes] = await Promise.all([
         fetch("/api/v1/status"),
         fetch("/api/v1/notes"),
         fetch("/api/v1/graph"),
         fetch("/api/v1/proposals"),
         fetch("/api/v1/audit?n=60"),
+        fetch("/api/v1/curate/brief?full=1"),
       ]);
       if (stRes.ok) {
         const d = await stRes.json();
@@ -185,6 +190,10 @@ export function App() {
       if (audRes.ok) {
         const d = await audRes.json();
         setAuditEvents((d.events ?? []).slice().reverse());
+      }
+      if (briefRes.ok) {
+        const d = await briefRes.json();
+        setBriefs(d.briefs ?? []);
       }
     } catch {
       flash("Backend unreachable");
@@ -341,7 +350,7 @@ export function App() {
           body: JSON.stringify({
             vault: selectedNote.vault,
             path: selectedNote.path,
-            kind: "replace",
+            kind: "update",
             content: draftContent,
             reason: draftReason.trim() || "Edited in Memtwig Studio",
           }),
@@ -704,10 +713,15 @@ export function App() {
             nodes={graphNodes}
             edges={graphEdges}
             proposals={proposals}
+            briefs={briefs}
             auditEvents={auditEvents}
             busy={busy}
             onCurate={() => void triggerAction("/api/v1/curate", "Curation completed")}
             onOpenSection={(s) => setSection(s)}
+            onOpenNote={(v, p) => {
+              setSection("notes");
+              void openNote(v, p, true);
+            }}
             onOpenProposal={(id) => {
               setSelectedPropId(id);
               setSection("proposals");
@@ -1012,7 +1026,14 @@ export function App() {
                       >
                         <div className="flex w-full items-center justify-between gap-2">
                           <span className="truncate text-[13px] font-medium text-foreground">{p.path}</span>
-                          <span className="text-[11px] text-muted-foreground">{p.vault}</span>
+                          <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                            {p.stale && (
+                              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                                STALE
+                              </span>
+                            )}
+                            {p.vault}
+                          </span>
                         </div>
                         <span className="mt-1 line-clamp-2 w-full text-xs text-muted-foreground">
                           {p.reason || p.kind}
@@ -1080,8 +1101,17 @@ export function App() {
                     <div className="mx-auto max-w-[820px] space-y-4">
                       <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
                         <span>{activeProposal.author}</span>
-                        <span>{activeProposal.kind}</span>
+                        <span>
+                          {activeProposal.kind}
+                          {activeProposal.edit_op ? ` (${activeProposal.edit_op})` : ""}
+                          {activeProposal.section ? ` · ${activeProposal.section}` : ""}
+                        </span>
                         <span className="tabular-nums">{activeProposal.created_at}</span>
+                        {activeProposal.stale && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-300">
+                            STALE
+                          </span>
+                        )}
                         {activeProposal.reason && <span className="text-foreground">{activeProposal.reason}</span>}
                       </div>
 
