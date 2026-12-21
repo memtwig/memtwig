@@ -10,10 +10,23 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/memtwig/memtwig/internal/vault"
 )
+
+var rePrivateBlock = regexp.MustCompile(`(?is)<\s*private\s*>.*?</\s*private\s*>`)
+
+func extractPrivateBlocks(s string) []string {
+	return rePrivateBlock.FindAllString(s, -1)
+}
+
+func maskPrivateBlocks(s string) string {
+	return rePrivateBlock.ReplaceAllLiteralString(s, privatePlaceholder)
+}
 
 type Proposal struct {
 	ID        string `json:"id"`
@@ -200,8 +213,81 @@ func appendHistory(vaultRoot string, p Proposal) error {
 	return err
 }
 
+const privatePlaceholder = "[memtwig:private-block-hidden]"
+
+// safeTargetPath resolves relPath inside vaultRoot, rejecting traversal, hidden/dot
+// segments (.git, .curator, .episodes, ..), and symlinks escaping vaultRoot.
+func safeTargetPath(vaultRoot, relPath string) (string, error) {
+	rel := filepath.ToSlash(strings.TrimPrefix(strings.TrimSpace(relPath), "/"))
+	if rel == "" {
+		return "", fmt.Errorf("invalid proposal path: %q", relPath)
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || strings.HasPrefix(seg, ".") {
+			return "", fmt.Errorf("refusing hidden or traversal proposal path: %q", relPath)
+		}
+	}
+	abs, err := vault.SafeJoin(vaultRoot, rel)
+	if err != nil {
+		return "", err
+	}
+	realRoot, err := filepath.EvalSymlinks(vaultRoot)
+	if err != nil {
+		realRoot, _ = filepath.Abs(vaultRoot)
+	}
+	// Walk up to the deepest existing ancestor and verify it stays inside realRoot.
+	cur := abs
+	for {
+		if realCur, err := filepath.EvalSymlinks(cur); err == nil {
+			if realCur != realRoot && !strings.HasPrefix(realCur, realRoot+string(os.PathSeparator)) {
+				return "", fmt.Errorf("symlink escapes vault root: %s", relPath)
+			}
+			break
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return abs, nil
+}
+
+// restorePrivateIfMasked replaces privatePlaceholder markers with the live note's
+// <private> blocks when applying a proposal that was stored masked.
+func restorePrivateIfMasked(target, content string) (string, error) {
+	existing, err := os.ReadFile(target)
+	if err != nil {
+		return content, nil
+	}
+	blocks := extractPrivateBlocks(string(existing))
+	if len(blocks) == 0 {
+		return content, nil
+	}
+	// Legacy proposals stored raw <private> blocks directly.
+	if strings.Count(content, privatePlaceholder) == 0 {
+		if len(extractPrivateBlocks(content)) == len(blocks) {
+			return content, nil
+		}
+		return "", fmt.Errorf("target note has %d <private> block(s): proposal must keep each %s placeholder", len(blocks), privatePlaceholder)
+	}
+	if strings.Count(content, privatePlaceholder) != len(blocks) {
+		return "", fmt.Errorf("target note has %d <private> block(s): expected %d %s placeholders", len(blocks), len(blocks), privatePlaceholder)
+	}
+	for _, b := range blocks {
+		content = strings.Replace(content, privatePlaceholder, b, 1)
+	}
+	return content, nil
+}
+
 func isStaleRejection(p Proposal) bool {
-	return p.Status == StatusRejected && (strings.HasPrefix(strings.ToLower(p.DecisionReason), "stale") || strings.HasPrefix(strings.ToLower(p.Outcome), "stale"))
+	if p.Status != StatusRejected {
+		return false
+	}
+	dr := strings.ToLower(p.DecisionReason)
+	oc := strings.ToLower(p.Outcome)
+	return strings.HasPrefix(dr, "stale") || strings.HasPrefix(oc, "stale") ||
+		strings.HasPrefix(dr, "superseded by ") || strings.HasPrefix(oc, "superseded by ")
 }
 
 // Add records a new proposal unless an identical one is already open or was
@@ -214,14 +300,29 @@ func Add(vaultRoot string, p Proposal) (Proposal, bool, error) {
 		p.Kind = "append"
 	}
 	p.Path = filepath.ToSlash(strings.TrimPrefix(p.Path, "/"))
-	p.ID = DeterministicID(p.Kind, p.Path, p.Content)
+	target, err := safeTargetPath(vaultRoot, p.Path)
+	if err != nil {
+		return p, false, err
+	}
+	idContent := p.Content
+	if p.Kind == "invalidate" && strings.TrimSpace(p.Needle) != "" {
+		idContent = p.InvalidateNeedle() + "\n" + p.Content
+	}
+	p.ID = DeterministicID(p.Kind, p.Path, idContent)
 	if p.CreatedAt == "" {
 		p.CreatedAt = time.Now().Format("2006-01-02")
 	}
 	p.Status = StatusOpen
 	p.ClosedAt, p.Outcome, p.DecisionReason = "", "", ""
+
+	release, lerr := acquireLock(vaultRoot)
+	if lerr != nil {
+		return p, false, lerr
+	}
+	defer release()
+
 	if p.BaseHash == "" {
-		p.BaseHash = FileHash(filepath.Join(vaultRoot, filepath.FromSlash(p.Path)))
+		p.BaseHash = FileHash(target)
 	}
 
 	if closedIDs(vaultRoot)[p.ID] {
@@ -319,7 +420,11 @@ func List(vaultRoot string, includeClosed bool) ([]Proposal, error) {
 // stale. Proposals without BaseHash (made before v1.7.0) are stale for
 // update, delete and split, and for create when the file now exists.
 func IsStale(vaultRoot string, p Proposal) bool {
-	current := FileHash(filepath.Join(vaultRoot, filepath.FromSlash(p.Path)))
+	target, err := safeTargetPath(vaultRoot, p.Path)
+	if err != nil {
+		return true
+	}
+	current := FileHash(target)
 	switch p.Kind {
 	case "append", "review", "archive":
 		return false
@@ -344,6 +449,12 @@ func Approve(vaultRoot, id string) (Proposal, error) {
 }
 
 func approve(vaultRoot, id, reason string) (Proposal, error) {
+	release, err := acquireLock(vaultRoot)
+	if err != nil {
+		return Proposal{}, err
+	}
+	defer release()
+
 	all, err := LoadAll(vaultRoot)
 	if err != nil {
 		return Proposal{}, err
@@ -355,18 +466,22 @@ func approve(vaultRoot, id, reason string) (Proposal, error) {
 	if p.Status != StatusOpen {
 		return p, fmt.Errorf("proposal %s is already %s", id, p.Status)
 	}
+	target, err := safeTargetPath(vaultRoot, p.Path)
+	if err != nil {
+		return p, err
+	}
 	if IsStale(vaultRoot, p) {
 		return p, fmt.Errorf("proposal %s on %s: %w", id, p.Path, ErrStale)
 	}
 
-	target := filepath.Join(vaultRoot, filepath.FromSlash(p.Path))
 	outcome := "applied"
 	switch p.Kind {
 	case "create", "update":
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return p, err
+		finalContent, rerr := restorePrivateIfMasked(target, p.Content)
+		if rerr != nil {
+			return p, rerr
 		}
-		if err := os.WriteFile(target, []byte(p.Content), 0o644); err != nil {
+		if err := vault.WriteFileAtomic(target, []byte(finalContent), 0o644); err != nil {
 			return p, err
 		}
 	case "append":
@@ -383,6 +498,9 @@ func approve(vaultRoot, id, reason string) (Proposal, error) {
 			return p, werr
 		}
 	case "delete":
+		if err := vault.ValidateDeletableNotePath(p.Path); err != nil {
+			return p, err
+		}
 		if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return p, err
 		}
@@ -437,6 +555,11 @@ func Expire(vaultRoot string, maxAgeDays int, now time.Time) ([]Proposal, error)
 	if maxAgeDays <= 0 {
 		return nil, nil
 	}
+	release, err := acquireLock(vaultRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	all, err := LoadAll(vaultRoot)
 	if err != nil {
 		return nil, err
@@ -487,11 +610,14 @@ func FormatDiff(vaultRoot string, p Proposal) string {
 	switch p.Kind {
 	case "invalidate":
 		sb.WriteString(fmt.Sprintf("--- a/%s\n+++ b/%s\n@@ invalidate: move lines matching %q to archive/ @@\n", p.Path, p.Path, p.InvalidateNeedle()))
-		if raw, err := os.ReadFile(filepath.Join(vaultRoot, filepath.FromSlash(p.Path))); err == nil {
-			needle := strings.ToLower(p.InvalidateNeedle())
-			for _, l := range strings.Split(string(raw), "\n") {
-				if needle != "" && strings.Contains(strings.ToLower(l), needle) {
-					sb.WriteString("- " + l + "\n")
+		if target, serr := safeTargetPath(vaultRoot, p.Path); serr == nil {
+			if raw, err := os.ReadFile(target); err == nil {
+				masked := maskPrivateBlocks(string(raw))
+				needle := strings.ToLower(p.InvalidateNeedle())
+				for _, l := range strings.Split(masked, "\n") {
+					if needle != "" && strings.Contains(strings.ToLower(l), needle) {
+						sb.WriteString("- " + l + "\n")
+					}
 				}
 			}
 		}
@@ -509,15 +635,23 @@ func FormatDiff(vaultRoot string, p Proposal) string {
 		}
 		return sb.String()
 	}
-	target := filepath.Join(vaultRoot, filepath.FromSlash(p.Path))
+	target, serr := safeTargetPath(vaultRoot, p.Path)
+	if serr != nil {
+		return fmt.Sprintf("--- a/%s\n+++ b/%s\n@@ invalid path: %s @@\n", p.Path, p.Path, serr.Error())
+	}
 	existingBytes, err := os.ReadFile(target)
+	maskedExisting := ""
+	if err == nil {
+		maskedExisting = maskPrivateBlocks(string(existingBytes))
+	}
+	maskedProposed := maskPrivateBlocks(p.Content)
 	if p.Kind == "delete" {
 		sb.WriteString(fmt.Sprintf("--- a/%s\n+++ /dev/null\n", p.Path))
 		if err != nil {
 			sb.WriteString("@@ file already missing @@\n")
 			return sb.String()
 		}
-		existing := strings.Split(strings.TrimRight(string(existingBytes), "\n"), "\n")
+		existing := strings.Split(strings.TrimRight(maskedExisting, "\n"), "\n")
 		sb.WriteString(fmt.Sprintf("@@ -1,%d +0,0 @@\n", len(existing)))
 		for _, l := range existing {
 			sb.WriteString("- " + l + "\n")
@@ -527,13 +661,13 @@ func FormatDiff(vaultRoot string, p Proposal) string {
 	sb.WriteString(fmt.Sprintf("--- a/%s\n+++ b/%s\n", p.Path, p.Path))
 	if err != nil {
 		sb.WriteString("@@ new file @@\n")
-		for _, l := range strings.Split(strings.TrimRight(p.Content, "\n"), "\n") {
+		for _, l := range strings.Split(strings.TrimRight(maskedProposed, "\n"), "\n") {
 			sb.WriteString("+ " + l + "\n")
 		}
 		return sb.String()
 	}
-	existing := strings.Split(strings.TrimRight(string(existingBytes), "\n"), "\n")
-	proposed := strings.Split(strings.TrimRight(p.Content, "\n"), "\n")
+	existing := strings.Split(strings.TrimRight(maskedExisting, "\n"), "\n")
+	proposed := strings.Split(strings.TrimRight(maskedProposed, "\n"), "\n")
 	switch p.Kind {
 	case "append":
 		start := len(existing) - 3
@@ -641,6 +775,11 @@ func lineDiff(a, b []string, ctx int) string {
 // Reject marks a proposal rejected and writes it to append-only history so it never reopens
 // (unless the reason starts with "stale", which allows a fresh proposal on the current note).
 func Reject(vaultRoot, id, reason string) (Proposal, error) {
+	release, err := acquireLock(vaultRoot)
+	if err != nil {
+		return Proposal{}, err
+	}
+	defer release()
 	all, err := LoadAll(vaultRoot)
 	if err != nil {
 		return Proposal{}, err

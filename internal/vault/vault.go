@@ -36,13 +36,16 @@ type Note struct {
 }
 
 type frontmatter struct {
-	Status    string   `yaml:"status"`
-	Stato     string   `yaml:"stato"`
-	ValidFrom string   `yaml:"valid_from"`
-	Updated   string   `yaml:"updated"`
-	Owner     string   `yaml:"owner"`
-	Trust     string   `yaml:"trust"`
-	Tags      []string `yaml:"tags"`
+	Status       string   `yaml:"status"`
+	Stato        string   `yaml:"stato"`
+	ValidFrom    string   `yaml:"valid_from"`
+	ValidoDal    string   `yaml:"valido_dal"`
+	Updated      string   `yaml:"updated"`
+	Aggiornato   string   `yaml:"aggiornato"`
+	Owner        string   `yaml:"owner"`
+	Proprietario string   `yaml:"proprietario"`
+	Trust        string   `yaml:"trust"`
+	Tags         []string `yaml:"tags"`
 }
 
 var (
@@ -111,6 +114,34 @@ func SafeJoin(root, rel string) (string, error) {
 	return target, nil
 }
 
+// WriteFileAtomic writes data to abs via a temporary file in the same directory
+// and an atomic rename so a crash or concurrent reader never observes a truncated note.
+func WriteFileAtomic(abs string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(abs)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".memtwig-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	_, werr := tmp.Write(data)
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Chmod(name, perm)
+	}
+	if werr == nil {
+		werr = os.Rename(name, abs)
+	}
+	if werr != nil {
+		_ = os.Remove(name)
+	}
+	return werr
+}
+
 // ValidateDeletableNotePath checks that relPath targets a regular live Markdown note
 // rather than a protected directory, generated index, archive, or append-only decision log.
 func ValidateDeletableNotePath(relPath string) error {
@@ -129,8 +160,11 @@ func ValidateDeletableNotePath(relPath string) error {
 		return fmt.Errorf("append-only decision log cannot be deleted: %s", clean)
 	}
 	for _, seg := range strings.Split(clean, "/") {
+		if strings.HasPrefix(seg, ".") {
+			return fmt.Errorf("protected hidden path cannot be deleted: %s", clean)
+		}
 		switch strings.ToLower(seg) {
-		case ".git", ".curator", "private", "archive", "archivio", "bin", "node_modules":
+		case "private", "archive", "archivio", "bin", "node_modules":
 			return fmt.Errorf("protected path cannot be deleted: %s", clean)
 		}
 	}
@@ -277,16 +311,17 @@ func ParseNoteBytes(vaultName, abs, relPath string, rawBytes []byte) Note {
 	}
 
 	// 1. YAML frontmatter if present
+	var fmRaw string
 	if strings.HasPrefix(raw, "---\n") || strings.HasPrefix(raw, "---\r\n") {
 		rest := raw[4:]
 		if idx := strings.Index(rest, "\n---"); idx >= 0 {
-			fmRaw := rest[:idx]
+			fmRaw = rest[:idx]
 			var fm frontmatter
 			if err := yaml.Unmarshal([]byte(fmRaw), &fm); err == nil {
 				n.Status = normalizeStatus(firstNonEmpty(fm.Status, fm.Stato))
-				n.ValidFrom = fm.ValidFrom
-				n.Updated = fm.Updated
-				n.Owner = fm.Owner
+				n.ValidFrom = firstNonEmpty(fm.ValidFrom, fm.ValidoDal)
+				n.Updated = firstNonEmpty(fm.Updated, fm.Aggiornato)
+				n.Owner = firstNonEmpty(fm.Owner, fm.Proprietario)
 				n.Trust = fm.Trust
 				n.Tags = fm.Tags
 			}
@@ -295,13 +330,19 @@ func ParseNoteBytes(vaultName, abs, relPath string, rawBytes []byte) Note {
 		}
 	}
 
-	// 2. Fallback lightweight headers in first 12 lines (compatible with ~/notes)
-	lines := strings.Split(n.Body, "\n")
-	limit := 12
-	if len(lines) < limit {
-		limit = len(lines)
+	// 2. Fallback lightweight headers: scan frontmatter lines first (recovers owner/status
+	// even if YAML has a syntax quirk), then the first 12 body lines (compatible with ~/notes).
+	var headerLines []string
+	if fmRaw != "" {
+		headerLines = append(headerLines, strings.Split(fmRaw, "\n")...)
 	}
-	for _, line := range lines[:limit] {
+	bodyLines := strings.Split(n.Body, "\n")
+	limit := 12
+	if len(bodyLines) < limit {
+		limit = len(bodyLines)
+	}
+	headerLines = append(headerLines, bodyLines[:limit]...)
+	for _, line := range headerLines {
 		trimmed := strings.TrimSpace(line)
 		if n.Status == "" {
 			if m := reStatus.FindStringSubmatch(trimmed); len(m) == 2 {

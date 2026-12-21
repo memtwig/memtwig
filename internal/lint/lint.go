@@ -58,7 +58,7 @@ var (
 		{"bearer_token", regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9_\-\.=]{24,}`)},
 		{"secret_assignment", regexp.MustCompile(`(?i)\b(?:password|passwd|secret|token|api[_-]?key)\b\s*[:=]\s*["']?[A-Za-z0-9_\-/+=]{12,}`)},
 		{"url_with_creds", regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+.\-]*://[^/\s:@]+:[^/\s@]+@`)},
-		{"private_key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
+		{"private_key", regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)},
 	}
 
 	reConflictMarker = regexp.MustCompile(`(?m)^(?:<<<<<<< |>>>>>>> |=======\r?$)`)
@@ -441,12 +441,24 @@ func RedactPrivateSnippet(snippet, fullRaw string) string {
 	}
 	var kept []string
 	for _, line := range strings.Split(out, "\n") {
-		t := strings.TrimSpace(line)
+		t := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(line), "…"))
 		hidden := false
 		if len(t) >= 4 {
 			for _, b := range blocks {
 				if strings.Contains(b, t) {
 					hidden = true
+					break
+				}
+			}
+		} else if len(t) > 0 {
+			for _, b := range blocks {
+				for _, bl := range strings.Split(b, "\n") {
+					if strings.TrimSpace(bl) == t {
+						hidden = true
+						break
+					}
+				}
+				if hidden {
 					break
 				}
 			}

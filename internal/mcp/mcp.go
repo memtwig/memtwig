@@ -374,7 +374,8 @@ func (s *Server) readProfileResource() (string, error) {
 			if err != nil {
 				continue
 			}
-			return string(data), nil
+			redacted, _ := lint.RedactSecrets(string(data))
+			return lint.StripInvisibleUnicode(lint.ReplacePrivateBlocks(redacted, PrivatePlaceholder)), nil
 		}
 	}
 	return "", nil
@@ -415,13 +416,19 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		out := make([]vInfo, 0, len(active))
 		for _, av := range active {
 			props, _ := proposal.List(config.ExpandHome(av.Config.Path), false)
+			visible := 0
+			for _, p := range props {
+				if av.AllowsPath(p.Path) {
+					visible++
+				}
+			}
 			out = append(out, vInfo{
 				Name:          av.Name,
 				Kind:          av.Config.Kind,
 				DefaultWrite:  av.Config.DefaultWrite,
 				FullAccess:    av.FullAccess,
 				MatchReason:   av.MatchReason,
-				OpenProposals: len(props),
+				OpenProposals: visible,
 			})
 		}
 		b, _ := json.MarshalIndent(out, "", "  ")
@@ -456,7 +463,11 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			}
 			searchCfg = &cp
 		}
-		limit := intArg("limit", s.Cfg.Retrieval.DefaultTopK)
+		defaultTopK := 5
+		if s.Cfg != nil && s.Cfg.Retrieval.DefaultTopK > 0 {
+			defaultTopK = s.Cfg.Retrieval.DefaultTopK
+		}
+		limit := intArg("limit", defaultTopK)
 		opts := search.Options{
 			TopK:        limit,
 			QueryVector: s.QueryVector,
@@ -610,6 +621,9 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		if hasDotPrefixedSegment(relPath) {
 			return hiddenPathMessage(relPath), true
 		}
+		if hasDotPrefixedSegment(relPath) {
+			return hiddenPathMessage(relPath), true
+		}
 		av, ok := findAllowedVault(s.activeVaults(""), vName)
 		if !ok || !av.AllowsPath(relPath) {
 			return fmt.Sprintf("access denied to %s:%s in current scope", vName, relPath), true
@@ -675,7 +689,7 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 			return err.Error(), true
 		}
-		if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+		if err := vault.WriteFileAtomic(abs, []byte(content), 0o644); err != nil {
 			return err.Error(), true
 		}
 		s.recordNoteUsage(ctx, vName, curator.UsageEdit, relPath)
@@ -686,6 +700,9 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		relPath := filepath.ToSlash(strings.TrimPrefix(strArg("path"), "/"))
 		if vName == "" || relPath == "" {
 			return "vault and path are required", true
+		}
+		if hasDotPrefixedSegment(relPath) {
+			return hiddenPathMessage(relPath), true
 		}
 		av, ok := findAllowedVault(s.activeVaults(""), vName)
 		if !ok || !av.AllowsPath(relPath) {
@@ -727,7 +744,15 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		vName := strArg("vault")
 		relPath := filepath.ToSlash(strings.TrimPrefix(strArg("path"), "/"))
 		content := strArg("content")
-		kind := strArg("kind")
+		kind := strings.ToLower(strings.TrimSpace(strArg("kind")))
+		if kind == "" {
+			kind = "append"
+		}
+		switch kind {
+		case "append", "update", "create", "delete", "invalidate":
+		default:
+			return fmt.Sprintf("invalid proposal kind %q (use append, update, create, delete, or invalidate)", kind), true
+		}
 		reason := strArg("reason")
 		needle := strings.TrimSpace(strArg("needle"))
 		if kind == "invalidate" && content == "" {
@@ -768,8 +793,11 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		if err != nil {
 			return err.Error(), true
 		}
-		if kind == "update" {
-			if content, err = restorePrivateBlocks(proposeAbs, content); err != nil {
+		if kind == "update" || kind == "create" {
+			// Verify private block placeholders match the live note, but store the
+			// masked content in proposals.json so raw <private> data is never persisted
+			// in git-tracked proposal files; proposal.Approve restores them on apply.
+			if _, err = restorePrivateBlocks(proposeAbs, content); err != nil {
 				return err.Error(), true
 			}
 		}
@@ -801,7 +829,17 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		return fmt.Sprintf("proposal %s queued for review on %s:%s", p.ID, vName, relPath), false
 
 	case "memory_proposals":
-		active := s.activeVaults(strArg("vault"))
+		baseActive := s.activeVaults("")
+		var active []scope.ActiveVault
+		if vArg := strArg("vault"); vArg != "" {
+			av, ok := findAllowedVault(baseActive, vArg)
+			if !ok {
+				return fmt.Sprintf("vault %q is not in current scope", vArg), true
+			}
+			active = []scope.ActiveVault{av}
+		} else {
+			active = baseActive
+		}
 		var sb strings.Builder
 		total := 0
 		for _, av := range active {
@@ -811,14 +849,18 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 				return err.Error(), true
 			}
 			for _, p := range props {
+				if !av.AllowsPath(p.Path) {
+					continue
+				}
 				total++
 				stale := ""
 				if proposal.IsStale(root, p) {
 					stale = " [STALE: note changed since creation, reject it]"
 				}
+				diff := lint.StripInvisibleUnicode(lint.ReplacePrivateBlocks(proposal.FormatDiff(root, p), PrivatePlaceholder))
 				sb.WriteString(fmt.Sprintf("=== %s  vault=%s  kind=%s  path=%s  created=%s  author=%s%s\nreason: %s\n%s\n",
-					p.ID, av.Name, p.Kind, p.Path, p.CreatedAt, p.Author, stale, p.Reason,
-					lint.StripInvisibleUnicode(lint.ReplacePrivateBlocks(proposal.FormatDiff(root, p), PrivatePlaceholder))))
+					p.ID, av.Name, p.Kind, p.Path, p.CreatedAt, p.Author, stale, lint.StripInvisibleUnicode(p.Reason),
+					lint.WrapUntrustedData(NoteDataTag, lint.UntrustedAttr("proposal", p.ID), diff)))
 			}
 		}
 		if total == 0 {
@@ -851,11 +893,30 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			if !ok {
 				continue
 			}
+			if hasDotPrefixedSegment(existing.Path) {
+				return hiddenPathMessage(existing.Path), true
+			}
 			if !av.AllowsPath(existing.Path) {
 				return fmt.Sprintf("access denied to %s:%s in current scope", av.Name, existing.Path), true
 			}
 			if av.Config.DefaultWrite == "readonly" {
 				return fmt.Sprintf("vault %q is readonly", av.Name), true
+			}
+			if _, err := s.resolveNotePath(root, existing.Path); err != nil {
+				return err.Error(), true
+			}
+			act := strings.ToLower(strings.TrimSpace(action))
+			if act == "approve" || act == "ok" || act == "yes" {
+				if existing.Kind == "delete" {
+					if err := vault.ValidateDeletableNotePath(existing.Path); err != nil {
+						return err.Error(), true
+					}
+				}
+				if existing.Kind != "delete" {
+					if findings := s.scanWriteSecrets(existing.Content); len(findings) > 0 {
+						return lint.SecretRejectionMessage(findings), true
+					}
+				}
 			}
 			p, err := proposal.Decide(root, id, action, reason)
 			if errors.Is(err, proposal.ErrStale) {
@@ -888,6 +949,9 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			project = vName
 		}
 		notePath = filepath.ToSlash(strings.TrimPrefix(notePath, "/"))
+		if notePath != "" && hasDotPrefixedSegment(notePath) {
+			return hiddenPathMessage(notePath), true
+		}
 		decisionRel := "decisions/" + time.Now().Format("2006-01") + ".md"
 		if !av.AllowsPath(decisionRel) {
 			return fmt.Sprintf("access denied to %s:%s in current scope", vName, decisionRel), true

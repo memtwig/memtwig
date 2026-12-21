@@ -3,6 +3,7 @@ package scope
 import (
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -129,12 +130,15 @@ func Resolve(cfg *config.Config, cwd string, explicitVault string) []ActiveVault
 
 // AllowsPath reports whether relPath (slash-separated) inside this ActiveVault is readable.
 func (a ActiveVault) AllowsPath(relPath string) bool {
+	clean := path.Clean(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "/"))
+	if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return false
+	}
 	if a.FullAccess {
 		return true
 	}
-	relPath = filepath.ToSlash(relPath)
 	for _, pat := range a.PathGlobs {
-		if matchGlob(pat, relPath) {
+		if matchGlob(pat, clean) {
 			return true
 		}
 	}
@@ -183,7 +187,11 @@ func matchGlob(pattern, target string) bool {
 	}
 	if strings.HasSuffix(pattern, "/*") {
 		prefix := strings.TrimSuffix(pattern, "/*")
-		return strings.HasPrefix(target, prefix+"/")
+		if !strings.HasPrefix(target, prefix+"/") {
+			return false
+		}
+		rest := strings.TrimPrefix(target, prefix+"/")
+		return rest != "" && !strings.Contains(rest, "/")
 	}
 	ok, _ := filepath.Match(pattern, target)
 	return ok

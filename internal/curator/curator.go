@@ -214,8 +214,16 @@ var reHeaderLine = regexp.MustCompile(`(?i)^(?:status|stato|updated|aggiornato|o
 // Invalidate moves lines matching needle from a live note into <dir>/archive/<file> (append-only)
 // and leaves a dated pointer in the live note.
 func Invalidate(vaultRoot, relPath, needle, reason string) (int, string, error) {
-	relPath = filepath.ToSlash(strings.TrimPrefix(relPath, "/"))
-	abs := filepath.Join(vaultRoot, filepath.FromSlash(relPath))
+	relPath = filepath.ToSlash(strings.TrimPrefix(strings.TrimSpace(relPath), "/"))
+	for _, seg := range strings.Split(relPath, "/") {
+		if seg == "" || strings.HasPrefix(seg, ".") {
+			return 0, "", fmt.Errorf("invalid note path %q", relPath)
+		}
+	}
+	abs, err := vault.SafeJoin(vaultRoot, relPath)
+	if err != nil {
+		return 0, "", err
+	}
 	raw, err := os.ReadFile(abs)
 	if err != nil {
 		return 0, "", err
@@ -223,11 +231,41 @@ func Invalidate(vaultRoot, relPath, needle, reason string) (int, string, error) 
 	lines := strings.Split(string(raw), "\n")
 	var kept, moved []string
 	lowerNeedle := strings.ToLower(strings.TrimSpace(needle))
-	for _, l := range lines {
-		if lowerNeedle != "" && strings.Contains(strings.ToLower(l), lowerNeedle) {
+	inFM := false
+	inPrivate := false
+	inAuto := false
+	for i, l := range lines {
+		trim := strings.TrimSpace(l)
+		if i == 0 && trim == "---" {
+			inFM = true
+			kept = append(kept, l)
+			continue
+		}
+		if inFM {
+			kept = append(kept, l)
+			if trim == "---" {
+				inFM = false
+			}
+			continue
+		}
+		low := strings.ToLower(l)
+		if strings.Contains(low, "memtwig:auto:start") {
+			inAuto = true
+		}
+		if strings.Contains(low, "<private") {
+			inPrivate = true
+		}
+		protected := inAuto || inPrivate || strings.HasPrefix(trim, "#") || (i < 15 && reHeaderLine.MatchString(trim))
+		if !protected && lowerNeedle != "" && strings.Contains(low, lowerNeedle) {
 			moved = append(moved, l)
 		} else {
 			kept = append(kept, l)
+		}
+		if strings.Contains(low, "</private>") {
+			inPrivate = false
+		}
+		if strings.Contains(low, "memtwig:auto:end") {
+			inAuto = false
 		}
 	}
 	if len(moved) == 0 {
@@ -267,7 +305,7 @@ func Invalidate(vaultRoot, relPath, needle, reason string) (int, string, error) 
 		body += "\n"
 	}
 	body += pointer + "\n"
-	if err := os.WriteFile(abs, []byte(body), 0o644); err != nil {
+	if err := vault.WriteFileAtomic(abs, []byte(body), 0o644); err != nil {
 		return 0, "", err
 	}
 	return len(moved), archiveRel, nil

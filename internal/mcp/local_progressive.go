@@ -42,8 +42,9 @@ const (
 var (
 	reMDHeading  = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*#*\s*$`)
 	reHeaderKV   = regexp.MustCompile(`^[\p{L}_][\p{L}\p{N}_ -]{0,40}:\s*\S`)
-	reDateBullet = regexp.MustCompile(`^\[\d{4}-\d{2}-\d{2}`)
-	reUpdatedHdr = regexp.MustCompile(`(?i)^(aggiornato|updated|last[_ -]updated)\s*:\s*\d{4}-\d{2}-\d{2}\s*$`)
+	reDateBullet     = regexp.MustCompile(`^\[\d{4}-\d{2}-\d{2}`)
+	reUpdatedHdr     = regexp.MustCompile(`(?i)^(aggiornato|updated|last[_ -]updated)\s*:\s*\d{4}-\d{2}-\d{2}\s*$`)
+	rePrivateOpenTag = regexp.MustCompile(`(?i)<\s*private\b`)
 )
 
 // progressiveState is per-Server memory of the last search hits (for conversion telemetry).
@@ -82,6 +83,12 @@ func (p *progressiveState) take(vaultName, rel string) []string {
 	k := vaultName + "|" + rel
 	shas := p.hits[k]
 	delete(p.hits, k)
+	for i, existing := range p.keys {
+		if existing == k {
+			p.keys = append(p.keys[:i], p.keys[i+1:]...)
+			break
+		}
+	}
 	return shas
 }
 
@@ -138,7 +145,7 @@ func (s *Server) progressiveToolDefinitions(tools []map[string]any) []map[string
 				"paths":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Batch read: up to 10 paths (\"path\" in `vault`, or \"vault:path\")"},
 			})
 			if schema, ok := t["inputSchema"].(map[string]any); ok {
-				schema["required"] = []string{"vault"}
+				delete(schema, "required")
 			}
 		}
 		out = append(out, t)
@@ -568,14 +575,19 @@ type lpSection struct {
 // line before the next heading of the same or higher level (subsections included).
 func lpParseSections(lines []string) []lpSection {
 	var secs []lpSection
-	inFence := false
+	var fenceChar byte
+	fenceLen := 0
 	for i, l := range lines {
 		t := strings.TrimSpace(l)
-		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
-			inFence = !inFence
-			continue
-		}
-		if inFence {
+		if fenceLen == 0 {
+			if ch, n := fenceMarker(t); n >= 3 {
+				fenceChar, fenceLen = ch, n
+				continue
+			}
+		} else {
+			if ch, n := fenceMarker(t); ch == fenceChar && n >= fenceLen && strings.TrimSpace(t[n:]) == "" {
+				fenceChar, fenceLen = 0, 0
+			}
 			continue
 		}
 		if m := reMDHeading.FindStringSubmatch(l); m != nil {
@@ -601,6 +613,18 @@ func lpParseSections(lines []string) []lpSection {
 		secs[i].Bytes = n
 	}
 	return secs
+}
+
+func fenceMarker(t string) (byte, int) {
+	if len(t) < 3 || (t[0] != '`' && t[0] != '~') {
+		return 0, 0
+	}
+	ch := t[0]
+	n := 0
+	for n < len(t) && t[n] == ch {
+		n++
+	}
+	return ch, n
 }
 
 func lpSlug(s string) string {
@@ -629,15 +653,37 @@ func lpFindSection(secs []lpSection, q string, unique bool) (lpSection, error) {
 	if lq == "" {
 		return lpSection{}, fmt.Errorf("section is required")
 	}
+	var exactHits []lpSection
 	for _, s := range secs {
 		if strings.ToLower(s.Title) == lq {
-			return s, nil
+			exactHits = append(exactHits, s)
 		}
 	}
+	if len(exactHits) == 1 || (len(exactHits) > 1 && !unique) {
+		return exactHits[0], nil
+	}
+	if len(exactHits) > 1 {
+		names := make([]string, len(exactHits))
+		for i, h := range exactHits {
+			names[i] = fmt.Sprintf("%q (line %d)", h.Title, h.Start)
+		}
+		return lpSection{}, fmt.Errorf("section %q is ambiguous: %s", q, strings.Join(names, ", "))
+	}
+	var slugHits []lpSection
 	for _, s := range secs {
 		if sq != "" && lpSlug(s.Title) == sq {
-			return s, nil
+			slugHits = append(slugHits, s)
 		}
+	}
+	if len(slugHits) == 1 || (len(slugHits) > 1 && !unique) {
+		return slugHits[0], nil
+	}
+	if len(slugHits) > 1 {
+		names := make([]string, len(slugHits))
+		for i, h := range slugHits {
+			names[i] = fmt.Sprintf("%q (line %d)", h.Title, h.Start)
+		}
+		return lpSection{}, fmt.Errorf("section %q is ambiguous: %s", q, strings.Join(names, ", "))
 	}
 	var hits []lpSection
 	for _, s := range secs {
@@ -819,10 +865,10 @@ func (s *Server) callMemoryEdit(ctx context.Context, args map[string]any) (strin
 	if err != nil {
 		return err.Error(), true
 	}
-	if strings.Contains(strings.ToLower(inserted), "<private") {
+	if rePrivateOpenTag.MatchString(inserted) {
 		return "memory_edit cannot add <private> blocks: ask the user to edit private content directly", true
 	}
-	if findings := s.scanWriteSecrets(inserted); len(findings) > 0 {
+	if findings := s.scanWriteSecrets(updated); len(findings) > 0 {
 		return lint.SecretRejectionMessage(findings), true
 	}
 	if updated == masked {
@@ -833,7 +879,7 @@ func (s *Server) callMemoryEdit(ctx context.Context, args map[string]any) (strin
 	if err != nil {
 		return err.Error(), true
 	}
-	if err := os.WriteFile(abs, []byte(final), 0o644); err != nil {
+	if err := vault.WriteFileAtomic(abs, []byte(final), 0o644); err != nil {
 		return err.Error(), true
 	}
 	s.recordNoteUsage(ctx, vName, curator.UsageEdit, rel)
