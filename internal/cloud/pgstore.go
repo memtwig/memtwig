@@ -120,7 +120,7 @@ func (s *PGStore) CreateUserWithTenant(ctx context.Context, email, name string, 
 			return User{}, Tenant{}, uErr
 		}
 		t, tErr := scanTenantRow(tx.QueryRow(ctx,
-			`SELECT id, owner_user_id, slug, plan, status, trial_ends_at, dirty_since, last_curated_at, storage_bytes, created_at, updated_at
+			`SELECT id, owner_user_id, slug, plan, status, trial_ends_at, dirty_since, last_curated_at, tokens_revoked_before, storage_bytes, created_at, updated_at
 			 FROM tenants WHERE owner_user_id = $1`, existingID))
 		if tErr != nil {
 			return User{}, Tenant{}, tErr
@@ -208,7 +208,7 @@ func scanTenantRow(row pgx.Row) (Tenant, error) {
 	var t Tenant
 	err := row.Scan(
 		&t.ID, &t.OwnerUserID, &t.Slug, &t.Plan, &t.Status,
-		&t.TrialEndsAt, &t.DirtySince, &t.LastCuratedAt, &t.StorageBytes,
+		&t.TrialEndsAt, &t.DirtySince, &t.LastCuratedAt, &t.TokensRevokedBefore, &t.StorageBytes,
 		&t.CreatedAt, &t.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -256,6 +256,9 @@ func (s *PGStore) PurgeUnverifiedUserAuth(ctx context.Context, userID string, no
 	if _, err := tx.Exec(ctx, `UPDATE oauth_refresh_tokens SET revoked_at = COALESCE(revoked_at, $2) WHERE user_id = $1`, userID, ts); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `UPDATE tenants SET tokens_revoked_before = GREATEST(COALESCE(tokens_revoked_before, $2), $2), updated_at = $2 WHERE owner_user_id = $1`, userID, ts); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 
@@ -272,18 +275,21 @@ func (s *PGStore) RevokeAllUserSessionsAndTokens(ctx context.Context, userID str
 	if _, err := tx.Exec(ctx, `UPDATE oauth_refresh_tokens SET revoked_at = COALESCE(revoked_at, $2) WHERE user_id = $1`, userID, ts); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `UPDATE tenants SET tokens_revoked_before = GREATEST(COALESCE(tokens_revoked_before, $2), $2), updated_at = $2 WHERE owner_user_id = $1`, userID, ts); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 
 func (s *PGStore) GetTenantByID(ctx context.Context, id string) (Tenant, error) {
 	return scanTenantRow(s.pool.QueryRow(ctx,
-		`SELECT id, owner_user_id, slug, plan, status, trial_ends_at, dirty_since, last_curated_at, storage_bytes, created_at, updated_at
+		`SELECT id, owner_user_id, slug, plan, status, trial_ends_at, dirty_since, last_curated_at, tokens_revoked_before, storage_bytes, created_at, updated_at
 		 FROM tenants WHERE id = $1`, id))
 }
 
 func (s *PGStore) GetTenantByOwner(ctx context.Context, ownerUserID string) (Tenant, error) {
 	return scanTenantRow(s.pool.QueryRow(ctx,
-		`SELECT id, owner_user_id, slug, plan, status, trial_ends_at, dirty_since, last_curated_at, storage_bytes, created_at, updated_at
+		`SELECT id, owner_user_id, slug, plan, status, trial_ends_at, dirty_since, last_curated_at, tokens_revoked_before, storage_bytes, created_at, updated_at
 		 FROM tenants WHERE owner_user_id = $1`, ownerUserID))
 }
 
@@ -371,7 +377,7 @@ func (s *PGStore) ClearTenantDirty(ctx context.Context, tenantID string, started
 
 func (s *PGStore) ListDirtyActiveTenants(ctx context.Context) ([]Tenant, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, owner_user_id, slug, plan, status, trial_ends_at, dirty_since, last_curated_at, storage_bytes, created_at, updated_at
+		`SELECT id, owner_user_id, slug, plan, status, trial_ends_at, dirty_since, last_curated_at, tokens_revoked_before, storage_bytes, created_at, updated_at
 		 FROM tenants
 		 WHERE status = 'active' AND dirty_since IS NOT NULL
 		 ORDER BY dirty_since ASC`)
@@ -384,7 +390,7 @@ func (s *PGStore) ListDirtyActiveTenants(ctx context.Context) ([]Tenant, error) 
 		var t Tenant
 		if err := rows.Scan(
 			&t.ID, &t.OwnerUserID, &t.Slug, &t.Plan, &t.Status,
-			&t.TrialEndsAt, &t.DirtySince, &t.LastCuratedAt, &t.StorageBytes,
+			&t.TrialEndsAt, &t.DirtySince, &t.LastCuratedAt, &t.TokensRevokedBefore, &t.StorageBytes,
 			&t.CreatedAt, &t.UpdatedAt,
 		); err != nil {
 			return nil, err

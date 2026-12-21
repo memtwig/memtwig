@@ -383,6 +383,9 @@ func (s *OAuthServer) Authenticate(r *http.Request) (Principal, error) {
 	if tenant.IsSuspendedOrDeleted() {
 		return Principal{}, ErrUnauthorized
 	}
+	if tenant.TokensRevokedBefore != nil && claims.IssuedAt <= tenant.TokensRevokedBefore.Unix() {
+		return Principal{}, ErrUnauthorized
+	}
 
 	scopes := strings.Fields(claims.Scope)
 	hasWriteScope := false

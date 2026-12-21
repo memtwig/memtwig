@@ -176,6 +176,15 @@ func (s *MemStore) PurgeUnverifiedUserAuth(_ context.Context, userID string, now
 			s.oauthRefresh[k] = rt
 		}
 	}
+	if tid, ok := s.tenantByUser[userID]; ok {
+		if t, ok := s.tenants[tid]; ok {
+			if t.TokensRevokedBefore == nil || ts.After(*t.TokensRevokedBefore) {
+				t.TokensRevokedBefore = &ts
+			}
+			t.UpdatedAt = ts
+			s.tenants[tid] = t
+		}
+	}
 	return nil
 }
 
@@ -193,6 +202,15 @@ func (s *MemStore) RevokeAllUserSessionsAndTokens(_ context.Context, userID stri
 		if rt.UserID == userID && rt.RevokedAt == nil {
 			rt.RevokedAt = &ts
 			s.oauthRefresh[k] = rt
+		}
+	}
+	if tid, ok := s.tenantByUser[userID]; ok {
+		if t, ok := s.tenants[tid]; ok {
+			if t.TokensRevokedBefore == nil || ts.After(*t.TokensRevokedBefore) {
+				t.TokensRevokedBefore = &ts
+			}
+			t.UpdatedAt = ts
+			s.tenants[tid] = t
 		}
 	}
 	return nil

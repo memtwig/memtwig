@@ -47,10 +47,11 @@ type Tenant struct {
 	Slug          string     `json:"slug"`
 	Plan          string     `json:"plan"`   // trial, personal, pro, readonly
 	Status        string     `json:"status"` // active, readonly, suspended, deleted
-	TrialEndsAt   *time.Time `json:"trial_ends_at,omitempty"`
-	DirtySince    *time.Time `json:"dirty_since,omitempty"`
-	LastCuratedAt *time.Time `json:"last_curated_at,omitempty"`
-	StorageBytes  int64      `json:"storage_bytes"`
+	TrialEndsAt         *time.Time `json:"trial_ends_at,omitempty"`
+	DirtySince          *time.Time `json:"dirty_since,omitempty"`
+	LastCuratedAt       *time.Time `json:"last_curated_at,omitempty"`
+	TokensRevokedBefore *time.Time `json:"tokens_revoked_before,omitempty"`
+	StorageBytes        int64      `json:"storage_bytes"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
