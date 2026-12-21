@@ -129,18 +129,25 @@ func makePendingBlock(state *State, start, end int) (PendingBlock, bool) {
 		}
 		return blk, true
 	}
+	if state.ActiveCount(start, end) == 0 {
+		return PendingBlock{}, false
+	}
 	mid := start + size/2
 	var inputs []string
+	leftActive := state.ActiveCount(start, mid) > 0
+	rightActive := state.ActiveCount(mid, end) > 0
 	left, lok := state.SummaryFor(start, mid)
 	right, rok := state.SummaryFor(mid, end)
-	if lok {
+	if leftActive && lok {
 		inputs = append(inputs, left.Summary)
 	}
-	if rok {
+	if rightActive && rok {
 		inputs = append(inputs, right.Summary)
 	}
 	blk.Inputs = inputs
-	blk.Ready = lok && rok
+	// A half whose episodes were all forgotten has no summary by design and
+	// must not permanently deadlock ancestor merges.
+	blk.Ready = (!leftActive || lok) && (!rightActive || rok) && len(inputs) > 0
 	return blk, true
 }
 

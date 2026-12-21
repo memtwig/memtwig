@@ -201,7 +201,7 @@ func (pl *plan) apply(root string) error {
 }
 
 var (
-	reMeta    = regexp.MustCompile(`(?i)^(?:status|stato|valid_from|valido\s+dal|updated|aggiornat[oa]|owner|proprietario|description|descrizione)\s*:`)
+	reMeta    = regexp.MustCompile(`(?i)^(?:status|stato|valid_from|valido\s+dal|updated|aggiornat[oa]|owner|proprietario|trust|tags|source|description|descrizione)\s*:`)
 	reUpdated = regexp.MustCompile(`(?i)^(updated|aggiornat[oa])(\s*:\s*)≤?\d{4}-\d{2}-\d{2}(.*)$`)
 	reDesc    = regexp.MustCompile(`(?i)^(?:description|descrizione)\s*:`)
 	reOwner   = regexp.MustCompile(`(?i)^(?:owner|proprietario)\s*:\s*(\S+)`)
@@ -711,14 +711,16 @@ func slugify(title string) string {
 
 func uniqueSlug(root, dir, slug string, taken map[string]bool) string {
 	cand := slug
-	for n := 2; ; n++ {
+	for n := 2; n < 10000; n++ {
 		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(path.Join(dir, cand+".md"))))
-		if !taken[cand] && errors.Is(err, os.ErrNotExist) {
+		if !taken[cand] && (errors.Is(err, os.ErrNotExist) || (err != nil && !os.IsExist(err))) {
 			taken[cand] = true
 			return cand
 		}
 		cand = fmt.Sprintf("%s-%d", slug, n)
 	}
+	taken[cand] = true
+	return cand
 }
 
 // rewriteLinks prefixes relative Markdown links with ../ because the text moves

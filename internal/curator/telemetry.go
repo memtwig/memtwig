@@ -336,7 +336,7 @@ func (t *Telemetry) SeedNote(vaultID, relPath string, lastTouched time.Time) (bo
 
 // Rows returns every row of a vault (note- and chunk-level), ordered by rel_path.
 func (t *Telemetry) Rows(vaultID string) ([]*TelemetryRow, error) {
-	rows, err := t.q.QueryContext(t.ctx, `SELECT chunk_sha256, rel_path FROM memory_telemetry WHERE vault_id = ? AND last_used_ts > 0 ORDER BY rel_path, chunk_sha256`, vaultID)
+	rows, err := t.q.QueryContext(t.ctx, `SELECT chunk_sha256, rel_path FROM memory_telemetry WHERE vault_id = ? AND (last_used_ts > 0 OR exposures > 0) ORDER BY rel_path, chunk_sha256`, vaultID)
 	if err != nil {
 		return nil, err
 	}

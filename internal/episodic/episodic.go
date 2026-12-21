@@ -365,6 +365,18 @@ func applyRecord(st *State, rec rawRecord) {
 		if idx < 0 || idx > len(st.Episodes) || idx >= MaxEpisodesInState {
 			return
 		}
+		// Never overwrite an existing episode on duplicate idx (e.g. after a
+		// multi-device git merge): append as a new episode instead of losing data
+		// or clearing a Forgotten flag.
+		if idx < len(st.Episodes) {
+			if st.Episodes[idx].Text == rec.Text && st.Episodes[idx].CreatedAt == rec.CreatedAt {
+				return
+			}
+			idx = len(st.Episodes)
+			if idx >= MaxEpisodesInState {
+				return
+			}
+		}
 		for len(st.Episodes) <= idx {
 			st.Episodes = append(st.Episodes, Episode{Idx: len(st.Episodes)})
 		}

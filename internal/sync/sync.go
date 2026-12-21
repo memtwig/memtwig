@@ -39,15 +39,12 @@ func SyncVault(vaultName, root string, maxNoteBytes int, opts Options) (Result, 
 			return res, err
 		}
 		defer unlock()
+	}
 
-		if opts.Push {
-			if remote, _ := gitRun(root, "remote"); strings.TrimSpace(remote) != "" {
-				if _, err := gitRun(root, "pull", "--rebase", "--autostash"); err != nil {
-					_, _ = gitRun(root, "rebase", "--abort")
-					return res, fmt.Errorf("git pull --rebase: %w", err)
-				}
-			}
-		}
+	// Regenerate managed index.md BEFORE lint so deleting a note never
+	// causes a broken_link deadlock that blocks sync from updating index.md.
+	if _, err := os.Stat(filepath.Join(root, "memtwig.toml")); err == nil {
+		_, _ = vault.GenerateIndex(root)
 	}
 
 	rep, err := lint.CheckVaultWithOptions(vaultName, root, lint.CheckOptions{
@@ -61,15 +58,13 @@ func SyncVault(vaultName, root string, maxNoteBytes int, opts Options) (Result, 
 		return res, fmt.Errorf("sync aborted on %s: %d lint error(s) (run 'memtwig check' for details)", vaultName, rep.Errors)
 	}
 
-	if _, err := os.Stat(filepath.Join(root, "memtwig.toml")); err == nil {
-		_, _ = vault.GenerateIndex(root)
-	}
-
 	if !hasGit {
 		res.Summary = "checked (not a git repo)"
 		return res, nil
 	}
 
+	// Commit local edits BEFORE pulling/rebasing so an autostash apply conflict
+	// can never leave conflict markers in the working tree with no rebase to abort.
 	statusOut, err := gitRun(root, "status", "--porcelain")
 	if err != nil {
 		return res, err
@@ -90,6 +85,13 @@ func SyncVault(vaultName, root string, maxNoteBytes int, opts Options) (Result, 
 
 	if opts.Push {
 		if remote, _ := gitRun(root, "remote"); strings.TrimSpace(remote) != "" {
+			// Only pull --rebase when an upstream tracking branch exists.
+			if _, upErr := gitRun(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); upErr == nil {
+				if _, err := gitRun(root, "pull", "--rebase"); err != nil {
+					_, _ = gitRun(root, "rebase", "--abort")
+					return res, fmt.Errorf("git pull --rebase: %w", err)
+				}
+			}
 			if _, err := gitRun(root, "push"); err != nil {
 				return res, fmt.Errorf("git push: %w", err)
 			}

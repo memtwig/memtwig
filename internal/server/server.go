@@ -10,12 +10,15 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/memtwig/memtwig/internal/audit"
 	"github.com/memtwig/memtwig/internal/config"
@@ -37,6 +40,7 @@ type Server struct {
 	Audit      *audit.Logger
 	StaticUI   fs.FS
 	Version    string
+	cfgMu      sync.RWMutex
 }
 
 type principal struct {
@@ -118,8 +122,11 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) authenticate(r *http.Request) (principal, bool) {
+	s.cfgMu.RLock()
+	tokens := append(s.Cfg.Server.Tokens[:0:0], s.Cfg.Server.Tokens...)
+	s.cfgMu.RUnlock()
 	// If no tokens are configured, allow local-only admin access (developer mode).
-	if len(s.Cfg.Server.Tokens) == 0 {
+	if len(tokens) == 0 {
 		return principal{Name: "local", Role: "admin", Vaults: map[string]bool{"*": true}}, true
 	}
 	authz := r.Header.Get("Authorization")
@@ -130,7 +137,7 @@ func (s *Server) authenticate(r *http.Request) (principal, bool) {
 	if given == "" {
 		return principal{}, false
 	}
-	for _, tp := range s.Cfg.Server.Tokens {
+	for _, tp := range tokens {
 		expected := tp.Token
 		if tp.TokenEnv != "" {
 			expected = os.Getenv(tp.TokenEnv)
@@ -158,8 +165,38 @@ func (s *Server) authenticate(r *http.Request) (principal, bool) {
 	return principal{}, false
 }
 
+// isAllowedOrigin blocks cross-site browser CSRF requests against the unauthenticated
+// local server while allowing same-host (including tailnet) and loopback origins as well
+// as non-browser callers that omit Origin.
+func isAllowedOrigin(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+		return true
+	}
+	reqHost := strings.ToLower(r.Host)
+	if h, _, ok := strings.Cut(reqHost, ":"); ok && !strings.HasPrefix(reqHost, "[") {
+		reqHost = h
+	}
+	return host != "" && host == reqHost
+}
+
 func (s *Server) withAuth(requiredRole string, next func(http.ResponseWriter, *http.Request, principal)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			if !isAllowedOrigin(r) {
+				_ = s.Audit.Log(audit.Event{Actor: "cross-origin", Action: r.Method + " " + r.URL.Path, Outcome: "denied", Detail: "disallowed Origin header"})
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden: cross-origin request blocked"})
+				return
+			}
+		}
 		p, ok := s.authenticate(r)
 		if !ok {
 			_ = s.Audit.Log(audit.Event{Actor: "anonymous", Action: r.Method + " " + r.URL.Path, Outcome: "denied", Detail: "invalid or missing bearer token"})
@@ -176,6 +213,8 @@ func (s *Server) withAuth(requiredRole string, next func(http.ResponseWriter, *h
 }
 
 func (s *Server) scopedConfigFor(p principal) *config.Config {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
 	cloned := *s.Cfg
 	cloned.Vaults = map[string]config.VaultConfig{}
 	for name, vc := range s.Cfg.Vaults {
@@ -308,6 +347,7 @@ func (s *Server) handleProposals(w http.ResponseWriter, r *http.Request, p princ
 		type item struct {
 			Vault string `json:"vault"`
 			Diff  string `json:"diff"`
+			Stale bool   `json:"stale"`
 			proposal.Proposal
 		}
 		var out []item
@@ -315,7 +355,15 @@ func (s *Server) handleProposals(w http.ResponseWriter, r *http.Request, p princ
 			root := config.ExpandHome(av.Config.Path)
 			props, _ := proposal.List(root, includeClosed)
 			for _, pr := range props {
-				out = append(out, item{Vault: av.Name, Diff: proposal.FormatDiff(root, pr), Proposal: pr})
+				if !av.AllowsPath(pr.Path) {
+					continue
+				}
+				out = append(out, item{
+					Vault:    av.Name,
+					Diff:     proposal.FormatDiff(root, pr),
+					Stale:    proposal.IsStale(root, pr),
+					Proposal: pr,
+				})
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"proposals": out})
@@ -340,12 +388,18 @@ func (s *Server) handleProposals(w http.ResponseWriter, r *http.Request, p princ
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "vault not allowed"})
 			return
 		}
+		s.cfgMu.RLock()
 		vc, ok := s.Cfg.Vaults[req.Vault]
+		s.cfgMu.RUnlock()
 		if !ok {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "vault not found"})
 			return
 		}
 		req.Path = filepath.ToSlash(strings.TrimPrefix(req.Path, "/"))
+		if hasDotPrefixedSegment(req.Path) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "hidden path not allowed"})
+			return
+		}
 		if !s.principalAllowsPath(p, req.Vault, req.Path) {
 			_ = s.Audit.Log(audit.Event{Actor: p.Name, Role: p.Role, Action: "propose", Vault: req.Vault, Path: req.Path, Outcome: "denied", Detail: "path outside principal scope"})
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "path not allowed"})
@@ -869,17 +923,29 @@ func (s *Server) handleCurate(w http.ResponseWriter, r *http.Request, p principa
 		return
 	}
 	var reports []curator.CurateReport
+	var errs []string
 	for _, av := range s.activeVaultsFor(p, "") {
-		if !av.FullAccess {
+		if !av.FullAccess || av.Config.DefaultWrite == "readonly" {
 			continue
 		}
-		rep, err := curator.Curate(av.Name, config.ExpandHome(av.Config.Path), av.Config.MaxNoteBytes, 90)
-		if err == nil {
-			reports = append(reports, rep)
+		rep, err := curator.CurateWithOptions(av.Name, config.ExpandHome(av.Config.Path), curator.CurateOptions{
+			MaxNoteBytes:       av.Config.MaxNoteBytes,
+			StaleDays:          90,
+			ProposalMaxAgeDays: av.Config.ProposalExpiryDays(),
+			OversizeExempt:     av.Config.OversizeExempt,
+		})
+		if err != nil {
+			errs = append(errs, av.Name+": "+err.Error())
+			continue
 		}
+		reports = append(reports, rep)
 	}
 	_ = s.Audit.Log(audit.Event{Actor: p.Name, Role: p.Role, Action: "curate", Outcome: "ok"})
-	writeJSON(w, http.StatusOK, map[string]any{"reports": reports})
+	resp := map[string]any{"reports": reports}
+	if len(errs) > 0 {
+		resp["errors"] = errs
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request, p principal) {
@@ -1076,6 +1142,7 @@ func (s *Server) handleVaults(w http.ResponseWriter, r *http.Request, p principa
 			}
 		}
 	}
+	s.cfgMu.Lock()
 	s.Cfg.Vaults[name] = config.VaultConfig{
 		Path:            abs,
 		Kind:            kind,
@@ -1085,13 +1152,28 @@ func (s *Server) handleVaults(w http.ResponseWriter, r *http.Request, p principa
 		AlwaysInclude:   req.AlwaysInclude,
 		MaxNoteBytes:    8192,
 	}
-	if err := config.Save(s.ConfigPath, s.Cfg); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	saveErr := config.Save(s.ConfigPath, s.Cfg)
+	snapCfg := s.scopedConfigForLocked(p)
+	s.cfgMu.Unlock()
+	if saveErr != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": saveErr.Error()})
 		return
 	}
-	stats, _ := s.Store.RebuildOrUpdate(r.Context(), s.Cfg, false)
+	stats, _ := s.Store.RebuildOrUpdate(r.Context(), snapCfg, false)
 	_ = s.Audit.Log(audit.Event{Actor: p.Name, Role: p.Role, Action: "vault_save", Vault: name, Outcome: "ok", Detail: abs})
 	writeJSON(w, http.StatusOK, map[string]any{"vault": name, "path": abs, "stats": stats})
+}
+
+func (s *Server) scopedConfigForLocked(p principal) *config.Config {
+	cloned := *s.Cfg
+	cloned.Vaults = map[string]config.VaultConfig{}
+	for name, vc := range s.Cfg.Vaults {
+		if !p.allowsVault(name) {
+			continue
+		}
+		cloned.Vaults[name] = vc
+	}
+	return &cloned
 }
 
 func (s *Server) handleVaultItem(w http.ResponseWriter, r *http.Request, p principal) {
@@ -1105,16 +1187,27 @@ func (s *Server) handleVaultItem(w http.ResponseWriter, r *http.Request, p princ
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "vault name required"})
 		return
 	}
+	s.cfgMu.Lock()
 	if _, ok := s.Cfg.Vaults[name]; !ok {
+		s.cfgMu.Unlock()
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "vault not found"})
 		return
 	}
 	delete(s.Cfg.Vaults, name)
-	if err := config.Save(s.ConfigPath, s.Cfg); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	saveErr := config.Save(s.ConfigPath, s.Cfg)
+	snapCfg := s.scopedConfigForLocked(p)
+	s.cfgMu.Unlock()
+	if saveErr != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": saveErr.Error()})
 		return
 	}
-	_, _ = s.Store.RebuildOrUpdate(r.Context(), s.Cfg, false)
+	if s.Store != nil && s.Store.DB != nil {
+		_, _ = s.Store.DB.ExecContext(r.Context(), `DELETE FROM documents WHERE vault_id = ?`, name)
+		_, _ = s.Store.DB.ExecContext(r.Context(), `DELETE FROM episodes WHERE vault_id = ?`, name)
+		_, _ = s.Store.DB.ExecContext(r.Context(), `DELETE FROM episode_nodes WHERE vault_id = ?`, name)
+		s.Store.InvalidateHot()
+	}
+	_, _ = s.Store.RebuildOrUpdate(r.Context(), snapCfg, false)
 	_ = s.Audit.Log(audit.Event{Actor: p.Name, Role: p.Role, Action: "vault_remove", Vault: name, Outcome: "ok"})
 	writeJSON(w, http.StatusOK, map[string]any{"removed": name})
 }
@@ -1174,12 +1267,16 @@ func (s *Server) handleHarnessInstall(w http.ResponseWriter, r *http.Request, p 
 
 func ListenAndServe(ctx context.Context, addr string, srv *Server) error {
 	httpSrv := &http.Server{
-		Addr:    addr,
-		Handler: srv.Handler(),
+		Addr:              addr,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	go func() {
 		<-ctx.Done()
-		_ = httpSrv.Close()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(shutCtx)
 	}()
 	return httpSrv.ListenAndServe()
 }

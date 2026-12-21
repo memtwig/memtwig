@@ -321,9 +321,13 @@ func lineNames(raw string) map[string]bool {
 		return !(isWordRune(r) || r == '.' || r == '\'' || r == '’')
 	})
 	sentenceStart := true
-	for _, w := range words {
-		w = strings.Trim(w, ".'’")
+	for _, rawWord := range words {
+		endsSentence := strings.HasSuffix(rawWord, ".")
+		w := strings.Trim(rawWord, ".'’")
 		if w == "" {
+			if endsSentence {
+				sentenceStart = true
+			}
 			continue
 		}
 		r := []rune(w)
@@ -345,10 +349,7 @@ func lineNames(raw string) map[string]bool {
 		if isName && !curatorStopwords[lw] {
 			out[lw] = true
 		}
-		sentenceStart = false
-		if strings.HasSuffix(w, ".") {
-			sentenceStart = true
-		}
+		sentenceStart = endsSentence
 	}
 	return out
 }
