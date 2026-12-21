@@ -32,9 +32,11 @@ const (
 )
 
 var (
-	reWord       = regexp.MustCompile(`[\p{L}\p{N}][\p{L}\p{N}'’]*`)
-	reIdentifier = regexp.MustCompile(`[\p{L}\p{N}]+(?:[_-][\p{L}\p{N}]+)+`)
-	reCapital    = regexp.MustCompile(`\p{Lu}[\p{L}\p{N}]{2,}`)
+	reWord         = regexp.MustCompile(`[\p{L}\p{N}][\p{L}\p{N}'’]*`)
+	reIdentifier   = regexp.MustCompile(`[\p{L}\p{N}]+(?:[_-][\p{L}\p{N}]+)+`)
+	reCapital      = regexp.MustCompile(`\p{Lu}[\p{L}\p{N}]{2,}`)
+	reDateStem     = regexp.MustCompile(`^\d{4}(?:-\d{2}(?:-\d{2})?)?$`)
+	reContainsDate = regexp.MustCompile(`\b\d{4}-\d{2}(?:-\d{2})?\b`)
 	reCodeLine   = regexp.MustCompile(`^(?:[+\-@]{1,3}\s|diff --git|index [0-9a-f]+|---|\+\+\+|@@|at [\w$.<>]+\(|File "|Traceback|goroutine \d+|panic:|#include|import |package |func |def |class |return |const |let |var |if \(|for \(|\}|\{|//|/\*|\*\s)`)
 	reCodeChars  = regexp.MustCompile(`[{};]\s*$|:=|=>|==|!=|&&|\|\||\(\)|\w\(\S*\)|^\s{4,}\S|^\t`)
 )
@@ -141,7 +143,55 @@ func loadVaultNames(ctx context.Context, db *sql.DB, vaults []string) []vaultNam
 }
 
 // genericStems are filenames too common to count as an explicit entity mention.
-var genericStems = map[string]bool{"index": true, "readme": true, "note": true, "notes": true, "todo": true, "log": true, "profile": true}
+var genericStems = map[string]bool{
+	"index": true, "readme": true, "note": true, "notes": true, "todo": true, "log": true, "profile": true,
+	"altri": true, "parte": true, "sezioni": true, "stato": true, "regole": true, "cartelle": true,
+	"overview": true, "summary": true, "misc": true, "other": true, "archive": true, "archivio": true,
+}
+
+// genericFolders are top-level vault categories that do not name a specific entity.
+var genericFolders = map[string]bool{
+	".": true, "/": true, "": true,
+	"infra": true, "progetti": true, "projects": true, "clienti": true, "clients": true,
+	"persona": true, "personale": true, "persone": true, "people": true,
+	"decisions": true, "todo": true, "archive": true, "archivio": true, "notes": true,
+}
+
+func isNonEntityStem(stem string) bool {
+	s := strings.ToLower(strings.TrimSpace(stem))
+	if utf8.RuneCountInString(s) < 3 || genericStems[s] || strings.HasPrefix(s, "index-") {
+		return true
+	}
+	return reDateStem.MatchString(s)
+}
+
+// antecedentEntity derives a clean topic entity from a recalled note path for
+// Stage B coreference expansion, skipping chronological logs (decisions/YYYY-MM.md),
+// pure dates, and generic structural stems; for split sub-notes (e.g.
+// infra/watchtower/regole.md or clienti/acme/stato-2026-10-05.md) it climbs to
+// the nearest non-generic parent folder.
+func antecedentEntity(relPath string) string {
+	clean := path.Clean(strings.TrimPrefix(relPath, "/"))
+	parts := strings.Split(clean, "/")
+	for _, seg := range parts[:len(parts)-1] {
+		low := strings.ToLower(seg)
+		if low == "decisions" || low == "archive" || low == "archivio" {
+			return ""
+		}
+	}
+	stem := strings.TrimSuffix(parts[len(parts)-1], ".md")
+	lowStem := strings.ToLower(stem)
+	if !isNonEntityStem(lowStem) && !reContainsDate.MatchString(lowStem) {
+		return stem
+	}
+	for i := len(parts) - 2; i >= 0; i-- {
+		dir := strings.ToLower(parts[i])
+		if !genericFolders[dir] && !isNonEntityStem(dir) && !reContainsDate.MatchString(dir) {
+			return parts[i]
+		}
+	}
+	return ""
+}
 
 // matchVaultNames returns the stems of notes whose filename or title appears in prompt.
 func matchVaultNames(prompt string, names []vaultName) []string {
@@ -149,7 +199,7 @@ func matchVaultNames(prompt string, names []vaultName) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, n := range names {
-		if seen[n.Stem] || genericStems[n.Stem] {
+		if seen[n.Stem] || isNonEntityStem(n.Stem) {
 			continue
 		}
 		hit := false
@@ -246,7 +296,7 @@ func expansionTerms(prompt string, turn int, ents []recentEntity) []string {
 			continue
 		}
 		k := strings.ToLower(e.Term)
-		if seen[k] || containsWord(lp, k) {
+		if seen[k] || isNonEntityStem(k) || containsWord(lp, k) {
 			continue
 		}
 		seen[k] = true

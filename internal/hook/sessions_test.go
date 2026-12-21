@@ -322,3 +322,57 @@ func TestSessionStartPrefixStableWithL0Map(t *testing.T) {
 		t.Fatalf("include_l0_map=false must drop the map: %s", c.String())
 	}
 }
+
+func TestAntecedentSkipsDatesAndDecisions(t *testing.T) {
+	cases := []struct {
+		rel  string
+		want string
+	}{
+		{"decisions/2026-10.md", ""},
+		{"decisions/2026-12.md", ""},
+		{"archive/old-project.md", ""},
+		{"progetti/archivio/tess-app.md", ""},
+		{"persone/altri.md", ""},
+		{"progetti/index.md", ""},
+		{"progetti/index-parcheggiati.md", ""},
+		{"infra/watchtower/regole.md", "watchtower"},
+		{"progetti/memtwig/sezioni.md", "memtwig"},
+		{"clienti/hard-rock-palermo/stato-2026-10-05-ultimo-dato-noto.md", "hard-rock-palermo"},
+		{"clients/acme-logistics.md", "acme-logistics"},
+	}
+	for _, tc := range cases {
+		if got := antecedentEntity(tc.rel); got != tc.want {
+			t.Errorf("antecedentEntity(%q) = %q, want %q", tc.rel, got, tc.want)
+		}
+	}
+
+	// Legacy date entities already stored in SQLite must never expand follow-ups.
+	legacy := []recentEntity{{Term: "2026-10", Turn: 1, Weight: 0.8}, {Term: "watchtower", Turn: 1, Weight: 0.8}}
+	terms := expansionTerms("ok allora lasciamo docker", 2, legacy)
+	for _, term := range terms {
+		if term == "2026-10" {
+			t.Fatalf("date stem must never be emitted by expansionTerms: %v", terms)
+		}
+	}
+
+	// End-to-end: recalling decisions/2026-10.md must not poison turn 2 with "2026-10".
+	extra := map[string]string{
+		"decisions/2026-10.md":       "---\nstatus: active\nupdated: 2026-10-29\n---\n# Decisioni 2026-10\n\n- 2026-10-20 podman valutato come alternativa.\n",
+		"clients/october-noise.md":   "---\nstatus: active\nupdated: 2026-10-20\n---\n# October Noise\n\nCampagna 2026-10-20 report ADV 2026-10-20 invio 2026-10-20.\n",
+		"infra/watchtower/regole.md": "---\nstatus: active\nupdated: 2026-11-30\n---\n# Watchtower Regole\n\nDocker rootless installato come utente con docker.service.\n",
+	}
+	cfg, st, root := sessionVault(t, extra)
+	_ = runTurn(t, cfg, st, root, "conv-date-loop", "podman alternativa valutata")
+	var ents string
+	_ = st.DB.QueryRow(`SELECT recent_entities_json FROM hook_session_state WHERE session_id = 'conv-date-loop'`).Scan(&ents)
+	if strings.Contains(ents, "2026-10") {
+		t.Fatalf("decisions/2026-10.md poisoned recent_entities_json: %s", ents)
+	}
+	out2 := runTurn(t, cfg, st, root, "conv-date-loop", "ok allora lasciamo docker")
+	if strings.Contains(out2, "october-noise.md") {
+		t.Fatalf("turn 2 was poisoned by 2026-10 date expansion: %q", out2)
+	}
+	if !strings.Contains(out2, "infra/watchtower/regole.md") {
+		t.Fatalf("turn 2 should recall docker note, got %q", out2)
+	}
+}

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -268,10 +267,14 @@ func Run(ctx context.Context, harness string, cfg *config.Config, st *index.Stor
 		for _, e := range ents {
 			state.Entities = append(state.Entities, recentEntity{Term: e, Turn: turn, Weight: 1})
 		}
-		// The best injected note is a strong antecedent for "it"/"quello" next turn.
+		// The best injected active note is a strong antecedent for "it"/"quello" next turn.
 		if len(shown) > 0 && len(ents) < maxEntitiesPerTurn {
-			stem := strings.TrimSuffix(path.Base(shown[0].Path), ".md")
-			state.Entities = append(state.Entities, recentEntity{Term: stem, Turn: turn, Weight: 0.8})
+			st0 := strings.TrimSpace(shown[0].Status)
+			if st0 == "" || strings.EqualFold(st0, "active") {
+				if term := antecedentEntity(shown[0].Path); term != "" {
+					state.Entities = append(state.Entities, recentEntity{Term: term, Turn: turn, Weight: 0.8})
+				}
+			}
 		}
 		_ = sess.save(ctx, state)
 		sess.gc(ctx)
