@@ -127,8 +127,16 @@ func DocActions() []DocAction {
 func Check(cfg *config.Config, targets []scope.ActiveVault, dbPath, version string, now time.Time) (Report, error) {
 	rep := Report{Version: version, RoutineRevision: RoutineRevision, Vaults: []VaultState{}, Actions: []Action{}}
 	dbInfo, dbErr := os.Stat(dbPath)
+	var dbMod time.Time
 	if dbPath == "" {
 		dbErr = os.ErrNotExist
+	} else if dbErr == nil {
+		dbMod = dbInfo.ModTime()
+		// SQLite runs in WAL mode: incremental writes update index.db-wal without
+		// touching index.db's mtime until checkpointing.
+		if walInfo, walErr := os.Stat(dbPath + "-wal"); walErr == nil && walInfo.ModTime().After(dbMod) {
+			dbMod = walInfo.ModTime()
+		}
 	}
 	for _, av := range targets {
 		root := config.ExpandHome(av.Config.Path)
@@ -168,7 +176,7 @@ func Check(cfg *config.Config, targets []scope.ActiveVault, dbPath, version stri
 					return rep, fmt.Errorf("vault %s: %w", av.Name, err)
 				}
 				for _, n := range notes {
-					if info, err := os.Stat(n.AbsPath); err == nil && info.ModTime().After(dbInfo.ModTime()) {
+					if info, err := os.Stat(n.AbsPath); err == nil && info.ModTime().After(dbMod) {
 						state.IndexStale = true
 						break
 					}
@@ -306,6 +314,11 @@ func versionAtMost(a, b string) bool {
 }
 
 func versionParts(v string) [3]int {
+	v = strings.TrimSpace(v)
+	v = strings.TrimPrefix(strings.TrimPrefix(v, "v"), "V")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
 	var out [3]int
 	for i, p := range strings.SplitN(v, ".", 3) {
 		if i > 2 {

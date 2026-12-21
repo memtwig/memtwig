@@ -71,7 +71,7 @@ var (
 	reArchivePtr = regexp.MustCompile("\\[(\\d{4}-\\d{2}-\\d{2})\\s*·\\s*(?:invalidated|memtwig split)\\][^`\\n]*`([^`]+\\.md)`")
 	reInlineCode = regexp.MustCompile("`[^`\\n]*`")
 	reBareMd     = regexp.MustCompile("`?([\\w./-]+\\.md)`?")
-	reInlineTag  = regexp.MustCompile(`(?:^|\s)#([\p{L}][\p{L}\p{N}_/-]{1,40})\b`)
+	reInlineTag  = regexp.MustCompile(`(?:^|\s)#([\p{L}][\p{L}\p{N}_/-]{1,40})(?:$|[^\p{L}\p{N}_/-])`)
 )
 
 // Extract parses a note body and returns its outgoing references. Fenced code
@@ -221,7 +221,7 @@ func wikiTarget(inner string) string {
 		}
 		return "doc:" + p
 	}
-	return "wiki:" + strings.ToLower(strings.TrimSuffix(t, ".md"))
+	return "wiki:" + strings.TrimSuffix(strings.ToLower(t), ".md")
 }
 
 // resolvePath resolves a Markdown link target to a vault-relative .md path.

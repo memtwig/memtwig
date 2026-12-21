@@ -444,17 +444,29 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "c":
 		created := 0
+		var errCount int
 		for _, av := range m.activeVaults {
-			if !av.FullAccess {
+			if !av.FullAccess || av.Config.DefaultWrite == "readonly" {
 				continue
 			}
-			rep, err := curator.Curate(av.Name, config.ExpandHome(av.Config.Path), av.Config.MaxNoteBytes, 90)
-			if err == nil {
-				created += rep.ProposalsCreated
+			rep, err := curator.CurateWithOptions(av.Name, config.ExpandHome(av.Config.Path), curator.CurateOptions{
+				MaxNoteBytes:       av.Config.MaxNoteBytes,
+				StaleDays:          90,
+				ProposalMaxAgeDays: av.Config.ProposalExpiryDays(),
+				OversizeExempt:     av.Config.OversizeExempt,
+			})
+			if err != nil {
+				errCount++
+				continue
 			}
+			created += rep.ProposalsCreated
 		}
 		m.refreshProposals()
-		m.statusMsg = fmt.Sprintf("curate done: %d new proposal(s), %d open total", created, len(m.proposals))
+		if errCount > 0 {
+			m.statusMsg = fmt.Sprintf("curate done with %d error(s): %d new proposal(s), %d open total", errCount, created, len(m.proposals))
+		} else {
+			m.statusMsg = fmt.Sprintf("curate done: %d new proposal(s), %d open total", created, len(m.proposals))
+		}
 		return m, nil
 	case "up", "k":
 		m.moveSelection(-1)
@@ -860,13 +872,16 @@ func (m *Model) refreshVaults() {
 // Settings
 // ---------------------------------------------------------------------------
 
-var embProviders = []struct{ p, model, env, endpoint string }{
-	{"none", "", "", ""},
-	{"ollama", "bge-m3", "", "http://127.0.0.1:11434/api/embeddings"},
-	{"openrouter", "baai/bge-m3", "OPENROUTER_API_KEY", ""},
-	{"deepinfra", "BAAI/bge-m3", "DEEPINFRA_API_KEY", ""},
-	{"openai", "text-embedding-3-small", "OPENAI_API_KEY", ""},
-	{"cloudflare", "@cf/qwen/qwen3-embedding-0.6b", "CLOUDFLARE_API_TOKEN", ""},
+var embProviders = []struct {
+	p, model, env, endpoint string
+	dim                     int
+}{
+	{"none", "", "", "", 1024},
+	{"ollama", "bge-m3", "", "http://127.0.0.1:11434/api/embeddings", 1024},
+	{"openrouter", "baai/bge-m3", "OPENROUTER_API_KEY", "", 1024},
+	{"deepinfra", "BAAI/bge-m3", "DEEPINFRA_API_KEY", "", 1024},
+	{"openai", "text-embedding-3-small", "OPENAI_API_KEY", "", 1536},
+	{"cloudflare", "@cf/qwen/qwen3-embedding-0.6b", "CLOUDFLARE_API_TOKEN", "", 512},
 }
 
 var llmProviders = []struct{ p, model, env string }{
@@ -892,7 +907,9 @@ func (m *Model) applySettingAction(dir int) {
 		m.cfg.Embeddings.Model = p.model
 		m.cfg.Embeddings.APIKeyEnv = p.env
 		m.cfg.Embeddings.Endpoint = p.endpoint
-		if m.cfg.Embeddings.Dimensions <= 0 {
+		if p.dim > 0 {
+			m.cfg.Embeddings.Dimensions = p.dim
+		} else if m.cfg.Embeddings.Dimensions <= 0 {
 			m.cfg.Embeddings.Dimensions = 1024
 		}
 		m.dirty = true
@@ -1263,7 +1280,7 @@ const diffHeaderRows = 3
 
 func (m Model) diffRows() int {
 	g := m.proposalGeom()
-	return g.detailH - 2 - diffHeaderRows
+	return max(1, g.detailH-2-diffHeaderRows)
 }
 
 func (m Model) diffLines() []string {

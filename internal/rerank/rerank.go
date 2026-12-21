@@ -284,15 +284,21 @@ func scrubErr(err error, url string) error {
 // goes through a logistic squash.
 func Normalize(scores []float64) []float64 {
 	out := make([]float64, len(scores))
+	const eps = 1e-5
 	inUnit := true
 	for _, s := range scores {
-		if s < 0 || s > 1 {
+		if s < -eps || s > 1+eps {
 			inUnit = false
 			break
 		}
 	}
 	for i, s := range scores {
 		if inUnit {
+			if s < 0 {
+				s = 0
+			} else if s > 1 {
+				s = 1
+			}
 			out[i] = s
 		} else {
 			out[i] = 1 / (1 + math.Exp(-s))

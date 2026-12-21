@@ -210,17 +210,19 @@ func installCursor(bin, home string, dryRun bool) (Result, error) {
 		servers = map[string]any{}
 	}
 	_, exists := servers["memtwig"]
-	servers["memtwig"] = map[string]any{
-		"command": bin,
-		"args":    []string{"mcp"},
+	if !exists {
+		servers["memtwig"] = map[string]any{
+			"command": bin,
+			"args":    []string{"mcp"},
+		}
+		data["mcpServers"] = servers
 	}
-	data["mcpServers"] = servers
 	out, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
 		return Result{}, err
 	}
 	res := Result{Harness: "cursor", ConfigPath: path, Changed: !exists, DryRun: dryRun, Preview: string(out)}
-	if !dryRun {
+	if !dryRun && res.Changed {
 		if err := writeWithBackup(path, append(out, '\n')); err != nil {
 			return res, err
 		}
@@ -338,8 +340,12 @@ func installAntigravity(bin, home string, dryRun bool) (Result, error) {
 			return Result{}, err
 		}
 		rawHooks, _ := json.Marshal(hooksData)
-		hasSession := strings.Contains(string(rawHooks), "hook antigravity --event session-start")
-		hasPrompt := strings.Contains(string(rawHooks), "hook antigravity\"") || strings.Contains(string(rawHooks), "hook antigravity'") || strings.Contains(string(rawHooks), "hook antigravity ")
+		rawStr := string(rawHooks)
+		hasSession := strings.Contains(rawStr, "hook antigravity --event session-start")
+		// Strip the session-start command before checking PreInvocation so
+		// "hook antigravity --event session-start" never false-matches "hook antigravity ".
+		withoutSession := strings.ReplaceAll(rawStr, "hook antigravity --event session-start", "")
+		hasPrompt := strings.Contains(withoutSession, "hook antigravity\"") || strings.Contains(withoutSession, "hook antigravity'") || strings.Contains(withoutSession, "hook antigravity ")
 		hooksChanged := false
 		if !hasSession || !hasPrompt {
 			hooksData["memtwig"] = map[string]any{

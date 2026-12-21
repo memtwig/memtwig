@@ -130,17 +130,30 @@ func Build(entries []Entry, q *Quantizer, seed uint64) (*HotPlane, error) {
 		hp.VaultIdx[r] = vi
 		hp.byChunk[e.ChunkID] = int32(r)
 	}
+	rebuiltQ := q == nil
 	if q == nil {
 		cen := make([]float64, dim)
+		validRows := 0
 		for r := 0; r < n; r++ {
 			v := hp.unitRow(r)
+			ok := true
+			for d := 0; d < dim; d++ {
+				if f := float64(v[d]); math.IsNaN(f) || math.IsInf(f, 0) {
+					ok = false
+					break
+				}
+			}
+			if !ok {
+				continue
+			}
+			validRows++
 			for d := 0; d < dim; d++ {
 				cen[d] += float64(v[d])
 			}
 		}
 		c32 := make([]float32, dim)
 		for d := range cen {
-			c32[d] = float32(cen[d] / float64(max(n, 1)))
+			c32[d] = float32(cen[d] / float64(max(validRows, 1)))
 		}
 		var err error
 		if q, err = NewQuantizer(dim, seed, c32); err != nil {
@@ -158,7 +171,7 @@ func Build(entries []Entry, q *Quantizer, seed uint64) (*HotPlane, error) {
 	for r, i := range rows {
 		e := &entries[i]
 		dst := hp.codes[r*hp.cw : (r+1)*hp.cw]
-		if e.Code != nil && len(e.Code.Planes) == hp.cw {
+		if !rebuiltQ && e.Code != nil && len(e.Code.Planes) == hp.cw {
 			copy(dst, e.Code.Planes)
 			hp.sumLvl[r], hp.invCorr[r], hp.sqNorm[r] = e.Code.SumLvl, e.Code.InvCorr, e.Code.SqNorm
 			continue
@@ -278,6 +291,9 @@ func (hp *HotPlane) NoiseStats(vault string) (float32, float32, bool) {
 func (hp *HotPlane) computeNoiseFloors() {
 	perVault := map[uint16][]int{}
 	for r := 0; r < hp.N; r++ {
+		if hp.Flags[r]&FlagSuperseded != 0 {
+			continue
+		}
 		perVault[hp.VaultIdx[r]] = append(perVault[hp.VaultIdx[r]], r)
 	}
 	for vi, rows := range perVault {
@@ -295,7 +311,11 @@ func (hp *HotPlane) computeNoiseFloors() {
 			if a == b || hp.DocIDs[a] == hp.DocIDs[b] || hp.norm[a] == 0 || hp.norm[b] == 0 {
 				continue
 			}
-			sims = append(sims, float64(hp.pairCos(a, b)))
+			sim := float64(hp.pairCos(a, b))
+			if math.IsNaN(sim) || math.IsInf(sim, 0) {
+				continue
+			}
+			sims = append(sims, sim)
 		}
 		if len(sims) < 10 {
 			continue
@@ -309,7 +329,11 @@ func (hp *HotPlane) computeNoiseFloors() {
 			ss += (s - mu) * (s - mu)
 		}
 		sigma := math.Sqrt(ss / float64(len(sims)))
-		hp.noise[name] = float32(mu + 2*sigma)
+		nf := mu + 2*sigma
+		if math.IsNaN(nf) || math.IsInf(nf, 0) {
+			continue
+		}
+		hp.noise[name] = float32(nf)
 		hp.stats[name] = [2]float32{float32(mu), float32(sigma)}
 	}
 }
@@ -321,7 +345,10 @@ func (hp *HotPlane) pairCos(a, b int) float32 {
 	for i := range ca {
 		s += int64(ca[i]) * int64(cb[i])
 	}
-	return float32(s) * hp.scale[a] * hp.scale[b] / (hp.norm[a] * hp.norm[b])
+	if hp.norm[a] == 0 || hp.norm[b] == 0 {
+		return 0
+	}
+	return float32((float64(s) * (float64(hp.scale[a]) / float64(hp.norm[a]))) * (float64(hp.scale[b]) / float64(hp.norm[b])))
 }
 
 // Filter restricts a search. VaultAllowed is indexed by vault position (nil = all);

@@ -30,20 +30,29 @@ func EncodeSQ8(v []float32) ([]int8, float32) {
 func EncodeSQ8Into(dst []int8, v []float32) float32 {
 	var maxAbs float32
 	for _, x := range v {
-		if a := float32(math.Abs(float64(x))); a > maxAbs {
+		f := float64(x)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			continue
+		}
+		if a := float32(math.Abs(f)); a > maxAbs {
 			maxAbs = a
 		}
 	}
-	if maxAbs == 0 {
+	scale := maxAbs / 127
+	if maxAbs == 0 || scale == 0 || math.IsInf(float64(1/scale), 0) {
 		for i := range v {
 			dst[i] = 0
 		}
 		return 0
 	}
-	scale := maxAbs / 127
-	inv := 1 / scale
+	inv := float64(1) / float64(scale)
 	for i, x := range v {
-		q := math.Round(float64(x * inv))
+		f := float64(x)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			dst[i] = 0
+			continue
+		}
+		q := math.Round(f * inv)
 		if q > 127 {
 			q = 127
 		} else if q < -127 {
