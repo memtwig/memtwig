@@ -87,6 +87,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/episodes/compress", s.withAuth("writer", s.handleEpisodesCompress))
 	mux.HandleFunc("/api/v1/episodes/forget", s.withAuth("writer", s.handleEpisodesForget))
 	mux.HandleFunc("/api/v1/curate", s.withAuth("writer", s.handleCurate))
+	mux.HandleFunc("/api/v1/curate/brief", s.withAuth("reader", s.handleCurateBrief))
 	mux.HandleFunc("/api/v1/config", s.withAuth("admin", s.handleConfig))
 	mux.HandleFunc("/api/v1/vaults", s.withAuth("admin", s.handleVaults))
 	mux.HandleFunc("/api/v1/vaults/", s.withAuth("admin", s.handleVaultItem))
@@ -942,6 +943,41 @@ func (s *Server) handleCurate(w http.ResponseWriter, r *http.Request, p principa
 	}
 	_ = s.Audit.Log(audit.Event{Actor: p.Name, Role: p.Role, Action: "curate", Outcome: "ok"})
 	resp := map[string]any{"reports": reports}
+	if len(errs) > 0 {
+		resp["errors"] = errs
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleCurateBrief(w http.ResponseWriter, r *http.Request, p principal) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "GET required"})
+		return
+	}
+	vaultFilter := strings.TrimSpace(r.URL.Query().Get("vault"))
+	full := r.URL.Query().Get("full") == "1" || strings.EqualFold(r.URL.Query().Get("full"), "true")
+	dbPath := ""
+	if s.Store != nil {
+		dbPath = s.Store.Path
+	}
+	briefs := make([]*curator.SleepBrief, 0)
+	var errs []string
+	for _, av := range s.activeVaultsFor(p, vaultFilter) {
+		if !av.FullAccess {
+			continue
+		}
+		b, err := curator.BuildSleepBrief(av.Name, config.ExpandHome(av.Config.Path), curator.BriefOptions{
+			DBPath:       dbPath,
+			Full:         full,
+			MaxNoteBytes: av.Config.MaxNoteBytes,
+		})
+		if err != nil {
+			errs = append(errs, av.Name+": "+err.Error())
+			continue
+		}
+		briefs = append(briefs, b)
+	}
+	resp := map[string]any{"briefs": briefs}
 	if len(errs) > 0 {
 		resp["errors"] = errs
 	}

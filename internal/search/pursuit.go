@@ -51,7 +51,11 @@ func pursue(list []*cand, q []float32, qt queryTerms, k, tokenBudget, maxChars i
 				continue
 			}
 			hs := perDoc[c.docID]
-			if len(hs) >= maxPerDoc || containsStr(hs, c.hpath) {
+			docCap := maxPerDoc
+			if c.sourceKind == "episode" {
+				docCap = k
+			}
+			if len(hs) >= docCap || containsStr(hs, c.hpath) {
 				continue
 			}
 			rel := c.score / top

@@ -195,23 +195,28 @@ func Run(ctx context.Context, harness string, cfg *config.Config, st *index.Stor
 	}
 
 	// Stage B: zero-LLM coreference expansion from decayed entities of turns t-1..t-2.
-	query := prompt
+	// Passed structurally via Options.ContextTerms so prior-turn terms never break
+	// strict FTS5 matching or inflate coverage denominators on the current prompt.
+	var ctxTerms []string
 	ents, explicit := extractEntities(prompt, names)
 	if sess != nil && needsExpansion(prompt, explicit) {
-		if terms := expansionTerms(prompt, turn, state.Entities); len(terms) > 0 {
-			query = prompt + " " + strings.Join(terms, " ")
-		}
+		ctxTerms = expansionTerms(prompt, turn, state.Entities)
 	}
 
 	topK := cfg.Retrieval.DefaultTopK
+	if topK <= 0 {
+		topK = 5
+	}
 	fetchK := topK
 	if sess != nil && turn > 1 {
 		fetchK = topK + 4 // backfill what Stage C filters out
 	}
-	results, _, err := search.Query(ctx, st, cfg, active, query, search.Options{
-		TopK:        fetchK,
-		MaxChars:    cfg.Retrieval.MaxSnippetChars,
-		RequireGate: true,
+	results, _, err := search.Query(ctx, st, cfg, active, prompt, search.Options{
+		TopK:            fetchK,
+		MaxChars:        cfg.Retrieval.MaxSnippetChars,
+		RequireGate:     true,
+		ContextTerms:    ctxTerms,
+		ExcludeStatuses: []string{"parked", "closed"},
 	})
 	if err != nil {
 		results = nil

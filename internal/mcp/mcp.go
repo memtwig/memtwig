@@ -678,6 +678,23 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		if existing, err := vault.ParseNote(vName, root, relPath); err == nil && existing.Owner != "" {
 			return fmt.Sprintf("note %s:%s is owner-locked (owner: %s): use memory_propose instead", vName, relPath, existing.Owner), true
 		}
+		if ifMatch := strings.TrimSpace(strArg("if_match")); ifMatch != "" {
+			curBytes, rerr := os.ReadFile(abs)
+			if rerr != nil {
+				if os.IsNotExist(rerr) {
+					if !strings.EqualFold(ifMatch, "none") {
+						return fmt.Sprintf("conflict: note %s:%s does not exist (expected etag %s)", vName, relPath, ifMatch), true
+					}
+				} else {
+					return rerr.Error(), true
+				}
+			} else {
+				curETag := noteETag(string(curBytes))
+				if !etagMatches(ifMatch, curETag) {
+					return fmt.Sprintf("conflict: note %s:%s changed since you read it (expected etag %s, current %s); re-read before writing", vName, relPath, ifMatch, curETag), true
+				}
+			}
+		}
 		content = unwrapNoteData(content)
 		if findings := s.scanWriteSecrets(content); len(findings) > 0 {
 			return lint.SecretRejectionMessage(findings), true
@@ -693,7 +710,7 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			return err.Error(), true
 		}
 		s.recordNoteUsage(ctx, vName, curator.UsageEdit, relPath)
-		return fmt.Sprintf("written %s:%s (%d bytes)", vName, relPath, len(content)), false
+		return fmt.Sprintf("written %s:%s (%d bytes, etag=%s)", vName, relPath, len(content), noteETag(content)), false
 
 	case "memory_delete":
 		vName := strArg("vault")
@@ -1153,9 +1170,10 @@ func toolDefinitions() []map[string]any {
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"vault":   map[string]any{"type": "string"},
-					"path":    map[string]any{"type": "string"},
-					"content": map[string]any{"type": "string"},
+					"vault":    map[string]any{"type": "string"},
+					"path":     map[string]any{"type": "string"},
+					"content":  map[string]any{"type": "string"},
+					"if_match": map[string]any{"type": "string", "description": "Optional etag from memory_read (or \"none\" for new files): refuses write if the file changed on disk"},
 				},
 				"required": []string{"vault", "path", "content"},
 			},

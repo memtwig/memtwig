@@ -71,6 +71,13 @@ type Options struct {
 	TokenBudget int
 	// FusionMode: "cc" (default, calibrated convex combination) or "rrf".
 	FusionMode string
+	// ExcludeStatuses skips notes whose frontmatter status matches any listed
+	// normalized status (e.g. "parked", "closed") when not in historical mode.
+	ExcludeStatuses []string
+	// ContextTerms supplies optional prior-turn entities (e.g. hook Stage B
+	// coreference) without breaking strict FTS5 matching or inflating query
+	// coverage denominators on the primary prompt.
+	ContextTerms []string
 	// Reranker overrides the cross-encoder built from cfg.Reranker (tests, callers
 	// that cache a client). NoRerank disables the reranking stage entirely.
 	Reranker rerank.Reranker
@@ -127,6 +134,7 @@ type cand struct {
 	updated    string
 	trust      string
 	folder     string
+	sourceKind string
 	sha        string
 
 	bm25    float64 // -bm25() (higher is better), 0 when no lexical match
@@ -171,6 +179,14 @@ func Query(ctx context.Context, st *index.Store, cfg *config.Config, activeVault
 	ti := ParseTemporal(query, now)
 	historical := ti.Historical || opts.IncludeArchive || opts.AsOf != ""
 	f := filterSpec{historical: historical, pathPrefix: strings.TrimPrefix(opts.PathPrefix, "/"), since: opts.Since, until: opts.Until}
+	if !historical && len(opts.ExcludeStatuses) > 0 {
+		f.excludeStatuses = make(map[string]bool, len(opts.ExcludeStatuses))
+		for _, s := range opts.ExcludeStatuses {
+			if ls := strings.ToLower(strings.TrimSpace(s)); ls != "" {
+				f.excludeStatuses[ls] = true
+			}
+		}
+	}
 	if opts.AsOf != "" {
 		f.asOfFrom, f.asOfTo = asOfRange(opts.AsOf)
 	} else if ti.Historical && ti.Since != "" {
@@ -252,6 +268,43 @@ func Query(ctx context.Context, st *index.Store, cfg *config.Config, activeVault
 			}
 		}
 	}
+	// 1b. Optional structured context terms (e.g. Stage B coreference): boost
+	// or rescue anaphoric queries without poisoning strict FTS5 or coverage.
+	var ctxTermsClean []string
+	for _, t := range opts.ContextTerms {
+		if tt := strings.TrimSpace(t); tt != "" {
+			ctxTermsClean = append(ctxTermsClean, tt)
+		}
+	}
+	if len(ctxTermsClean) > 0 {
+		ctxQuery := strings.TrimSpace(query + " " + strings.Join(ctxTermsClean, " "))
+		ctxQT := analyzeQuery(ctxQuery)
+		ctxStrict, ctxRelaxed, ctxGroups := ctxQT.ftsExprs()
+		if ctxStrict != "" {
+			if ctxIDs, err := lexical(ctx, st, ctxStrict, vaultNames, f); err == nil {
+				for id, sc := range ctxIDs {
+					if existing, ok := cands[id]; ok {
+						if sc > existing.bm25 {
+							existing.bm25 = sc
+						}
+					} else {
+						cands[id] = &cand{id: id, bm25: sc * 0.9, lexical: true, strict: true}
+					}
+				}
+			}
+			// If the user prompt itself had no strict hits (typical anaphoric follow-up),
+			// allow relaxed context matching using the context-augmented query terms.
+			if len(cands) < 3 && ctxGroups > 1 && ctxRelaxed != "" {
+				if more, err := lexical(ctx, st, ctxRelaxed, vaultNames, f); err == nil {
+					for id, sc := range more {
+						if _, ok := cands[id]; !ok {
+							cands[id] = &cand{id: id, bm25: sc * 0.75, lexical: true, strict: true}
+						}
+					}
+				}
+			}
+		}
+	}
 
 	// 2. Dense channel: Extended RaBitQ top-100 -> exact SQ8 (or legacy float32) cosine.
 	hot := st.Hot(ctx)
@@ -262,7 +315,11 @@ func Query(ctx context.Context, st *index.Store, cfg *config.Config, activeVault
 	} else if useVec {
 		prov := embed.New(cfg.Embeddings)
 		if prov.Name() != "none" {
-			v, err := embed.EmbedQuery(ctx, prov, query)
+			embedText := query
+			if len(ctxTermsClean) > 0 && len(qt.terms) <= 6 {
+				embedText = strings.TrimSpace(query + " " + strings.Join(ctxTermsClean, " "))
+			}
+			v, err := embed.EmbedQuery(ctx, prov, embedText)
 			if err != nil {
 				warn = fmt.Sprintf("embeddings unavailable (%v), falling back to BM25", err)
 			} else {
@@ -356,7 +413,7 @@ func Query(ctx context.Context, st *index.Store, cfg *config.Config, activeVault
 		gw = 0.15
 	}
 	if gw > 0 && hot.Graph != nil && hot.Graph.CSR.NumNodes() > 0 {
-		graphChannel(ctx, st, hot.Graph, cands, qt, vaultNames, historical, allowed)
+		graphChannel(ctx, st, hot.Graph, cands, qt, ctxTermsClean, vaultNames, historical, allowed)
 	} else {
 		gw = 0
 	}
@@ -404,9 +461,17 @@ func Query(ctx context.Context, st *index.Store, cfg *config.Config, activeVault
 		warn += w
 	}
 
-	// 5. Bi-temporal, status, intent and folder-aware recency post-ranking.
+	// 5. Bi-temporal, status, intent, recency, and bounded usage telemetry post-ranking.
+	var telW map[int64]float64
+	if !historical && len(cands) > 0 {
+		telW = telemetryWeights(ctx, st, cands)
+	}
 	for _, c := range cands {
-		c.score *= statusWeight(c, historical) * recencyWeight(c, now, historical) * intentWeight(c, ti)
+		tw := 1.0
+		if w, ok := telW[c.id]; ok {
+			tw = w
+		}
+		c.score *= statusWeight(c, historical) * recencyWeight(c, now, historical) * intentWeight(c, ti) * tw
 	}
 
 	list := make([]*cand, 0, len(cands))
@@ -472,6 +537,7 @@ type filterSpec struct {
 	pathPrefix       string
 	since, until     string
 	asOfFrom, asOfTo string // validity must overlap [asOfFrom, asOfTo)
+	excludeStatuses  map[string]bool
 }
 
 func (f filterSpec) sql() (string, []any) {
@@ -481,6 +547,19 @@ func (f filterSpec) sql() (string, []any) {
 		w = append(w, "d.is_archived = 1")
 	} else if !f.historical {
 		w = append(w, "d.is_archived = 0", "c.is_superseded = 0")
+	}
+	if !f.historical && len(f.excludeStatuses) > 0 {
+		sts := make([]string, 0, len(f.excludeStatuses))
+		for s := range f.excludeStatuses {
+			sts = append(sts, s)
+		}
+		sort.Strings(sts)
+		ph := make([]string, len(sts))
+		for i, s := range sts {
+			ph[i] = "?"
+			args = append(args, s)
+		}
+		w = append(w, "LOWER(d.status) NOT IN ("+strings.Join(ph, ",")+")")
 	}
 	if f.asOfFrom != "" {
 		w = append(w, "c.valid_from < ?", "(c.valid_until > ? OR (c.valid_until = c.valid_from AND c.valid_from >= ?))")
@@ -508,6 +587,9 @@ func (f filterSpec) keep(c *cand) bool {
 	// Outside historical mode the cold partition is reachable only through the lexical
 	// cold fallback (c.cold), which never admits superseded lines of live notes.
 	if !f.historical && !c.cold && (c.superseded || c.archived) {
+		return false
+	}
+	if !f.historical && len(f.excludeStatuses) > 0 && f.excludeStatuses[strings.ToLower(strings.TrimSpace(c.status))] {
 		return false
 	}
 	if f.asOfFrom != "" && !(c.validFrom < f.asOfTo && (c.validUntil > f.asOfFrom || (c.validUntil == c.validFrom && c.validFrom >= f.asOfFrom))) {
@@ -644,7 +726,7 @@ func hydrate(ctx context.Context, st *index.Store, cands map[int64]*cand) error 
 			ph[i], args[i] = "?", id
 		}
 		rows, err := st.DB.QueryContext(ctx, `SELECT c.id, c.doc_id, c.vault_id, c.rel_path, c.title, c.heading, c.heading_path, c.content, c.stems,
-			c.line_start, c.line_end, c.event_date, c.valid_from, c.valid_until, c.is_superseded, d.is_archived, d.status, d.updated_at, d.trust, d.folder, c.chunk_sha256
+			c.line_start, c.line_end, c.event_date, c.valid_from, c.valid_until, c.is_superseded, d.is_archived, d.status, d.updated_at, d.trust, d.folder, c.source_kind, c.chunk_sha256
 			FROM chunks c JOIN documents d ON d.id = c.doc_id WHERE c.id IN (`+strings.Join(ph, ",")+`)`, args...)
 		if err != nil {
 			return err
@@ -654,7 +736,7 @@ func hydrate(ctx context.Context, st *index.Store, cands map[int64]*cand) error 
 			var sup, arch int
 			var tmp cand
 			if err := rows.Scan(&id, &tmp.docID, &tmp.vault, &tmp.rel, &tmp.title, &tmp.heading, &tmp.hpath, &tmp.content, &tmp.stems,
-				&tmp.lineStart, &tmp.lineEnd, &tmp.eventDate, &tmp.validFrom, &tmp.validUntil, &sup, &arch, &tmp.status, &tmp.updated, &tmp.trust, &tmp.folder, &tmp.sha); err != nil {
+				&tmp.lineStart, &tmp.lineEnd, &tmp.eventDate, &tmp.validFrom, &tmp.validUntil, &sup, &arch, &tmp.status, &tmp.updated, &tmp.trust, &tmp.folder, &tmp.sourceKind, &tmp.sha); err != nil {
 				continue
 			}
 			c := cands[id]
@@ -671,7 +753,7 @@ func hydrate(ctx context.Context, st *index.Store, cands map[int64]*cand) error 
 // graphChannel seeds PPR from the strongest lexical / dense candidates and exact
 // entity / tag matches, then scores candidate notes (and adds graph-only notes
 // reached through links: zero-LLM multi-hop).
-func graphChannel(ctx context.Context, st *index.Store, gi *index.GraphIndex, cands map[int64]*cand, qt queryTerms, vaults []string, historical bool, allowed func(*cand) bool) {
+func graphChannel(ctx context.Context, st *index.Store, gi *index.GraphIndex, cands map[int64]*cand, qt queryTerms, ctxTerms []string, vaults []string, historical bool, allowed func(*cand) bool) {
 	type docSeed struct {
 		doc int64
 		w   float64
@@ -724,6 +806,20 @@ func graphChannel(ctx context.Context, st *index.Store, gi *index.GraphIndex, ca
 			if len([]rune(t)) >= 4 {
 				for _, n := range gi.EntityNodes(v, t) {
 					seeds = append(seeds, graph.Seed{Node: n, Weight: 1})
+				}
+			}
+		}
+		for _, t := range ctxTerms {
+			lt := strings.ToLower(strings.TrimSpace(t))
+			if lt == "" {
+				continue
+			}
+			if n, ok := gi.TagNode(v, lt); ok {
+				seeds = append(seeds, graph.Seed{Node: n, Weight: 0.7})
+			}
+			if len([]rune(lt)) >= 4 {
+				for _, n := range gi.EntityNodes(v, lt) {
+					seeds = append(seeds, graph.Seed{Node: n, Weight: 0.7})
 				}
 			}
 		}
@@ -857,6 +953,123 @@ var coldWeight = 0.35
 
 // minRelaxedCoverage is the query-term coverage a relaxed-only lexical hit needs.
 var minRelaxedCoverage = 0.3
+
+// telemetryWeights loads bounded usage priors ([0.75, 1.15]) from memory_telemetry
+// so repeatedly corrected or noisy exposure-only chunks gently sink while cited/useful
+// chunks rise. Missing tables or errors degrade silently to neutral (1.0).
+func telemetryWeights(ctx context.Context, st *index.Store, cands map[int64]*cand) map[int64]float64 {
+	if st == nil || st.DB == nil || len(cands) == 0 {
+		return nil
+	}
+	type telRow struct {
+		cited       int
+		reads       int
+		edits       int
+		exposures   int
+		injected    int
+		corrections int
+		qUtility    float64
+		qEvidence   int
+	}
+	byKey := map[string]telRow{}
+	keys := make([]string, 0, len(cands)*2)
+	seenKey := map[string]bool{}
+	vaultSet := map[string]bool{}
+	for _, c := range cands {
+		vaultSet[c.vault] = true
+		if c.sha != "" && !seenKey[c.sha] {
+			seenKey[c.sha] = true
+			keys = append(keys, c.sha)
+		}
+		nk := "note:" + c.rel
+		if c.rel != "" && !seenKey[nk] {
+			seenKey[nk] = true
+			keys = append(keys, nk)
+		}
+	}
+	if len(keys) == 0 || len(vaultSet) == 0 {
+		return nil
+	}
+	vaults := make([]string, 0, len(vaultSet))
+	for v := range vaultSet {
+		vaults = append(vaults, v)
+	}
+	vIn, vArgs := vaultIn(vaults)
+	for start := 0; start < len(keys); start += 200 {
+		end := min(start+200, len(keys))
+		ph := make([]string, end-start)
+		args := make([]any, 0, len(vArgs)+end-start)
+		args = append(args, vArgs...)
+		for i, k := range keys[start:end] {
+			ph[i] = "?"
+			args = append(args, k)
+		}
+		rows, err := st.DB.QueryContext(ctx,
+			`SELECT vault_id, chunk_sha256, cited_count, reads, edits, exposures, injected_count,
+			        correction_count + corrections_after, q_utility, q_evidence
+			 FROM memory_telemetry
+			 WHERE vault_id IN (`+vIn+`) AND chunk_sha256 IN (`+strings.Join(ph, ",")+`)`, args...)
+		if err != nil {
+			return nil
+		}
+		for rows.Next() {
+			var v, k string
+			var r telRow
+			if rows.Scan(&v, &k, &r.cited, &r.reads, &r.edits, &r.exposures, &r.injected, &r.corrections, &r.qUtility, &r.qEvidence) == nil {
+				byKey[v+"\x00"+k] = r
+			}
+		}
+		rows.Close()
+	}
+	if len(byKey) == 0 {
+		return nil
+	}
+	out := make(map[int64]float64, len(cands))
+	for id, c := range cands {
+		var agg telRow
+		if r, ok := byKey[c.vault+"\x00"+c.sha]; ok {
+			agg = r
+		}
+		if r, ok := byKey[c.vault+"\x00note:"+c.rel]; ok {
+			agg.cited += r.cited
+			agg.reads += r.reads
+			agg.edits += r.edits
+			agg.exposures += r.exposures
+			agg.injected += r.injected
+			agg.corrections += r.corrections
+			if r.qEvidence > agg.qEvidence {
+				agg.qUtility = r.qUtility
+				agg.qEvidence = r.qEvidence
+			}
+		}
+		w := 1.0
+		if agg.corrections > 0 {
+			pen := math.Min(0.25, 0.08*float64(agg.corrections))
+			w -= pen
+		}
+		positiveUses := agg.cited + agg.reads + agg.edits
+		if positiveUses >= 2 {
+			w += math.Min(0.10, 0.03*math.Log1p(float64(positiveUses)))
+		}
+		if agg.qEvidence >= 2 {
+			// qUtility typically lives in [-1, 1]; apply bounded adjustment.
+			w += math.Max(-0.08, math.Min(0.08, agg.qUtility*0.08))
+		}
+		totalExp := agg.exposures + agg.injected
+		if totalExp >= 8 && positiveUses == 0 {
+			w -= 0.08
+		}
+		if w < 0.75 {
+			w = 0.75
+		} else if w > 1.15 {
+			w = 1.15
+		}
+		if w != 1.0 {
+			out[id] = w
+		}
+	}
+	return out
+}
 
 // statusWeight: active=1.0, unspecified=0.95, parked=0.72, closed=0.40 (flattened
 // in historical mode, where closed / superseded facts are the point).

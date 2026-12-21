@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -160,6 +162,26 @@ func restorePrivateBlocks(abs, content string) (string, error) {
 	return content, nil
 }
 
+// noteETag computes a compact content-based ETag (12-char hex SHA-256 prefix)
+// used for optimistic concurrency (if_match) across memory_read / memory_edit / memory_write.
+func noteETag(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:6])
+}
+
+// etagMatches checks whether expected matches actual (exact or >=8-char hex prefix, case-insensitive).
+func etagMatches(expected, actual string) bool {
+	e := strings.ToLower(strings.TrimSpace(expected))
+	a := strings.ToLower(strings.TrimSpace(actual))
+	if e == "" {
+		return true
+	}
+	if e == a {
+		return true
+	}
+	return len(e) >= 8 && strings.HasPrefix(a, e)
+}
+
 // noteForModel renders note content for memory_read: private blocks masked and the
 // text wrapped in an untrusted-data boundary that cannot be closed from inside.
 func noteForModel(vaultName, relPath, trust, raw string) string {
@@ -168,6 +190,7 @@ func noteForModel(vaultName, relPath, trust, raw string) string {
 		lint.UntrustedAttr("vault", vaultName),
 		lint.UntrustedAttr("path", relPath),
 		lint.UntrustedAttr("trust", trust),
+		lint.UntrustedAttr("etag", noteETag(raw)),
 	}, " ")
 	return UntrustedNotice + " Pass only the Markdown inside the tags to memory_write/memory_propose.\n" +
 		lint.WrapUntrustedData(NoteDataTag, attrs, masked)

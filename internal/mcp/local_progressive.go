@@ -137,9 +137,9 @@ func (s *Server) progressiveToolDefinitions(tools []map[string]any) []map[string
 				"compact":     map[string]any{"type": "boolean", "description": "Return compact index rows instead of snippets"},
 			})
 		case "memory_read":
-			t = extendSchema(t, "Read a note in an active vault (top-of-file headers incl. owner:/proprietario: lock). Progressive: mode=\"outline\" returns headers + H1-H3 TOC with line ranges and sizes (~100 tokens); section returns one ##/### section; start_line/end_line return a line range; paths[] reads up to 10 notes at once. Read before proposing edits.", map[string]any{
+			t = extendSchema(t, "Read a note in an active vault (top-of-file headers incl. owner:/proprietario: lock, plus an etag attribute for optimistic concurrency with memory_edit/memory_write). Progressive: mode=\"outline\" returns headers + H1-H3 TOC with line ranges and sizes (~100 tokens); section returns one ##/### section (supports hierarchical \"Parent > Child\" paths for duplicate headings); start_line/end_line return a line range; paths[] reads up to 10 notes at once. Read before proposing edits.", map[string]any{
 				"mode":       map[string]any{"type": "string", "enum": []string{"full", "outline"}, "description": "full (default) or outline"},
-				"section":    map[string]any{"type": "string", "description": "Heading text, substring or slug: return only that section"},
+				"section":    map[string]any{"type": "string", "description": "Heading text, hierarchical \"Parent > Child\" path, substring or slug: return only that section"},
 				"start_line": map[string]any{"type": "integer", "description": "1-indexed first line to return"},
 				"end_line":   map[string]any{"type": "integer", "description": "1-indexed last line to return (inclusive)"},
 				"paths":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Batch read: up to 10 paths (\"path\" in `vault`, or \"vault:path\")"},
@@ -196,10 +196,11 @@ func memoryEditDefinition() map[string]any {
 				"op":      map[string]any{"type": "string", "enum": []string{"str_replace", "append_bullet", "replace_section"}},
 				"old_str": map[string]any{"type": "string", "description": "str_replace: exact text to replace (must be unique)"},
 				"new_str": map[string]any{"type": "string", "description": "str_replace: replacement text"},
-				"section": map[string]any{"type": "string", "description": "append_bullet/replace_section: target heading (text, substring or slug)"},
-				"bullet":  map[string]any{"type": "string", "description": "append_bullet: bullet text (a [YYYY-MM-DD · source] prefix is added when missing)"},
-				"source":  map[string]any{"type": "string", "description": "append_bullet: source label for the date prefix (default agent)"},
-				"content": map[string]any{"type": "string", "description": "replace_section: new section body (heading line is kept)"},
+				"section":  map[string]any{"type": "string", "description": "append_bullet/replace_section: target heading (exact, hierarchical \"Parent > Child\", substring or slug)"},
+				"bullet":   map[string]any{"type": "string", "description": "append_bullet: bullet text (a [YYYY-MM-DD · source] prefix is added when missing)"},
+				"source":   map[string]any{"type": "string", "description": "append_bullet: source label for the date prefix (default agent)"},
+				"content":  map[string]any{"type": "string", "description": "replace_section: new section body (heading line is kept)"},
+				"if_match": map[string]any{"type": "string", "description": "Optional etag from memory_read: refuses the edit if the note changed on disk in the meantime"},
 			},
 			"required": []string{"vault", "path", "op"},
 		},
@@ -516,7 +517,7 @@ func (s *Server) readOne(ctx context.Context, vName, rel string, req readReq) (s
 	// Mask <private> blocks while keeping line numbers exact.
 	masked := lint.MaskPrivateBlocksKeepLines(raw, PrivatePlaceholder)
 	lines := lpSplitLines(masked)
-	attrs := []string{lint.UntrustedAttr("vault", vName), lint.UntrustedAttr("path", rel), lint.UntrustedAttr("trust", trust)}
+	attrs := []string{lint.UntrustedAttr("vault", vName), lint.UntrustedAttr("path", rel), lint.UntrustedAttr("trust", trust), lint.UntrustedAttr("etag", noteETag(raw))}
 	var body string
 	switch {
 	case req.mode == "outline":
@@ -567,6 +568,7 @@ func lpSplitLines(s string) []string {
 type lpSection struct {
 	Level      int
 	Title      string
+	Path       string // hierarchical heading path, e.g. "Staging > Deploy"
 	Start, End int
 	Bytes      int
 }
@@ -575,6 +577,11 @@ type lpSection struct {
 // line before the next heading of the same or higher level (subsections included).
 func lpParseSections(lines []string) []lpSection {
 	var secs []lpSection
+	type stackEntry struct {
+		level int
+		title string
+	}
+	var stack []stackEntry
 	var fenceChar byte
 	fenceLen := 0
 	for i, l := range lines {
@@ -591,7 +598,17 @@ func lpParseSections(lines []string) []lpSection {
 			continue
 		}
 		if m := reMDHeading.FindStringSubmatch(l); m != nil {
-			secs = append(secs, lpSection{Level: len(m[1]), Title: strings.TrimSpace(m[2]), Start: i + 1})
+			lvl := len(m[1])
+			title := strings.TrimSpace(m[2])
+			for len(stack) > 0 && stack[len(stack)-1].level >= lvl {
+				stack = stack[:len(stack)-1]
+			}
+			stack = append(stack, stackEntry{level: lvl, title: title})
+			parts := make([]string, len(stack))
+			for k, e := range stack {
+				parts[k] = e.title
+			}
+			secs = append(secs, lpSection{Level: lvl, Title: title, Path: strings.Join(parts, " > "), Start: i + 1})
 		}
 	}
 	for i := range secs {
@@ -645,9 +662,74 @@ func lpSlug(s string) string {
 	return strings.Trim(sb.String(), "-")
 }
 
-// findSection matches q against heading text (exact, slug, then substring). When
-// unique is set an ambiguous substring match is an error (edits must be precise).
+// lpMatchHierarchical matches "Parent > Child" selectors against each section's
+// hierarchical heading Path (exact case-insensitive suffix or slugified segment suffix).
+func lpMatchHierarchical(secs []lpSection, q string, unique bool) (lpSection, bool, error) {
+	if !strings.Contains(q, ">") {
+		return lpSection{}, false, nil
+	}
+	rawParts := strings.Split(q, ">")
+	parts := make([]string, 0, len(rawParts))
+	slugParts := make([]string, 0, len(rawParts))
+	for _, p := range rawParts {
+		tp := strings.ToLower(strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(p), "#")))
+		if tp != "" {
+			parts = append(parts, tp)
+			slugParts = append(slugParts, lpSlug(tp))
+		}
+	}
+	if len(parts) < 2 {
+		return lpSection{}, false, nil
+	}
+	matchSuffix := func(secParts []string, want []string, useSlug bool) bool {
+		if len(secParts) < len(want) {
+			return false
+		}
+		off := len(secParts) - len(want)
+		for i, w := range want {
+			got := strings.ToLower(strings.TrimSpace(secParts[off+i]))
+			if useSlug {
+				if lpSlug(got) != w {
+					return false
+				}
+			} else if got != w {
+				return false
+			}
+		}
+		return true
+	}
+	var exactHits, slugHits []lpSection
+	for _, s := range secs {
+		sp := strings.Split(s.Path, " > ")
+		if matchSuffix(sp, parts, false) {
+			exactHits = append(exactHits, s)
+		} else if matchSuffix(sp, slugParts, true) {
+			slugHits = append(slugHits, s)
+		}
+	}
+	hits := exactHits
+	if len(hits) == 0 {
+		hits = slugHits
+	}
+	if len(hits) == 1 || (len(hits) > 1 && !unique) {
+		return hits[0], true, nil
+	}
+	if len(hits) > 1 {
+		names := make([]string, len(hits))
+		for i, h := range hits {
+			names[i] = fmt.Sprintf("%q (line %d)", h.Path, h.Start)
+		}
+		return lpSection{}, true, fmt.Errorf("section %q is ambiguous: %s", q, strings.Join(names, ", "))
+	}
+	return lpSection{}, false, nil
+}
+
+// findSection matches q against heading text (hierarchical "Parent > Child", exact,
+// slug, then substring). When unique is set an ambiguous match is an error (edits must be precise).
 func lpFindSection(secs []lpSection, q string, unique bool) (lpSection, error) {
+	if sec, handled, err := lpMatchHierarchical(secs, q, unique); handled {
+		return sec, err
+	}
 	q = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(q), "#"))
 	lq, sq := strings.ToLower(q), lpSlug(q)
 	if lq == "" {
@@ -665,9 +747,9 @@ func lpFindSection(secs []lpSection, q string, unique bool) (lpSection, error) {
 	if len(exactHits) > 1 {
 		names := make([]string, len(exactHits))
 		for i, h := range exactHits {
-			names[i] = fmt.Sprintf("%q (line %d)", h.Title, h.Start)
+			names[i] = fmt.Sprintf("%q (line %d)", h.Path, h.Start)
 		}
-		return lpSection{}, fmt.Errorf("section %q is ambiguous: %s", q, strings.Join(names, ", "))
+		return lpSection{}, fmt.Errorf("section %q is ambiguous (use \"Parent > Child\"): %s", q, strings.Join(names, ", "))
 	}
 	var slugHits []lpSection
 	for _, s := range secs {
@@ -681,9 +763,9 @@ func lpFindSection(secs []lpSection, q string, unique bool) (lpSection, error) {
 	if len(slugHits) > 1 {
 		names := make([]string, len(slugHits))
 		for i, h := range slugHits {
-			names[i] = fmt.Sprintf("%q (line %d)", h.Title, h.Start)
+			names[i] = fmt.Sprintf("%q (line %d)", h.Path, h.Start)
 		}
-		return lpSection{}, fmt.Errorf("section %q is ambiguous: %s", q, strings.Join(names, ", "))
+		return lpSection{}, fmt.Errorf("section %q is ambiguous (use \"Parent > Child\"): %s", q, strings.Join(names, ", "))
 	}
 	var hits []lpSection
 	for _, s := range secs {
@@ -697,9 +779,9 @@ func lpFindSection(secs []lpSection, q string, unique bool) (lpSection, error) {
 	case len(hits) > 1:
 		names := make([]string, len(hits))
 		for i, h := range hits {
-			names[i] = fmt.Sprintf("%q (line %d)", h.Title, h.Start)
+			names[i] = fmt.Sprintf("%q (line %d)", h.Path, h.Start)
 		}
-		return lpSection{}, fmt.Errorf("section %q is ambiguous: %s", q, strings.Join(names, ", "))
+		return lpSection{}, fmt.Errorf("section %q is ambiguous (use \"Parent > Child\"): %s", q, strings.Join(names, ", "))
 	}
 	titles := make([]string, 0, len(secs))
 	for _, s := range secs {
@@ -818,6 +900,12 @@ func (s *Server) callMemoryEdit(ctx context.Context, args map[string]any) (strin
 	if existing, perr := vault.ParseNote(vName, root, rel); perr == nil && existing.Owner != "" {
 		return fmt.Sprintf("note %s:%s is owner-locked (owner: %s): use memory_propose instead", vName, rel, existing.Owner), true
 	}
+	if ifMatch := strings.TrimSpace(str("if_match")); ifMatch != "" {
+		curETag := noteETag(raw)
+		if !etagMatches(ifMatch, curETag) {
+			return fmt.Sprintf("conflict: note %s:%s changed since you read it (expected etag %s, current %s); re-read before editing", vName, rel, ifMatch, curETag), true
+		}
+	}
 	// Edit the agent-visible text (private blocks as markers) and restore them afterwards.
 	masked := lint.ReplacePrivateBlocks(raw, PrivatePlaceholder)
 	var inserted, updated string
@@ -883,7 +971,7 @@ func (s *Server) callMemoryEdit(ctx context.Context, args map[string]any) (strin
 		return err.Error(), true
 	}
 	s.recordNoteUsage(ctx, vName, curator.UsageEdit, rel)
-	return fmt.Sprintf("edited %s:%s (%s, %d -> %d bytes)", vName, rel, op, len(raw), len(final)), false
+	return fmt.Sprintf("edited %s:%s (%s, %d -> %d bytes, etag=%s)", vName, rel, op, len(raw), len(final), noteETag(final)), false
 }
 
 // appendBullet inserts bullet at the end of section (or of the note when section is empty).
