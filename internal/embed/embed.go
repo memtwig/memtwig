@@ -26,19 +26,28 @@ type Provider interface {
 }
 
 func New(cfg config.EmbeddingsConfig) Provider {
+	const defaultOllamaEndpoint = "http://127.0.0.1:11434/api/embeddings"
 	switch strings.ToLower(strings.TrimSpace(cfg.Provider)) {
 	case "", "none":
 		return noneProvider{}
 	case "ollama":
+		ep := cfg.Endpoint
+		if ep == "" {
+			ep = defaultOllamaEndpoint
+		}
+		model := cfg.Model
+		if model == "" {
+			model = "bge-m3"
+		}
 		return &ollamaProvider{
-			endpoint:   cfg.Endpoint,
-			model:      cfg.Model,
+			endpoint:   ep,
+			model:      model,
 			dimensions: cfg.Dimensions,
 			client:     &http.Client{Timeout: time.Duration(cfg.TimeoutMS) * time.Millisecond},
 		}
 	case "openai":
 		ep := cfg.Endpoint
-		if ep == "" {
+		if ep == "" || ep == defaultOllamaEndpoint {
 			ep = "https://api.openai.com/v1/embeddings"
 		}
 		keyEnv := cfg.APIKeyEnv
@@ -46,7 +55,7 @@ func New(cfg config.EmbeddingsConfig) Provider {
 			keyEnv = "OPENAI_API_KEY"
 		}
 		model := cfg.Model
-		if model == "" {
+		if model == "" || (cfg.Endpoint == defaultOllamaEndpoint && model == "bge-m3") {
 			model = "text-embedding-3-small"
 		}
 		return &openaiProvider{
@@ -59,7 +68,7 @@ func New(cfg config.EmbeddingsConfig) Provider {
 		}
 	case "openrouter":
 		ep := cfg.Endpoint
-		if ep == "" {
+		if ep == "" || ep == defaultOllamaEndpoint {
 			ep = "https://openrouter.ai/api/v1/embeddings"
 		}
 		keyEnv := cfg.APIKeyEnv
@@ -67,7 +76,7 @@ func New(cfg config.EmbeddingsConfig) Provider {
 			keyEnv = "OPENROUTER_API_KEY"
 		}
 		model := cfg.Model
-		if model == "" {
+		if model == "" || (cfg.Endpoint == defaultOllamaEndpoint && model == "bge-m3") {
 			model = "baai/bge-m3"
 		}
 		return &openaiProvider{
@@ -80,7 +89,7 @@ func New(cfg config.EmbeddingsConfig) Provider {
 		}
 	case "deepinfra":
 		ep := cfg.Endpoint
-		if ep == "" {
+		if ep == "" || ep == defaultOllamaEndpoint {
 			ep = "https://api.deepinfra.com/v1/openai/embeddings"
 		}
 		keyEnv := cfg.APIKeyEnv
@@ -88,7 +97,7 @@ func New(cfg config.EmbeddingsConfig) Provider {
 			keyEnv = "DEEPINFRA_API_KEY"
 		}
 		model := cfg.Model
-		if model == "" {
+		if model == "" || (cfg.Endpoint == defaultOllamaEndpoint && model == "bge-m3") {
 			model = "BAAI/bge-m3"
 		}
 		return &openaiProvider{
@@ -105,14 +114,19 @@ func New(cfg config.EmbeddingsConfig) Provider {
 			keyEnv = "CLOUDFLARE_API_TOKEN"
 		}
 		ep := cfg.Endpoint
+		if ep == defaultOllamaEndpoint {
+			ep = ""
+		}
+		model := cfg.Model
+		if cfg.Endpoint == defaultOllamaEndpoint && model == "bge-m3" {
+			model = ""
+		}
 		if ep == "" && cfg.AccountID != "" {
-			model := cfg.Model
 			if model == "" {
 				model = "@cf/qwen/qwen3-embedding-0.6b"
 			}
 			ep = fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/ai/run/%s", cfg.AccountID, model)
 		}
-		model := cfg.Model
 		if model == "" {
 			model = ep
 		}
@@ -288,8 +302,8 @@ func (p *openaiProvider) Embed(ctx context.Context, texts []string) ([][]float32
 		return nil, fmt.Errorf("missing API key for %s embeddings", p.Name())
 	}
 	bodyMap := map[string]any{"model": p.model, "input": texts}
-	// Pass Matryoshka dimensions parameter when requested for OpenAI text-embedding-3-* models
-	if p.dimensions > 0 && strings.Contains(strings.ToLower(p.model), "text-embedding-3") {
+	// Pass Matryoshka dimensions parameter when requested for MRL-capable models.
+	if p.dimensions > 0 && supportsMRL(p.model) {
 		bodyMap["dimensions"] = p.dimensions
 	}
 	payload, _ := json.Marshal(bodyMap)
@@ -314,15 +328,40 @@ func (p *openaiProvider) Embed(ctx context.Context, texts []string) ([][]float32
 	}
 	var res struct {
 		Data []struct {
+			Index     int       `json:"index"`
 			Embedding []float32 `json:"embedding"`
 		} `json:"data"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &res); err != nil {
 		return nil, err
 	}
-	out := make([][]float32, 0, len(res.Data))
+	if res.Error != nil && res.Error.Message != "" {
+		return nil, fmt.Errorf("%s error: %s", p.Name(), res.Error.Message)
+	}
+	if len(res.Data) != len(texts) {
+		return nil, fmt.Errorf("%s returned %d embeddings for %d inputs", p.Name(), len(res.Data), len(texts))
+	}
+	out := make([][]float32, len(texts))
+	hasIdx := false
 	for _, d := range res.Data {
-		out = append(out, Normalize(d.Embedding))
+		if d.Index != 0 {
+			hasIdx = true
+			break
+		}
+	}
+	for i, d := range res.Data {
+		slot := i
+		if hasIdx && d.Index >= 0 && d.Index < len(texts) {
+			slot = d.Index
+		}
+		vec := d.Embedding
+		if p.dimensions > 0 && supportsMRL(p.model) && len(vec) > p.dimensions {
+			vec = truncateMRL(vec, p.dimensions, p.model)
+		}
+		out[slot] = Normalize(vec)
 	}
 	return out, nil
 }

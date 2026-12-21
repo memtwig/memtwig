@@ -248,6 +248,18 @@ func (s *Store) SyncVaultEpisodes(ctx context.Context, vaultName, vaultRoot stri
 	}
 	rows.Close()
 
+	embedSig := embed.Signature(cfg.Embeddings.Provider, cfg.Embeddings.Model, cfg.Embeddings.Dimensions)
+	prov := embed.New(cfg.Embeddings)
+	useEmbed := prov.Name() != "none"
+	expectedDim := 0
+	if useEmbed && cfg.Embeddings.Dimensions > 0 {
+		expectedDim = cfg.Embeddings.Dimensions
+	}
+	var missingEmb map[int64]bool
+	if useEmbed {
+		missingEmb = s.docsMissingEmbeddings(ctx, vaultName)
+	}
+
 	currentRels := map[string]bool{}
 	var changed []docRecord
 	for i := range datas {
@@ -256,27 +268,20 @@ func (s *Store) SyncVaultEpisodes(ctx context.Context, vaultName, vaultRoot stri
 		}
 		d := *datas[i].doc
 		currentRels[d.note.RelPath] = true
-		if p, ok := existing[d.note.RelPath]; ok && p.sha == d.note.SHA256 {
-			continue // unchanged: keep stored rows (and vectors) as they are
+		if p, ok := existing[d.note.RelPath]; ok && p.sha == d.note.SHA256 && !missingEmb[p.id] {
+			continue // unchanged and embedded: keep stored rows (and vectors) as they are
 		}
 		changed = append(changed, d)
 	}
 
 	// Resolve vectors for changed synthetic chunks (carry-over, embedding
 	// cache, then fresh provider calls) exactly like RebuildOrUpdate.
-	embedSig := embed.Signature(cfg.Embeddings.Provider, cfg.Embeddings.Model, cfg.Embeddings.Dimensions)
-	prov := embed.New(cfg.Embeddings)
-	useEmbed := prov.Name() != "none"
-	expectedDim := 0
-	if useEmbed && cfg.Embeddings.Dimensions > 0 {
-		expectedDim = cfg.Embeddings.Dimensions
-	}
 	hits, fresh := map[string]bool{}, map[string]bool{}
-	// Carry-over runs even when embeddings are disabled (Cloud "none" provider):
-	// existing vectors for unchanged episode chunks must survive Add/Forget
-	// rewrites instead of being silently zeroed. cacheLookup / fresh embeds
-	// below stay gated on useEmbed, exactly like RebuildOrUpdate.
-	if len(changed) > 0 {
+	// Carry-over runs when embeddings are disabled (Cloud "none" provider) or when
+	// the stored embed_signature still matches; never carry over old-model vectors
+	// across a same-dimension model switch or they would poison embedding_cache.
+	sameSig := !useEmbed || s.Meta("embed_signature") == embedSig
+	if len(changed) > 0 && sameSig {
 		s.carryOver(ctx, changed, existing, expectedDim)
 	}
 	if useEmbed && len(changed) > 0 {

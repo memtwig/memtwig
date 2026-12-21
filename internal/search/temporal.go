@@ -21,12 +21,12 @@ var (
 		"january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6, "july": 7,
 		"august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
 	}
-	reMonthWord  = regexp.MustCompile(`(?i)\b(?:in|a|di|del|nel|during|of|since|da|durante)?\s*(gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre|january|february|march|april|june|july|august|september|october|november|december)\b(?:\s+(\d{4}))?`)
-	reMayEN      = regexp.MustCompile(`(?i)\b(?:in|during|since|of)\s+may\b(?:\s+(\d{4}))?`)
+	reMonthWord  = regexp.MustCompile(`(?i)\b(in|a|di|del|nel|during|of|since|da|dal|durante)?\s*(gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre|january|february|march|april|june|july|august|september|october|november|december)\b(?:\s+(\d{4}))?`)
+	reMayEN      = regexp.MustCompile(`(?i)\b(in|during|since|of)\s+may\b(?:\s+(\d{4}))?`)
 	reISODay     = regexp.MustCompile(`\b(\d{4})-(\d{2})-(\d{2})\b`)
 	reISOMonth   = regexp.MustCompile(`\b(\d{4})-(\d{2})\b`)
 	reHistorical = regexp.MustCompile(`(?i)\b(?:archivio|archiviat[oaie]|archive[ds]?|storico|storica|storia|history|historical|chius[oaie]|closed|previous(?:ly)?|precedente|precedenti|vecchi[oa]?|old|superat[oaie]|superseded|obsolet[oaie]|used\s+to|una\s+volta|in\s+passato|in\s+the\s+past|formerly|before\s+that)\b`)
-	reYear       = regexp.MustCompile(`(?i)\b(?:nel|del|dal|durante|in|during|since|of)\s+((?:19|20)\d{2})\b`)
+	reYear       = regexp.MustCompile(`(?i)\b(nel|del|dal|durante|in|during|since|of)\s+((?:19|20)\d{2})\b`)
 	reRetired    = regexp.MustCompile(`(?i)\b(?:dismess[oaie]|dismission[ei]|dismettere|abbandonat[oaie]|decommission(?:ed|ing)?|retired|deprecated|deprecat[oaie])\b`)
 	reDecision   = regexp.MustCompile(`(?i)\b(?:decision[ie]?|decis[oaie]|decidere|decided|decisions?|scelt[oaie]|abbiamo\s+scelto|chose|choice|why\s+did\s+we|perch[eé]\s+abbiamo)\b`)
 	rePreference = regexp.MustCompile(`(?i)\b(?:preferisc[oei]|preferenz[ae]|preferit[oaie]|stile|tono|style|tone|prefer(?:s|red|ence|ences)?|like\s+it|come\s+vuole|come\s+voglio|my\s+way)\b`)
@@ -79,12 +79,17 @@ func ParseTemporal(q string, now time.Time) TimeIntent {
 				ti.Historical = ti.Until <= day(time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC))
 			}
 		} else if m := reMonthWord.FindStringSubmatch(low); m != nil {
-			ti.setMonth(monthNames[m[1]], m[2], today)
+			ti.setMonth(monthNames[m[2]], m[3], isOpenSincePrep(m[1]), today)
 		} else if m := reMayEN.FindStringSubmatch(low); m != nil {
-			ti.setMonth(5, m[1], today)
+			ti.setMonth(5, m[2], isOpenSincePrep(m[1]), today)
 		} else if m := reYear.FindStringSubmatch(low); m != nil {
-			// "nel 2025" / "in 2024": a whole past year is a question about that period.
-			if y, _ := strconv.Atoi(m[1]); y < today.Year() {
+			y, _ := strconv.Atoi(m[2])
+			if isOpenSincePrep(m[1]) {
+				if y <= today.Year() {
+					ti.Since = day(time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC))
+				}
+			} else if y < today.Year() {
+				// "nel 2025" / "in 2024": a whole past year is a question about that period.
 				set(time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(y+1, 1, 1, 0, 0, 0, 0, time.UTC))
 				ti.Historical = true
 			}
@@ -102,16 +107,30 @@ func ParseTemporal(q string, now time.Time) TimeIntent {
 	return ti
 }
 
-func (ti *TimeIntent) setMonth(mo int, yearStr string, today time.Time) {
+func isOpenSincePrep(prep string) bool {
+	switch strings.ToLower(strings.TrimSpace(prep)) {
+	case "since", "da", "dal":
+		return true
+	}
+	return false
+}
+
+func (ti *TimeIntent) setMonth(mo int, yearStr string, openSince bool, today time.Time) {
 	y := today.Year()
 	if yearStr != "" {
 		y, _ = strconv.Atoi(yearStr)
 	} else if mo > int(today.Month()) {
 		y--
 	}
-	ti.Since, ti.Until = monthRange(y, mo)
-	// A named month that is not the current one is a question about that past period.
-	if !(y == today.Year() && mo == int(today.Month())) {
+	start, end := monthRange(y, mo)
+	ti.Since = start
+	if openSince {
+		ti.Until = ""
+		return
+	}
+	ti.Until = end
+	// Only strictly past months trigger historical mode (never future dates like "gennaio 2027").
+	if y < today.Year() || (y == today.Year() && mo < int(today.Month())) {
 		ti.Historical = true
 	}
 }

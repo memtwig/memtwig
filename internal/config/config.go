@@ -355,12 +355,22 @@ func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			applyDefaults(cfg)
 			return cfg, nil
 		}
 		return nil, fmt.Errorf("read config %s: %w", path, err)
 	}
-	if _, err := toml.Decode(string(data), cfg); err != nil {
+	md, err := toml.Decode(string(data), cfg)
+	if err != nil {
 		return nil, fmt.Errorf("parse config %s: %w", path, err)
+	}
+	if !strings.EqualFold(cfg.Embeddings.Provider, "ollama") {
+		if !md.IsDefined("embeddings", "endpoint") {
+			cfg.Embeddings.Endpoint = ""
+		}
+		if !md.IsDefined("embeddings", "model") {
+			cfg.Embeddings.Model = ""
+		}
 	}
 	if cfg.Vaults == nil {
 		cfg.Vaults = map[string]VaultConfig{}
@@ -385,6 +395,14 @@ func applyDefaults(cfg *Config) {
 	}
 	if cfg.Embeddings.Provider == "" {
 		cfg.Embeddings.Provider = "none"
+	}
+	if strings.EqualFold(cfg.Embeddings.Provider, "ollama") {
+		if cfg.Embeddings.Endpoint == "" {
+			cfg.Embeddings.Endpoint = "http://127.0.0.1:11434/api/embeddings"
+		}
+		if cfg.Embeddings.Model == "" {
+			cfg.Embeddings.Model = "bge-m3"
+		}
 	}
 	if cfg.Embeddings.Dimensions <= 0 {
 		cfg.Embeddings.Dimensions = 1024

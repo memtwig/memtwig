@@ -151,13 +151,10 @@ func buildDocRecord(vaultName string, n vault.Note, archived bool, chunkChars in
 	// embeddings (newlines are kept so chunk line ranges still match the file).
 	n.Raw = lint.BlankPrivateBlocks(n.Raw)
 	n.Body = lint.BlankPrivateBlocks(n.Body)
-	d := docRecord{note: n, archived: archived, trust: "human"}
+	d := docRecord{note: n, archived: archived, trust: vault.NormalizeTrust(n.Trust, n.RelPath)}
 	rel := n.RelPath
 	if i := strings.Index(rel, "/"); i >= 0 {
 		d.folder = rel[:i]
-	}
-	if strings.HasPrefix(rel, "imported/") {
-		d.trust = "imported"
 	}
 	head := headerBlock(n)
 	validUntil := ""
@@ -172,8 +169,8 @@ func buildDocRecord(vaultName string, n vault.Note, archived bool, chunkChars in
 		key, val := strings.ToLower(m[1]), strings.Trim(strings.TrimSpace(m[2]), `"'`)
 		switch key {
 		case "trust":
-			if d.trust == "human" && val != "" {
-				d.trust = strings.ToLower(val)
+			if val != "" && (d.trust == "human" || strings.EqualFold(val, vault.TrustQuarantined)) {
+				d.trust = vault.NormalizeTrust(val, rel)
 			}
 		case "description", "descrizione", "summary":
 			if d.summary == "" {
@@ -194,7 +191,7 @@ func buildDocRecord(vaultName string, n vault.Note, archived bool, chunkChars in
 			}
 		}
 	}
-	d.refs = graph.Extract(rel, n.Body, n.Tags)
+	d.refs = graph.Extract(rel, n.Body, d.tags)
 	for _, r := range d.refs {
 		if r.Kind == graph.KindHasTag {
 			t := strings.TrimPrefix(r.Target, "tag:")

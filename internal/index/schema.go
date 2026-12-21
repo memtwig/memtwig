@@ -223,7 +223,7 @@ var derivedObjects = []string{
 	"TABLE chunks_fts", "TABLE docs_trigram", "TABLE graph_edges", "TABLE graph_nodes",
 	"TABLE chunks", "TABLE documents", "TABLE embedding_cache",
 	"TABLE episodes", "TABLE episode_nodes",
-	"TABLE hook_sessions", "TABLE vec_clusters", "TABLE chunk_telemetry",
+	"TABLE hook_sessions", "TABLE hook_session_state", "TABLE vec_clusters", "TABLE chunk_telemetry",
 }
 
 // migrate brings any database to SchemaVersion. Older derived tables are dropped

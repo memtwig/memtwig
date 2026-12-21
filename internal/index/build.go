@@ -108,6 +108,13 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 		}
 		rows.Close()
 
+		// Identify live documents that still have NULL embeddings (e.g. from a prior
+		// transient provider outage) so steady-state incremental passes self-heal.
+		var missingEmb map[int64]bool
+		if useEmbed && !full {
+			missingEmb = s.docsMissingEmbeddings(ctx, name)
+		}
+
 		seen := map[string]bool{}
 		var changed []docRecord
 		collect := func(notes []vault.Note, isArchive bool) {
@@ -116,7 +123,7 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 					continue
 				}
 				seen[n.RelPath] = true
-				if p, ok := existing[n.RelPath]; ok && !full && p.sha == n.SHA256 {
+				if p, ok := existing[n.RelPath]; ok && !full && p.sha == n.SHA256 && (isArchive || !missingEmb[p.id]) {
 					stats.Skipped++
 					continue
 				}
@@ -143,7 +150,7 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 				continue
 			}
 			seen[rel] = true
-			if p, ok := existing[rel]; ok && !full && p.sha == d.note.SHA256 {
+			if p, ok := existing[rel]; ok && !full && p.sha == d.note.SHA256 && !missingEmb[p.id] {
 				stats.Skipped++
 				continue
 			}
@@ -233,6 +240,28 @@ func (s *Store) RebuildOrUpdate(ctx context.Context, cfg *config.Config, full bo
 		}
 	}
 	return stats, nil
+}
+
+// docsMissingEmbeddings returns the set of live document IDs in vaultID that
+// have at least one chunk missing both SQ8 and legacy float32 vectors.
+func (s *Store) docsMissingEmbeddings(ctx context.Context, vaultID string) map[int64]bool {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT DISTINCT c.doc_id
+		FROM chunks c
+		JOIN documents d ON d.id = c.doc_id
+		WHERE d.vault_id = ? AND d.is_archived = 0 AND c.emb_sq8 IS NULL AND c.embedding IS NULL`, vaultID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	out := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			out[id] = true
+		}
+	}
+	return out
 }
 
 // carryOver copies vectors from the previous version of each changed note for

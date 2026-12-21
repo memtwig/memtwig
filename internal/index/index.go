@@ -94,6 +94,7 @@ func (s *Store) Close() error {
 	if s == nil || s.DB == nil {
 		return nil
 	}
+	ForgetTelemetrySchema(s.DB)
 	return s.DB.Close()
 }
 
@@ -138,9 +139,18 @@ func (s *Store) Watch(ctx context.Context, cfg *config.Config, interval time.Dur
 // DataGeneration returns the monotonically increasing data generation bumped by
 // triggers on every chunk / vector / graph mutation (including external writers).
 func (s *Store) DataGeneration(ctx context.Context) int64 {
-	var g int64
-	_ = s.DB.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM index_meta WHERE key = 'data_gen'`).Scan(&g)
+	g, _ := s.DataGenerationErr(ctx)
 	return g
+}
+
+// DataGenerationErr returns the current data generation or an error if the query
+// failed (e.g. context cancelled or SQLITE_BUSY).
+func (s *Store) DataGenerationErr(ctx context.Context) (int64, error) {
+	var g int64
+	if err := s.DB.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM index_meta WHERE key = 'data_gen'`).Scan(&g); err != nil {
+		return 0, err
+	}
+	return g, nil
 }
 
 // Meta reads an index_meta value ("" when missing).

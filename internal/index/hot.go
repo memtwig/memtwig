@@ -54,22 +54,44 @@ func (g *GraphIndex) EntityNodes(vault, name string) []int32 {
 // Hot returns the current hot snapshot, rebuilding it when the DB data
 // generation moved (local re-index, deletes, or external vector writers).
 func (s *Store) Hot(ctx context.Context) *HotState {
-	gen := s.DataGeneration(ctx)
-	if cur := s.hot.Load(); cur != nil && cur.Gen == gen {
+	cur := s.hot.Load()
+	gen, err := s.DataGenerationErr(ctx)
+	if err != nil {
+		if cur != nil {
+			return cur
+		}
+		return &HotState{BuiltAt: time.Now(), Graph: &GraphIndex{CSR: graph.NewBuilder().Build(), DocNode: map[int64]int32{}}}
+	}
+	if cur != nil && cur.Gen == gen {
 		return cur
 	}
 	s.hotMu.Lock()
 	defer s.hotMu.Unlock()
-	if cur := s.hot.Load(); cur != nil && cur.Gen == gen {
+	cur = s.hot.Load()
+	gen, err = s.DataGenerationErr(ctx)
+	if err != nil {
+		if cur != nil {
+			return cur
+		}
+		return &HotState{BuiltAt: time.Now(), Graph: &GraphIndex{CSR: graph.NewBuilder().Build(), DocNode: map[int64]int32{}}}
+	}
+	if cur != nil && cur.Gen == gen {
 		return cur
 	}
 	hs := &HotState{Gen: gen, BuiltAt: time.Now()}
-	hs.Plane, _ = s.buildPlane(ctx)
-	hs.Graph, _ = s.buildGraph(ctx)
+	plane, pErr := s.buildPlane(ctx)
+	gr, gErr := s.buildGraph(ctx)
+	hs.Plane = plane
+	hs.Graph = gr
 	if hs.Graph == nil {
 		hs.Graph = &GraphIndex{CSR: graph.NewBuilder().Build(), DocNode: map[int64]int32{}}
 	}
-	s.hot.Store(hs)
+	// Never poison the shared cache with a failed or cancelled build.
+	if pErr == nil && gErr == nil && ctx.Err() == nil {
+		s.hot.Store(hs)
+	} else if cur != nil {
+		return cur
+	}
 	return hs
 }
 

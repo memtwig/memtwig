@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/memtwig/memtwig/internal/config"
 	"github.com/memtwig/memtwig/internal/embed"
@@ -330,10 +331,10 @@ func Query(ctx context.Context, st *index.Store, cfg *config.Config, activeVault
 		}
 		return threshold, false
 	}
-	top1 := map[string]float64{}
+	globalTop1 := 0.0
 	for _, c := range cands {
-		if c.hasCos && c.cos > top1[c.vault] {
-			top1[c.vault] = c.cos
+		if c.hasCos && c.cos > globalTop1 {
+			globalTop1 = c.cos
 		}
 	}
 	for id, c := range cands {
@@ -342,7 +343,7 @@ func Query(ctx context.Context, st *index.Store, cfg *config.Config, activeVault
 		}
 		gate, empirical := floorOf(c.vault)
 		if empirical {
-			gate = math.Max(gate, top1[c.vault]-0.18)
+			gate = math.Max(gate, globalTop1-0.18)
 		}
 		if c.cos < gate {
 			delete(cands, id)
@@ -378,7 +379,7 @@ func Query(ctx context.Context, st *index.Store, cfg *config.Config, activeVault
 			if !empirical {
 				nf -= 0.15
 			}
-			den := math.Max(top1[c.vault], nf+0.15) - nf
+			den := math.Max(globalTop1, nf+0.15) - nf
 			c.sDense = clamp01((c.cos - nf) / den)
 		}
 	}
@@ -482,8 +483,8 @@ func (f filterSpec) sql() (string, []any) {
 		w = append(w, "d.is_archived = 0", "c.is_superseded = 0")
 	}
 	if f.asOfFrom != "" {
-		w = append(w, "c.valid_from < ?", "c.valid_until > ?")
-		args = append(args, f.asOfTo, f.asOfFrom)
+		w = append(w, "c.valid_from < ?", "(c.valid_until > ? OR (c.valid_until = c.valid_from AND c.valid_from >= ?))")
+		args = append(args, f.asOfTo, f.asOfFrom, f.asOfFrom)
 	}
 	if f.since != "" {
 		w = append(w, "COALESCE(NULLIF(c.event_date, ''), NULLIF(d.updated_at, ''), c.valid_from) >= ?")
@@ -509,7 +510,7 @@ func (f filterSpec) keep(c *cand) bool {
 	if !f.historical && !c.cold && (c.superseded || c.archived) {
 		return false
 	}
-	if f.asOfFrom != "" && !(c.validFrom < f.asOfTo && c.validUntil > f.asOfFrom) {
+	if f.asOfFrom != "" && !(c.validFrom < f.asOfTo && (c.validUntil > f.asOfFrom || (c.validUntil == c.validFrom && c.validFrom >= f.asOfFrom))) {
 		return false
 	}
 	ev := firstNonEmpty(c.eventDate, c.updated, c.validFrom)
@@ -878,8 +879,11 @@ func statusWeight(c *cand, historical bool) float64 {
 	case "closed":
 		w = 0.40
 	}
-	if c.trust == "imported" {
+	switch c.trust {
+	case "imported":
 		w *= 0.85
+	case "quarantined":
+		w *= 0.60
 	}
 	return w
 }
@@ -973,10 +977,24 @@ func makeSnippet(s string, maxChars int, qt queryTerms) string {
 	low := strings.ToLower(s)
 	for _, t := range append(append([]string{}, qt.phrases...), qt.terms...) {
 		if i := strings.Index(low, t); i >= 0 {
-			ri := len([]rune(s[:i]))
+			// Count runes in low[:i] rather than slicing s[:i]: Unicode case-folding
+			// (e.g. 'İ' 2B -> "i\u0307" 3B) can make byte offsets in low exceed len(s).
+			ri := utf8.RuneCountInString(low[:i])
+			if ri > len(runes) {
+				ri = len(runes)
+			}
 			if ri > maxChars*2/3 {
-				ls := strings.LastIndex(s[:i], "\n")
-				start = len([]rune(s[:ls+1]))
+				foundNL := false
+				for k := ri - 1; k >= 0; k-- {
+					if runes[k] == '\n' {
+						start = k + 1
+						foundNL = true
+						break
+					}
+				}
+				if !foundNL {
+					start = max(0, ri-maxChars/3)
+				}
 			}
 			break
 		}
