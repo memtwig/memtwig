@@ -2168,8 +2168,18 @@ func (s *Server) rememberOne(ctx context.Context, av scope.ActiveVault, root str
 		// valid scope name, else the default scope. episodic.Add enforces the
 		// 280-byte one-line cap.
 		scopeName := episodic.DefaultScope
-		if episodic.ValidScope(it.Topic) {
-			scopeName, _ = episodic.NormalizeScope(it.Topic)
+		if rawTopic := strings.TrimSpace(it.Topic); rawTopic != "" {
+			if strings.HasPrefix(strings.ToLower(rawTopic), "private") {
+				o.Error = fmt.Sprintf("scope %q is private and hidden from AI", rawTopic)
+				return o
+			}
+			if episodic.ValidScope(rawTopic) {
+				scopeName, _ = episodic.NormalizeScope(rawTopic)
+			}
+		}
+		if isPrivateEpisodeScope(scopeName) {
+			o.Error = fmt.Sprintf("scope %q is private and hidden from AI", scopeName)
+			return o
 		}
 		res, err := episodic.Add(root, scopeName, date, content)
 		if err != nil {
@@ -2184,7 +2194,7 @@ func (s *Server) rememberOne(ctx context.Context, av scope.ActiveVault, root str
 		o.Scope = scopeName
 		o.Episode = res.Episode
 		o.Total = res.Total
-		o.PendingCompression = pendingCompressionBlock(res)
+		o.PendingCompression = sanitizePendingBlock(pendingCompressionBlock(res))
 		return o
 	}
 	if redacted {

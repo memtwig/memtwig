@@ -177,6 +177,13 @@ func (s *Server) handleEpisodesGet(w http.ResponseWriter, r *http.Request, p pri
 	if scopes == nil {
 		scopes = []string{}
 	}
+	filteredScopes := scopes[:0]
+	for _, sc := range scopes {
+		if episodePathAllowedServer(res.av, sc) {
+			filteredScopes = append(filteredScopes, sc)
+		}
+	}
+	scopes = filteredScopes
 	writeJSON(w, http.StatusOK, map[string]any{
 		"vault":         res.av.Name,
 		"vaults":        res.allowed,

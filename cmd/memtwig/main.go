@@ -1083,6 +1083,9 @@ func cmdDecide() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if av.Config.DefaultWrite == "readonly" {
+				return fmt.Errorf("vault %q is readonly", av.Name)
+			}
 			if project == "" {
 				project = av.Name
 			}
@@ -1125,6 +1128,9 @@ func cmdInvalidate() *cobra.Command {
 			av, err := resolvePrimaryVault(cfg)
 			if err != nil {
 				return err
+			}
+			if av.Config.DefaultWrite == "readonly" {
+				return fmt.Errorf("vault %q is readonly", av.Name)
 			}
 			n, arch, err := curator.Invalidate(config.ExpandHome(av.Config.Path), args[0], matchStr, reason)
 			if err != nil {
@@ -1307,7 +1313,12 @@ Owner-locked notes (owner:/proprietario:), and every note on propose vaults, get
 				if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
 					continue
 				}
-				res, err := split.Note(root, rel, opts.Options)
+				singleOpts := opts.Options
+				if !opts.DirectWrite {
+					singleOpts.ProposeOnly = true
+					singleOpts.Author = opts.Author
+				}
+				res, err := split.Note(root, rel, singleOpts)
 				if err != nil {
 					return err
 				}
@@ -1892,9 +1903,10 @@ func cmdCurate() *cobra.Command {
 				effectiveDB, _ = config.DefaultDBPath()
 			}
 			active := scope.Resolve(cfg, cwdFlag, vaultFlag)
+			readOnlyCurate := (brief && !markBriefDone) || (candidatesOnly && !markJudged)
 			var writable []scope.ActiveVault
 			for _, av := range active {
-				if av.FullAccess {
+				if av.FullAccess && (readOnlyCurate || av.Config.DefaultWrite != "readonly") {
 					writable = append(writable, av)
 				}
 			}
@@ -2233,7 +2245,9 @@ func cmdServe() *cobra.Command {
 			}
 			fmt.Printf("memtwig %s listening on http://%s (ui=/, mcp=/mcp, api=/api/v1/*, tokens=%d)\n",
 				version, addr, len(cfg.Server.Tokens))
-			return server.ListenAndServe(context.Background(), addr, srv)
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return server.ListenAndServe(ctx, addr, srv)
 		},
 	}
 	cmd.Flags().StringVar(&addr, "addr", "", "listen address (default from config [server].addr or 127.0.0.1:8787)")
@@ -2274,7 +2288,9 @@ func cmdUI() *cobra.Command {
 				Version:    version,
 			}
 			fmt.Printf("memtwig Studio %s -> http://%s\n", version, addr)
-			return server.ListenAndServe(context.Background(), addr, srv)
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return server.ListenAndServe(ctx, addr, srv)
 		},
 	}
 	cmd.Flags().StringVar(&addr, "addr", "", "listen address (default 127.0.0.1:8787)")

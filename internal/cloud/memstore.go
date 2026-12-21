@@ -251,7 +251,11 @@ func (s *MemStore) UpdateTenantPlanStatus(_ context.Context, tenantID, plan, sta
 		t.Plan = plan
 	}
 	if status != "" {
-		t.Status = status
+		if (t.Status == "suspended" || t.Status == "deleted") && status != "suspended" && status != "deleted" {
+			// Preserve administrative suspension/deletion against billing webhooks.
+		} else {
+			t.Status = status
+		}
 	}
 	if trialEndsAt != nil {
 		ts := trialEndsAt.UTC()
@@ -905,7 +909,7 @@ func (s *MemStore) ClaimNextJob(_ context.Context, workerID string, kinds []stri
 		}
 		if j.Status == "queued" && !j.RunAfter.After(ts) {
 			candidates = append(candidates, j)
-		} else if j.Status == "running" && leaseTimeout > 0 && j.LockedAt != nil && j.LockedAt.Before(staleBefore) {
+		} else if j.Status == "running" && leaseTimeout > 0 && j.LockedAt != nil && j.LockedAt.Before(staleBefore) && (j.MaxAttempts <= 0 || j.Attempts < j.MaxAttempts) {
 			candidates = append(candidates, j)
 		}
 	}

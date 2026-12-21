@@ -1515,9 +1515,17 @@ Omit anything uncertain.
 // runMarkdownProfileBootstrap selects the top 25 recent/hub notes of an imported vault and fills
 // only the persona/profile.md auto section. Imported notes themselves are never modified.
 func (p *WorkerPool) runMarkdownProfileBootstrap(ctx context.Context, tenantID, sourceKind string, notes []preparedImportNote, warn func(string)) ([]string, int64, error) {
-	if len(notes) == 0 {
+	publicNotes := make([]preparedImportNote, 0, len(notes))
+	for _, n := range notes {
+		if isPrivatePath(n.RelPath) {
+			continue
+		}
+		publicNotes = append(publicNotes, n)
+	}
+	if len(publicNotes) == 0 {
 		return nil, 0, nil
 	}
+	notes = publicNotes
 	top := selectHubNotes(notes, obsidianBootstrapNotes)
 	label := "Obsidian vault"
 	if sourceKind == ImportSourceMarkdownZIP {
@@ -1558,6 +1566,9 @@ var reWikiTarget = regexp.MustCompile(`\[\[([^\]|#]+)`)
 func selectHubNotes(notes []preparedImportNote, limit int) []preparedImportNote {
 	inbound := map[string]int{}
 	for _, n := range notes {
+		if isPrivatePath(n.RelPath) {
+			continue
+		}
 		for _, m := range reWikiTarget.FindAllStringSubmatch(n.Content, 200) {
 			inbound[sanitizeSlug(path.Base(strings.TrimSpace(m[1])), "")]++
 		}
@@ -1568,12 +1579,18 @@ func selectHubNotes(notes []preparedImportNote, limit int) []preparedImportNote 
 	}
 	var newest time.Time
 	for _, n := range notes {
+		if isPrivatePath(n.RelPath) {
+			continue
+		}
 		if n.Modified.After(newest) {
 			newest = n.Modified
 		}
 	}
 	list := make([]scored, 0, len(notes))
 	for _, n := range notes {
+		if isPrivatePath(n.RelPath) {
+			continue
+		}
 		stem := strings.TrimSuffix(path.Base(n.RelPath), ".md")
 		s := 2 * float64(inbound[sanitizeSlug(stem, "")])
 		if !n.Modified.IsZero() && !newest.IsZero() {
@@ -1591,7 +1608,12 @@ func selectHubNotes(notes []preparedImportNote, limit int) []preparedImportNote 
 
 func offlineVaultSummary(label string, notes, top []preparedImportNote) string {
 	folders := map[string]int{}
+	publicCount := 0
 	for _, n := range notes {
+		if isPrivatePath(n.RelPath) {
+			continue
+		}
+		publicCount++
 		segs := strings.Split(n.RelPath, "/")
 		// imported/<kind>/<folder>/... -> folder; root import -> first segment.
 		idx := 0
@@ -1617,7 +1639,7 @@ func offlineVaultSummary(label string, notes, top []preparedImportNote) string {
 		return fl[i].k < fl[j].k
 	})
 	var b strings.Builder
-	fmt.Fprintf(&b, "## Imported context (%s)\n\n- %d notes imported, originals preserved verbatim.\n", label, len(notes))
+	fmt.Fprintf(&b, "## Imported context (%s)\n\n- %d notes imported, originals preserved verbatim.\n", label, publicCount)
 	if len(fl) > 0 {
 		var parts []string
 		for i, f := range fl {
@@ -1630,6 +1652,9 @@ func offlineVaultSummary(label string, notes, top []preparedImportNote) string {
 	}
 	b.WriteString("- Hub notes:\n")
 	for i, n := range top {
+		if isPrivatePath(n.RelPath) {
+			continue
+		}
 		if i >= 8 {
 			break
 		}

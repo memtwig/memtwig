@@ -18,6 +18,9 @@ func isPrivatePath(relPath string) bool {
 	if p == "" {
 		return false
 	}
+	if strings.HasPrefix(strings.ToLower(p), ".episodes/private") {
+		return true
+	}
 	first := p
 	if i := strings.IndexByte(p, '/'); i >= 0 {
 		first = p[:i]
@@ -65,7 +68,7 @@ func normalizePrivateCheckPath(raw string) string {
 // rePrivatePathRef matches a textual reference to a top-level "private/" path
 // ("private/x.md", "\"private/x.md\"", "(private/x.md)") without matching
 // nested segments ("projects/private/x.md") or slash prose ("public/private/hybrid").
-var rePrivatePathRef = regexp.MustCompile("(?i)(^|[\\s\"'(\\[`,:=])private[\\\\/]")
+var rePrivatePathRef = regexp.MustCompile("(?i)(^|[\\s\"'(\\[`,:=])(?:private[\\\\/]|\\.episodes[\\\\/]private)")
 
 // containsPrivatePathRef reports whether free text (an MCP text payload, a working
 // snapshot, a profile snippet) references a path under a private folder.

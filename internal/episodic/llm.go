@@ -48,6 +48,7 @@ func CompressPending(ctx context.Context, vaultRoot, scope string, fn SummarizeF
 		if blk == nil {
 			break
 		}
+		activeBefore := st.ActiveCount(blk.Start, blk.End)
 		summary, err := fn(ctx, *blk)
 		if err != nil {
 			return res, err
@@ -55,8 +56,13 @@ func CompressPending(ctx context.Context, vaultRoot, scope string, fn SummarizeF
 		// An over-long LLM reply must never fail validation in a loop (burning
 		// the caller's budget): normalize + UTF-8-safe truncate to the cap.
 		summary = TrimToMaxEpisodeBytes(summary)
-		cr, err := Compress(vaultRoot, s, blk.Start, blk.End, summary)
+		cr, err := compressWithGuard(vaultRoot, s, blk.Start, blk.End, summary, activeBefore)
 		if err != nil {
+			if errors.Is(err, errStalePendingBlock) {
+				// Concurrent Forget changed this interval while fn ran; skip stale summary
+				// and re-evaluate the updated state on the next iteration.
+				continue
+			}
 			return res, err
 		}
 		res.Nodes = append(res.Nodes, cr.Node)

@@ -1,6 +1,7 @@
 package episodic
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -220,6 +221,14 @@ type CompressResult struct {
 // Compress validates a dyadic interval and summary (<= MaxEpisodeBytes, one
 // line) and appends a summary record. Latest summary for a node wins.
 func Compress(vaultRoot, scope string, start, end int, summary string) (CompressResult, error) {
+	return compressWithGuard(vaultRoot, scope, start, end, summary, -1)
+}
+
+// compressWithGuard writes a summary under flock; when expectedActive >= 0 it
+// verifies that no leaf inside [start, end) was forgotten concurrently (e.g.
+// while an external LLM call was in flight), preventing forgotten episodes from
+// being resurrected in a stale summary.
+func compressWithGuard(vaultRoot, scope string, start, end int, summary string, expectedActive int) (CompressResult, error) {
 	s, err := NormalizeScope(scope)
 	if err != nil {
 		return CompressResult{}, err
@@ -245,6 +254,9 @@ func Compress(vaultRoot, scope string, start, end int, summary string) (Compress
 	if end > st.Total {
 		return CompressResult{}, fmt.Errorf("episodic: interval [%d,%d) exceeds total episodes %d", start, end, st.Total)
 	}
+	if expectedActive >= 0 && st.ActiveCount(start, end) != expectedActive {
+		return CompressResult{}, errStalePendingBlock
+	}
 	node := Node{Start: start, End: end, Summary: clean, UpdatedAt: nowUTC(), Mode: ModeForSize(size)}
 	rec := rawRecord{Type: RecordSummary, Start: intPtr(start), End: intPtr(end), Summary: clean, UpdatedAt: node.UpdatedAt}
 	if err := appendRecords(vaultRoot, s, []rawRecord{rec}); err != nil {
@@ -264,6 +276,8 @@ func Compress(vaultRoot, scope string, start, end int, summary string) (Compress
 	st.rebuildMaps()
 	return CompressResult{Node: node, NextPending: NextReadyPending(st)}, nil
 }
+
+var errStalePendingBlock = errors.New("episodic: pending block invalidated by concurrent forget")
 
 // populateSpan fills Text/Summary/Date/Pending/Mode/Forgotten for one span
 // from state.

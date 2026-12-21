@@ -298,7 +298,7 @@ func (p *WorkerPool) runEmbedJob(ctx context.Context, job Job) error {
 			return fmt.Errorf("ensure fresh index: %w", err)
 		}
 		rows, err := tc.Store.DB.QueryContext(ctx,
-			`SELECT id, heading, content FROM chunks WHERE embedding IS NULL AND LOWER(rel_path) NOT LIKE 'private/%' ORDER BY id ASC`)
+			`SELECT id, heading, content FROM chunks WHERE embedding IS NULL AND LOWER(rel_path) NOT LIKE 'private/%' AND LOWER(rel_path) NOT LIKE '.episodes/private%' ORDER BY id ASC`)
 		if err != nil {
 			return err
 		}
@@ -513,6 +513,9 @@ func (p *WorkerPool) runCurateJob(ctx context.Context, job Job) error {
 				log.Printf("[cloud-worker] tenant=%s episode scopes failed: %v", tenant.ID, sErr)
 			} else {
 				for _, scopeName := range scopes {
+					if strings.HasPrefix(strings.ToLower(scopeName), "private") {
+						continue
+					}
 					if len(episodePlans) >= maxEpisodeCompressionsPerRun {
 						break
 					}

@@ -271,6 +271,9 @@ func (s *Server) episodeAdd(ctx context.Context, args map[string]any) (string, b
 	if errMsg != "" {
 		return errMsg, true
 	}
+	if s.isCloud() && isPrivateEpisodeScope(scopeName) {
+		return fmt.Sprintf("scope %q is private and hidden from AI", scopeName), true
+	}
 	av, root, errMsg := s.resolveEpisodeVault(epStrArg(args, "vault"), scopeName, true)
 	if errMsg != "" {
 		return errMsg, true
@@ -296,6 +299,9 @@ func (s *Server) episodeCompress(ctx context.Context, args map[string]any) (stri
 	scopeName, errMsg := episodeScopeArg(args)
 	if errMsg != "" {
 		return errMsg, true
+	}
+	if s.isCloud() && isPrivateEpisodeScope(scopeName) {
+		return fmt.Sprintf("scope %q is private and hidden from AI", scopeName), true
 	}
 	av, root, errMsg := s.resolveEpisodeVault(epStrArg(args, "vault"), scopeName, true)
 	if errMsg != "" {
@@ -332,6 +338,9 @@ func (s *Server) episodeTimeline(args map[string]any) (string, bool) {
 	if errMsg != "" {
 		return errMsg, true
 	}
+	if s.isCloud() && isPrivateEpisodeScope(scopeName) {
+		return fmt.Sprintf("scope %q is private and hidden from AI", scopeName), true
+	}
 	vaultArg := epStrArg(args, "vault")
 	av, root, errMsg := s.resolveEpisodeVault(vaultArg, scopeName, false)
 	if errMsg != "" {
@@ -351,6 +360,17 @@ func (s *Server) episodeTimeline(args map[string]any) (string, bool) {
 	if scopes == nil {
 		scopes = []string{}
 	}
+	filteredScopes := scopes[:0]
+	for _, sc := range scopes {
+		if s.isCloud() && isPrivateEpisodeScope(sc) {
+			continue
+		}
+		if !episodePathAllowed(av, sc) {
+			continue
+		}
+		filteredScopes = append(filteredScopes, sc)
+	}
+	scopes = filteredScopes
 	vaultNames := make([]string, 0)
 	for _, a := range s.activeVaults("") {
 		if episodePathAllowed(a, scopeName) {
@@ -377,6 +397,9 @@ func (s *Server) episodeZoom(args map[string]any) (string, bool) {
 	if errMsg != "" {
 		return errMsg, true
 	}
+	if s.isCloud() && isPrivateEpisodeScope(scopeName) {
+		return fmt.Sprintf("scope %q is private and hidden from AI", scopeName), true
+	}
 	av, root, errMsg := s.resolveEpisodeVault(epStrArg(args, "vault"), scopeName, false)
 	if errMsg != "" {
 		return errMsg, true
@@ -402,6 +425,9 @@ func (s *Server) episodeForget(ctx context.Context, args map[string]any) (string
 	scopeName, errMsg := episodeScopeArg(args)
 	if errMsg != "" {
 		return errMsg, true
+	}
+	if s.isCloud() && isPrivateEpisodeScope(scopeName) {
+		return fmt.Sprintf("scope %q is private and hidden from AI", scopeName), true
 	}
 	av, root, errMsg := s.resolveEpisodeVault(epStrArg(args, "vault"), scopeName, true)
 	if errMsg != "" {

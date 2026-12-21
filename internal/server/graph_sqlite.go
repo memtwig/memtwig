@@ -156,6 +156,9 @@ func (s *Server) graphFromSQLite(ctx context.Context, active []scope.ActiveVault
 // into, plus every dot-prefixed segment (so .episodes/*.jsonl never shows
 // up as a clickable graph node).
 func hiddenGraphDir(rel string) bool {
+	if strings.HasPrefix(path.Base(rel), ".") {
+		return true
+	}
 	for _, seg := range strings.Split(path.Dir(rel), "/") {
 		if seg == "." {
 			continue // path.Dir of a root-level file: not a hidden segment

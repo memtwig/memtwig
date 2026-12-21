@@ -1136,7 +1136,7 @@ func FindCandidatePairs(vaultName, vaultRoot string, opts CandidateOptions) ([]C
 	useVec := false
 	if opts.DBPath != "" {
 		if _, err := os.Stat(opts.DBPath); err == nil {
-			if db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(opts.DBPath)+"?mode=ro"); err == nil {
+			if db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(opts.DBPath)+"?mode=ro&_pragma=busy_timeout(3000)"); err == nil {
 				if cs, err := loadChunkSpace(db, vaultName, eligible); err == nil && cs != nil {
 					chunkKNN(cs, dirty, ev)
 					useVec = true

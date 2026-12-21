@@ -28,9 +28,11 @@ var ErrOwnerLocked = errors.New("note is owner-locked: split it through a propos
 
 // Options controls a single split.
 type Options struct {
-	MaxBytes int    // cap in bytes (default 8192)
-	Today    string // YYYY-MM-DD written in Aggiornato/updated (default: today)
-	DryRun   bool   // plan only, write nothing
+	MaxBytes    int    // cap in bytes (default 8192)
+	Today       string // YYYY-MM-DD written in Aggiornato/updated (default: today)
+	DryRun      bool   // plan only, write nothing
+	ProposeOnly bool   // queue a "split" proposal instead of applying directly (e.g. propose vaults)
+	Author      string // proposal author when ProposeOnly is true
 
 	ownerApproved bool // set when applying an approved proposal
 }
@@ -102,10 +104,31 @@ func Note(root, relPath string, opts Options) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	if pl.owner != "" && !opts.ownerApproved {
+	if pl.owner != "" && !opts.ownerApproved && !opts.ProposeOnly {
 		return res, fmt.Errorf("%s (owner: %s): %w", relPath, pl.owner, ErrOwnerLocked)
 	}
 	pl.fill(&res)
+	if opts.ProposeOnly {
+		if !opts.DryRun {
+			author := opts.Author
+			if author == "" {
+				author = "memtwig split"
+			}
+			p, _, err := proposal.Add(root, proposal.Proposal{
+				Kind:     "split",
+				Path:     relPath,
+				Content:  pl.describe(opts.MaxBytes, len(raw)),
+				Reason:   fmt.Sprintf("live note over max_note_bytes (%d > %d): split keeps every line", len(raw), opts.MaxBytes),
+				Author:   author,
+				MaxBytes: opts.MaxBytes,
+			})
+			if err != nil {
+				return res, err
+			}
+			res.ProposalID = p.ID
+		}
+		return res, nil
+	}
 	if opts.DryRun {
 		return res, nil
 	}

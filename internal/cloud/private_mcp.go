@@ -67,14 +67,45 @@ func privateMCPTarget(toolName string, args map[string]any, vaultDir string) boo
 		if anyPrivate(str("topic")) {
 			return true
 		}
+		if strings.EqualFold(strings.TrimSpace(str("kind")), "episode") && isPrivateScopeArg(str("topic")) {
+			return true
+		}
 		for _, item := range strListItems(args, "items") {
 			if anyPrivate(item) {
 				return true
 			}
 		}
+		if hasPrivateEpisodeItem(args) {
+			return true
+		}
 		return false
+	case "episode", "memory_episode_add", "memory_episode_compress", "memory_episode_timeline", "memory_episode_zoom", "memory_episode_forget":
+		return isPrivateScopeArg(str("scope"))
 	case "memory_proposal_decide":
 		return proposalTargetsPrivate(vaultDir, str("id"))
+	}
+	return false
+}
+
+func isPrivateScopeArg(raw string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "private")
+}
+
+func hasPrivateEpisodeItem(args map[string]any) bool {
+	raw, ok := args["items"].([]any)
+	if !ok {
+		return false
+	}
+	for _, e := range raw {
+		m, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		kind, _ := m["kind"].(string)
+		topic, _ := m["topic"].(string)
+		if strings.EqualFold(strings.TrimSpace(kind), "episode") && isPrivateScopeArg(topic) {
+			return true
+		}
 	}
 	return false
 }

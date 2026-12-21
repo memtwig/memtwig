@@ -204,7 +204,7 @@ func (s *CloudServer) handleNotes(w http.ResponseWriter, r *http.Request) {
 
 	notesOut := make([]cloudNoteSummary, 0)
 	foldersOut := make([]string, 0)
-	err = s.tenants.WithTenant(r.Context(), t.ID, TenantOptions{ReadOnly: readOnly}, func(tc *TenantContext) error {
+	err = s.tenants.WithTenantRead(r.Context(), t.ID, TenantOptions{ReadOnly: readOnly}, func(tc *TenantContext) error {
 		notes, wErr := walkPanelNotes(tc.VaultDir)
 		if wErr != nil {
 			return wErr
@@ -263,7 +263,7 @@ func (s *CloudServer) handleNoteGet(w http.ResponseWriter, r *http.Request) {
 
 	var detail cloudNoteDetail
 	var invalidPath, notFound bool
-	err = s.tenants.WithTenant(r.Context(), t.ID, TenantOptions{ReadOnly: readOnly}, func(tc *TenantContext) error {
+	err = s.tenants.WithTenantRead(r.Context(), t.ID, TenantOptions{ReadOnly: readOnly}, func(tc *TenantContext) error {
 		rel, _, pErr := validateCloudNotePath(tc.VaultDir, rawPath)
 		if pErr != nil {
 			invalidPath = true
@@ -523,8 +523,10 @@ func (s *CloudServer) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	var results []search.Result
 	var warn string
-	err = s.tenants.WithTenant(r.Context(), t.ID, TenantOptions{ReadOnly: readOnly}, func(tc *TenantContext) error {
-		_, _ = tc.Store.EnsureFresh(r.Context(), tc.Cfg)
+	err = s.tenants.WithTenantRead(r.Context(), t.ID, TenantOptions{ReadOnly: readOnly}, func(tc *TenantContext) error {
+		if !tc.IndexFresh {
+			_, _ = tc.Store.EnsureFresh(r.Context(), tc.Cfg)
+		}
 
 		searchCfg := tc.Cfg
 		if queryEmb.Provider != "" && queryEmb.Provider != "none" {
@@ -635,7 +637,7 @@ func (s *CloudServer) handleGraph(w http.ResponseWriter, r *http.Request) {
 		edges = append(edges, cloudGraphEdge{Source: src, Target: dst, Kind: kind})
 	}
 
-	err = s.tenants.WithTenant(r.Context(), t.ID, TenantOptions{ReadOnly: readOnly}, func(tc *TenantContext) error {
+	err = s.tenants.WithTenantRead(r.Context(), t.ID, TenantOptions{ReadOnly: readOnly}, func(tc *TenantContext) error {
 		notes, wErr := walkPanelNotes(tc.VaultDir)
 		if wErr != nil {
 			return wErr

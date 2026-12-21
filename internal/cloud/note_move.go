@@ -251,7 +251,7 @@ func remapMdTarget(target, oldDir, newDir string, moved map[string]string) (stri
 	} else {
 		out = relativePath(newDir, dest)
 	}
-	if strings.Contains(base, "%20") {
+	if strings.Contains(out, " ") {
 		out = strings.ReplaceAll(out, " ", "%20")
 	}
 	out += suffix

@@ -313,7 +313,10 @@ func (s *PGStore) UpdateTenantPlanStatus(ctx context.Context, tenantID, plan, st
 	ct, err := s.pool.Exec(ctx,
 		`UPDATE tenants
 		 SET plan = COALESCE(NULLIF($2, ''), plan),
-		     status = COALESCE(NULLIF($3, ''), status),
+		     status = CASE
+		         WHEN status IN ('suspended', 'deleted') AND COALESCE(NULLIF($3, ''), '') NOT IN ('suspended', 'deleted') THEN status
+		         ELSE COALESCE(NULLIF($3, ''), status)
+		     END,
 		     trial_ends_at = COALESCE($4, trial_ends_at),
 		     updated_at = $5
 		 WHERE id = $1`,
@@ -1116,7 +1119,7 @@ func (s *PGStore) ClaimNextJob(ctx context.Context, workerID string, kinds []str
 			SELECT id FROM jobs
 			WHERE (
 				(status = 'queued' AND run_after <= $1)
-				OR (status = 'running' AND locked_at IS NOT NULL AND locked_at < $4)
+				OR (status = 'running' AND locked_at IS NOT NULL AND locked_at < $4 AND (max_attempts <= 0 OR attempts < max_attempts))
 			)
 			  AND ($2::text[] IS NULL OR array_length($2::text[], 1) IS NULL OR kind = ANY($2::text[]))
 			ORDER BY run_after ASC, created_at ASC

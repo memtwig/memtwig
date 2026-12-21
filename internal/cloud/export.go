@@ -26,7 +26,7 @@ var ErrRevertConflict = errors.New("curator commit cannot be reverted cleanly")
 // except regular episodic logs .episodes/<valid-scope>.jsonl, which are part of
 // the backup (the .lock file and any symlink are still skipped).
 func (m *TenantManager) ExportZIP(ctx context.Context, tenantID string, w io.Writer) error {
-	return m.WithTenant(ctx, tenantID, TenantOptions{ReadOnly: true}, func(tc *TenantContext) error {
+	return m.WithTenantRead(ctx, tenantID, TenantOptions{ReadOnly: true}, func(tc *TenantContext) error {
 		zw := zip.NewWriter(w)
 		walkErr := filepath.WalkDir(tc.VaultDir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {

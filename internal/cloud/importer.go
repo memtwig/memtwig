@@ -267,6 +267,21 @@ func (s *CloudServer) handleCreateImport(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	ij := ImportJob{
+		ID:         importID,
+		TenantID:   t.ID,
+		SourceKind: sourceKind,
+		Filename:   sanitizeDisplayFilename(filename),
+		Status:     "queued",
+		Warnings:   []string{},
+		CreatedAt:  now,
+	}
+	if err := s.store.CreateImportJob(r.Context(), ij); err != nil {
+		log.Printf("[cloud-import] create import job tenant=%s: %v", t.ID, err)
+		writeJSONError(w, http.StatusInternalServerError, "store_error")
+		return
+	}
+
 	if _, err := s.store.EnqueueJob(r.Context(), Job{
 		ID:          jobID,
 		TenantID:    t.ID,
@@ -278,23 +293,12 @@ func (s *CloudServer) handleCreateImport(w http.ResponseWriter, r *http.Request)
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}); err != nil {
+		fin := s.now().UTC()
+		ij.Status = "failed"
+		ij.ErrorMessage = "failed to enqueue import job"
+		ij.FinishedAt = &fin
+		_ = s.store.UpdateImportJobProgress(r.Context(), ij)
 		log.Printf("[cloud-import] enqueue job tenant=%s: %v", t.ID, err)
-		writeJSONError(w, http.StatusInternalServerError, "store_error")
-		return
-	}
-
-	ij := ImportJob{
-		ID:         importID,
-		TenantID:   t.ID,
-		JobID:      jobID,
-		SourceKind: sourceKind,
-		Filename:   sanitizeDisplayFilename(filename),
-		Status:     "queued",
-		Warnings:   []string{},
-		CreatedAt:  now,
-	}
-	if err := s.store.CreateImportJob(r.Context(), ij); err != nil {
-		log.Printf("[cloud-import] create import job tenant=%s: %v", t.ID, err)
 		writeJSONError(w, http.StatusInternalServerError, "store_error")
 		return
 	}
