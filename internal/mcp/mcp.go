@@ -766,17 +766,23 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			kind = "append"
 		}
 		switch kind {
-		case "append", "update", "create", "delete", "invalidate":
+		case "append", "update", "create", "delete", "invalidate", "edit":
 		default:
-			return fmt.Sprintf("invalid proposal kind %q (use append, update, create, delete, or invalidate)", kind), true
+			return fmt.Sprintf("invalid proposal kind %q (use append, update, create, delete, invalidate, or edit)", kind), true
 		}
 		reason := strArg("reason")
 		needle := strings.TrimSpace(strArg("needle"))
+		editOp := strings.ToLower(strings.TrimSpace(strArg("edit_op")))
+		section := strings.TrimSpace(strArg("section"))
+		oldStr := strArg("old_str")
 		if kind == "invalidate" && content == "" {
 			content = needle
 		}
-		if vName == "" || relPath == "" || (kind != "delete" && content == "") {
+		if vName == "" || relPath == "" || (kind != "delete" && kind != "edit" && content == "") {
 			return "vault, path, and content are required (content may be omitted for kind=\"delete\")", true
+		}
+		if kind == "edit" && editOp == "" {
+			return "kind=\"edit\" requires edit_op (str_replace, append_bullet, or replace_section)", true
 		}
 		if hasDotPrefixedSegment(relPath) {
 			return hiddenPathMessage(relPath), true
@@ -792,7 +798,7 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			return fmt.Sprintf("vault %q is readonly", vName), true
 		}
 		content = unwrapNoteData(content)
-		if findings := s.scanWriteSecrets(content + "\n" + reason + "\n" + needle); len(findings) > 0 {
+		if findings := s.scanWriteSecrets(content + "\n" + reason + "\n" + needle + "\n" + oldStr); len(findings) > 0 {
 			return lint.SecretRejectionMessage(findings), true
 		}
 		if kind == "invalidate" {
@@ -829,6 +835,9 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			Path:       relPath,
 			Content:    content,
 			Needle:     needle,
+			EditOp:     editOp,
+			Section:    section,
+			OldStr:     oldStr,
 			Reason:     reason,
 			Author:     "mcp-agent",
 			Supersedes: supersedes,
@@ -1193,16 +1202,19 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "memory_propose",
-			"description": "Queue a note create, append, update, or delete proposal (required on org/propose vaults and owner:/proprietario: locked notes). Only one proposal may be open per note: if one exists, the answer names it, so decide it with memory_proposal_decide or replace it with supersedes. Provide a concise reason and dated Markdown content (content may be omitted for kind=\"delete\"); never store secrets or raw chat transcripts.",
+			"description": "Queue a note create, append, update, surgical edit, delete, or invalidate proposal (required on org/propose vaults and owner:/proprietario: locked notes). Prefer kind=\"edit\" (with edit_op=str_replace|append_bullet|replace_section) over full-file update: surgical edits auto-rebase cleanly if the user edits another section and never touch <private> blocks. Only one proposal may be open per note: decide it with memory_proposal_decide or pass supersedes. Never store secrets or raw chat transcripts.",
 			"annotations": toolAnnotations("Propose Note Change", false, false, false),
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"vault":      map[string]any{"type": "string"},
 					"path":       map[string]any{"type": "string"},
-					"kind":       map[string]any{"type": "string", "enum": []string{"append", "update", "create", "delete", "invalidate"}},
+					"kind":       map[string]any{"type": "string", "enum": []string{"edit", "append", "update", "create", "delete", "invalidate"}},
+					"edit_op":    map[string]any{"type": "string", "enum": []string{"str_replace", "append_bullet", "replace_section"}, "description": "kind=\"edit\" only: surgical operation that auto-rebases on unrelated edits"},
+					"section":    map[string]any{"type": "string", "description": "kind=\"edit\" (append_bullet/replace_section): target heading or hierarchical \"Parent > Child\""},
+					"old_str":    map[string]any{"type": "string", "description": "kind=\"edit\" (str_replace): exact unique substring to replace"},
 					"needle":     map[string]any{"type": "string", "description": "kind=\"invalidate\" only: verbatim one-line fragment of the superseded line(s) to move to archive/ with a dated pointer"},
-					"content":    map[string]any{"type": "string", "description": "Proposed Markdown content (required for append/update/create; omit for delete)"},
+					"content":    map[string]any{"type": "string", "description": "Proposed Markdown content (new_str/bullet/section body for kind=\"edit\"; omit for delete)"},
 					"reason":     map[string]any{"type": "string"},
 					"supersedes": map[string]any{"type": "string", "description": "Comma-separated IDs of open proposals on the same note that this one replaces (they are closed as superseded)"},
 				},

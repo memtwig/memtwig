@@ -52,6 +52,12 @@ type Proposal struct {
 	// Needle is the verbatim superseded snippet an invalidate proposal archives.
 	// When empty, InvalidateNeedle falls back to Content.
 	Needle string `json:"needle,omitempty"`
+	// Surgical edit fields (kind="edit"): allow auto-rebase when unrelated
+	// sections of the note change while the proposal is open.
+	EditOp      string `json:"edit_op,omitempty"`      // str_replace | append_bullet | replace_section
+	Section     string `json:"section,omitempty"`      // heading text or "Parent > Child"
+	OldStr      string `json:"old_str,omitempty"`      // str_replace needle
+	SectionHash string `json:"section_hash,omitempty"` // sha256:<hex> of targeted section at creation time
 }
 
 // InvalidateNeedle returns the snippet an invalidate proposal moves to archive/:
@@ -307,6 +313,8 @@ func Add(vaultRoot string, p Proposal) (Proposal, bool, error) {
 	idContent := p.Content
 	if p.Kind == "invalidate" && strings.TrimSpace(p.Needle) != "" {
 		idContent = p.InvalidateNeedle() + "\n" + p.Content
+	} else if p.Kind == "edit" {
+		idContent = strings.ToLower(strings.TrimSpace(p.EditOp)) + "|" + strings.TrimSpace(p.Section) + "|" + p.OldStr + "|" + p.Content
 	}
 	p.ID = DeterministicID(p.Kind, p.Path, idContent)
 	if p.CreatedAt == "" {
@@ -323,6 +331,19 @@ func Add(vaultRoot string, p Proposal) (Proposal, bool, error) {
 
 	if p.BaseHash == "" {
 		p.BaseHash = FileHash(target)
+	}
+	if p.Kind == "edit" {
+		rawBytes, rerr := os.ReadFile(target)
+		if rerr != nil {
+			return p, false, fmt.Errorf("kind=\"edit\" requires an existing note: %w", rerr)
+		}
+		_, secHash, perr := PlanEdit(string(rawBytes), p)
+		if perr != nil {
+			return p, false, perr
+		}
+		if p.SectionHash == "" && secHash != "" {
+			p.SectionHash = secHash
+		}
 	}
 
 	if closedIDs(vaultRoot)[p.ID] {
@@ -433,6 +454,18 @@ func IsStale(vaultRoot string, p Proposal) bool {
 			return current != BaseAbsent
 		}
 		return current != p.BaseHash
+	case "edit":
+		if current == BaseAbsent {
+			return true
+		}
+		if p.BaseHash != "" && current == p.BaseHash {
+			return false
+		}
+		rawBytes, rerr := os.ReadFile(target)
+		if rerr != nil {
+			return true
+		}
+		return !canAutoRebaseEdit(string(rawBytes), p)
 	default:
 		if p.BaseHash == "" {
 			return true
@@ -496,6 +529,26 @@ func approve(vaultRoot, id, reason string) (Proposal, error) {
 		f.Close()
 		if werr != nil {
 			return p, werr
+		}
+	case "edit":
+		rawBytes, rerr := os.ReadFile(target)
+		if rerr != nil {
+			return p, rerr
+		}
+		rebased := p.BaseHash != "" && FileHash(target) != p.BaseHash
+		maskedUpdated, _, perr := PlanEdit(string(rawBytes), p)
+		if perr != nil {
+			return p, perr
+		}
+		finalContent, rerr := restorePrivateIfMasked(target, maskedUpdated)
+		if rerr != nil {
+			return p, rerr
+		}
+		if err := vault.WriteFileAtomic(target, []byte(finalContent), 0o644); err != nil {
+			return p, err
+		}
+		if rebased {
+			outcome = "applied (auto-rebased)"
 		}
 	case "delete":
 		if err := vault.ValidateDeletableNotePath(p.Path); err != nil {
@@ -626,6 +679,28 @@ func FormatDiff(vaultRoot string, p Proposal) string {
 				sb.WriteString("  " + l + "\n")
 			}
 		}
+		return sb.String()
+	case "edit":
+		sb.WriteString(fmt.Sprintf("--- a/%s\n+++ b/%s\n", p.Path, p.Path))
+		target, serr := safeTargetPath(vaultRoot, p.Path)
+		if serr != nil {
+			sb.WriteString(fmt.Sprintf("@@ invalid path: %s @@\n", serr.Error()))
+			return sb.String()
+		}
+		existingBytes, err := os.ReadFile(target)
+		if err != nil {
+			sb.WriteString("@@ target file missing @@\n")
+			return sb.String()
+		}
+		maskedExisting := maskPrivateBlocks(string(existingBytes))
+		preview, _, perr := PlanEdit(string(existingBytes), p)
+		if perr != nil {
+			sb.WriteString(fmt.Sprintf("@@ edit conflict (%s): %s @@\n", p.EditOp, perr.Error()))
+			return sb.String()
+		}
+		existingLines := strings.Split(strings.TrimRight(maskedExisting, "\n"), "\n")
+		proposedLines := strings.Split(strings.TrimRight(preview, "\n"), "\n")
+		sb.WriteString(lineDiff(existingLines, proposedLines, 2))
 		return sb.String()
 	case "split", "review", "archive":
 		// Plan-type proposals: the content describes the change, it is not the new file.

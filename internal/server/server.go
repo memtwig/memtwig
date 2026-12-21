@@ -378,12 +378,18 @@ func (s *Server) handleProposals(w http.ResponseWriter, r *http.Request, p princ
 			Vault   string `json:"vault"`
 			Path    string `json:"path"`
 			Kind    string `json:"kind"`
+			EditOp  string `json:"edit_op"`
+			Section string `json:"section"`
+			OldStr  string `json:"old_str"`
 			Content string `json:"content"`
 			Reason  string `json:"reason"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
+		}
+		if req.Kind == "replace" {
+			req.Kind = "update"
 		}
 		if !p.allowsVault(req.Vault) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "vault not allowed"})
@@ -410,7 +416,7 @@ func (s *Server) handleProposals(w http.ResponseWriter, r *http.Request, p princ
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "vault is readonly"})
 			return
 		}
-		if findings := s.scanWriteSecrets(req.Content + "\n" + req.Reason); len(findings) > 0 {
+		if findings := s.scanWriteSecrets(req.Content + "\n" + req.Reason + "\n" + req.OldStr); len(findings) > 0 {
 			_ = s.Audit.Log(audit.Event{Actor: p.Name, Role: p.Role, Action: "propose", Vault: req.Vault, Path: req.Path, Outcome: "denied", Detail: "secret scan: " + strings.Join(lint.SecretFindingKinds(findings), ",")})
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": lint.SecretRejectionMessage(findings), "secret_kinds": lint.SecretFindingKinds(findings)})
 			return
@@ -429,6 +435,9 @@ func (s *Server) handleProposals(w http.ResponseWriter, r *http.Request, p princ
 		pr, created, err := proposal.Add(root, proposal.Proposal{
 			Kind:    req.Kind,
 			Path:    req.Path,
+			EditOp:  req.EditOp,
+			Section: req.Section,
+			OldStr:  req.OldStr,
 			Content: req.Content,
 			Reason:  req.Reason,
 			Author:  p.Name,

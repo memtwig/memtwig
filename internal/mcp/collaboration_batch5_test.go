@@ -153,3 +153,57 @@ func TestBatch5HierarchicalSectionSelector(t *testing.T) {
 		t.Fatalf("unexpected note content after hierarchical replace:\n%s", text)
 	}
 }
+
+func TestBatch6MCPSurgicalEditProposalAutoRebase(t *testing.T) {
+	srv, vaultDir := setupBatch5MCP(t, map[string]string{
+		"projects/core.md": "# Core\nowner: vittorio\nAggiornato: 2026-12-20\n\n## Staging\n- staging-old\n\n## Prod\n- prod-old\n",
+	})
+	ctx := context.Background()
+
+	// Propose surgical edit on Prod section of owner-locked note.
+	pOut, isErr := srv.callTool(ctx, "memory_propose", map[string]any{
+		"vault":   "personal",
+		"path":    "projects/core.md",
+		"kind":    "edit",
+		"edit_op": "replace_section",
+		"section": "Prod",
+		"content": "- prod-new",
+		"reason":  "updated prod",
+	})
+	if isErr || !strings.Contains(pOut, "queued") {
+		t.Fatalf("memory_propose kind=edit failed: isErr=%v out=%q", isErr, pOut)
+	}
+
+	// Human concurrently edits Staging section.
+	notePath := filepath.Join(vaultDir, "projects", "core.md")
+	cur, _ := os.ReadFile(notePath)
+	if err := os.WriteFile(notePath, []byte(strings.Replace(string(cur), "- staging-old", "- staging-human", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// List proposals: must NOT be marked STALE.
+	listOut, isErr := srv.callTool(ctx, "memory_proposals", map[string]any{"vault": "personal"})
+	if isErr {
+		t.Fatalf("memory_proposals failed: %s", listOut)
+	}
+	if strings.Contains(listOut, "STALE") {
+		t.Fatalf("surgical edit proposal unexpectedly marked STALE:\n%s", listOut)
+	}
+
+	// Extract proposal ID and approve.
+	fields := strings.Fields(pOut)
+	propID := fields[1]
+	decOut, isErr := srv.callTool(ctx, "memory_proposal_decide", map[string]any{
+		"vault":  "personal",
+		"id":     propID,
+		"action": "approve",
+		"reason": "verified",
+	})
+	if isErr {
+		t.Fatalf("memory_proposal_decide approve failed: %s", decOut)
+	}
+	final, _ := os.ReadFile(notePath)
+	if !strings.Contains(string(final), "- staging-human") || !strings.Contains(string(final), "- prod-new") {
+		t.Fatalf("auto-rebased surgical proposal lost edits:\n%s", string(final))
+	}
+}
