@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1104,7 +1105,7 @@ func (s *OAuthServer) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_client", "unknown or invalid client_id")
 		return
 	}
-	if !containsString(client.RedirectURIs, redirectURI) {
+	if !redirectURIRegistered(client.RedirectURIs, redirectURI) {
 		scheme, host := redirectURILogParts(redirectURI)
 		log.Printf("[oauth-authorize] rejected unregistered redirect_uri host=%q scheme=%q client_id=%q", host, scheme, client.ClientID)
 		writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri", "redirect_uri does not match registered client")
@@ -1436,13 +1437,46 @@ func parseTokenRequest(w http.ResponseWriter, r *http.Request) (url.Values, erro
 	return r.PostForm, nil
 }
 
-func containsString(list []string, target string) bool {
-	for _, s := range list {
-		if s == target {
+// redirectURIRegistered reports whether requested matches a registered redirect URI: exact
+// string match, or for http loopback URIs a match ignoring the port (RFC 8252 section 7.3).
+func redirectURIRegistered(registered []string, requested string) bool {
+	for _, reg := range registered {
+		if reg == requested || sameLoopbackRedirect(reg, requested) {
 			return true
 		}
 	}
 	return false
+}
+
+// sameLoopbackRedirect compares two http loopback redirect URIs ignoring only the port.
+// localhost, 127.0.0.1 and [::1] are distinct hosts and never match each other.
+func sameLoopbackRedirect(registered, requested string) bool {
+	a, hostA, ok := parseLoopbackRedirect(registered)
+	if !ok {
+		return false
+	}
+	b, hostB, ok := parseLoopbackRedirect(requested)
+	return ok && hostA == hostB && a.EscapedPath() == b.EscapedPath() &&
+		a.RawQuery == b.RawQuery && a.ForceQuery == b.ForceQuery
+}
+
+// parseLoopbackRedirect accepts only http://<loopback>[:port] URIs without userinfo or
+// fragment and returns the parsed URL with its port-less host.
+func parseLoopbackRedirect(raw string) (*url.URL, string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.User != nil || strings.Contains(raw, "#") {
+		return nil, "", false
+	}
+	for _, host := range []string{"localhost", "127.0.0.1", "[::1]"} {
+		if u.Host == host {
+			return u, host, true
+		}
+		if port, found := strings.CutPrefix(u.Host, host+":"); found {
+			n, err := strconv.ParseUint(port, 10, 16)
+			return u, host, err == nil && n > 0
+		}
+	}
+	return nil, "", false
 }
 
 func redirectWithQuery(w http.ResponseWriter, r *http.Request, base string, extra url.Values) {

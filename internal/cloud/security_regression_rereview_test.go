@@ -19,12 +19,16 @@ import (
 // Regression tests for Ugo's re-review of ff91ca6 (R1-R4 + minors). Each started as a
 // PoC that succeeded on ff91ca6; passing here means the attack is blocked.
 
-func cimdTestServer(t *testing.T, st *testStack, redirect string) string {
+func cimdTestServer(t *testing.T, st *testStack, redirects ...string) string {
 	t.Helper()
+	redirectsJSON, err := json.Marshal(redirects)
+	if err != nil {
+		t.Fatal(err)
+	}
 	const clientURL = "https://example.com/client.json" // httptest cert covers example.com
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"client_id":%q,"client_name":"Claude","redirect_uris":[%q]}`, clientURL, redirect)
+		fmt.Fprintf(w, `{"client_id":%q,"client_name":"Claude","redirect_uris":%s}`, clientURL, redirectsJSON)
 	}))
 	t.Cleanup(srv.Close)
 	cl := srv.Client()
