@@ -28,7 +28,7 @@ enum DraftError: LocalizedError {
     }
 }
 
-struct NoteDraft: Codable, Sendable {
+struct NoteDraft: Codable, Sendable, Equatable {
     let path: String
     var base: String?
     var content: String
@@ -38,6 +38,7 @@ struct NoteDraft: Codable, Sendable {
 final class NoteBuffer {
     let scope: String
     var draft: NoteDraft
+    @ObservationIgnored fileprivate var persisted: NoteDraft?
     var message: String?
     var syncing = false
     var conflict = false
@@ -61,7 +62,9 @@ extension AppStore {
                 where url.pathExtension == "draft" {
                 do {
                     let draft = try JSONDecoder().decode(NoteDraft.self, from: Data(contentsOf: url))
-                    drafts[draft.path] = NoteBuffer(draft, scope: scope)
+                    let buffer = NoteBuffer(draft, scope: scope)
+                    buffer.persisted = draft
+                    drafts[draft.path] = buffer
                 } catch { recoveryError = "Couldn’t read \(url.lastPathComponent). \(error.localizedDescription)" }
             }
         } catch { recoveryError = error.localizedDescription }
@@ -71,11 +74,15 @@ extension AppStore {
         let path = buffer.draft.path
         guard !scope.isEmpty, scope == buffer.scope else { throw DraftError.noAccount }
         guard drafts[path] == nil || drafts[path] === buffer else { throw DraftError.occupied }
-        buffer.draft.content = content
+        if buffer.draft.content != content { buffer.draft.content = content }
         buffer.saved = false
-        drafts[path] = buffer
+        if drafts[path] == nil { drafts[path] = buffer }
+        // sync also calls stage before PUT. Reuse a successful atomic write
+        // only while both the content and its conflict-detection base match.
+        guard buffer.persisted != buffer.draft else { return }
         do {
             try JSONEncoder().encode(buffer.draft).write(to: file(for: path), options: .atomic)
+            buffer.persisted = buffer.draft
         } catch {
             buffer.message = "Couldn’t write local draft. \(error.localizedDescription)"
             throw error
@@ -83,6 +90,8 @@ extension AppStore {
     }
 
     func createNote(path: String, content: String) throws {
+        guard !deleting.contains(path) else { throw DraftError.pendingDelete }
+        guard !notes.contains(where: { $0.path == path }) else { throw DraftError.occupied }
         let buffer = NoteBuffer(NoteDraft(path: path, base: nil, content: content), scope: scope)
         do { try stage(buffer, content: content) }
         catch {
@@ -97,6 +106,7 @@ extension AppStore {
         let path = buffer.draft.path
         guard drafts[path] === buffer else { return }
         try FileManager.default.removeItem(at: file(for: path))
+        buffer.persisted = nil
         drafts[path] = nil
     }
 
@@ -114,9 +124,10 @@ extension AppStore {
                 let draft = buffer.draft
                 do { try stage(buffer, content: draft.content) }
                 catch { return } // stage published the disk error. Never PUT an unwritten draft.
-                let remote: String?
-                do { remote = try await api.fetchNote(path: path).content }
-                catch MemtwigAPIError.serverError(404, "not_found", _) { remote = nil }
+                var detail: NoteDetail?
+                do { detail = try await api.fetchNote(path: path) }
+                catch MemtwigAPIError.serverError(404, "not_found", _) { detail = nil }
+                let remote = detail?.content
                 guard drafts[path] === buffer else { return }
                 // A previous PUT may have succeeded even if its response was lost.
                 if remote != draft.content {
@@ -125,16 +136,17 @@ extension AppStore {
                         throw DraftError.conflict
                     }
                     if buffer.draft.content != draft.content { continue }
-                    _ = try await api.saveNote(path: path, content: draft.content)
+                    detail = try await api.saveNote(path: path, content: draft.content)
                 }
                 guard drafts[path] === buffer else { return }
                 buffer.draft.base = draft.content
                 buffer.conflict = false
                 buffer.message = nil
                 if buffer.draft.content != draft.content { continue }
+                if let detail, detail.path == path { publishSavedNote(detail) }
                 try removeDraft(buffer)
                 buffer.saved = true
-                Task { await loadNotes() }
+                scheduleNotesRefresh()
             }
         } catch {
             buffer.message = buffer.conflict ? DraftError.conflict.localizedDescription :

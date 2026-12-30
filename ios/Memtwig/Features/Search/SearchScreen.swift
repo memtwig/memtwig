@@ -19,56 +19,94 @@ struct SearchScreen: View {
     @State private var isSearching = false
     @State private var errorMessage: String?
     @State private var hasSearched = false
+    @State private var recentSelection: String?
     @State private var searchTask: Task<Void, Never>?
 
-    private var visibleResults: [SearchResultItem] {
+    @State private var localResults: [SearchResultItem] = []
+    @State private var completedInput: LocalNoteSearch?
+    @State private var lastRevision: UUID?
+    @State private var active = false
+    @State private var confirmClear = false
+
+    private var snapshot: LocalNoteSearch {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return LocalNoteSearch(query: term, notes: term.isEmpty ? [] : store.notes,
+                               drafts: term.isEmpty ? [:] : store.drafts.mapValues(\.draft),
+                               deleting: store.deleting)
+    }
+
+    private func hits(for input: LocalNoteSearch) -> [SearchResultItem] {
+        let local = completedInput == input ? localResults : []
+        let items = input.merged(local: local, server: results)
         switch scopeFilter {
-        case .all:
-            return results
-        case .notes:
-            return results.filter { $0.agent == nil }
-        case .agents:
-            return results.filter { $0.agent != nil }
+        case .all: return items
+        case .notes: return items.filter { $0.agent == nil }
+        case .agents: return items.filter { $0.agent != nil }
+        }
+    }
+
+    private var recent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Recent")
+                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                    .foregroundStyle(Color.mtInk2)
+                Spacer()
+                Button("Clear") { confirmClear = true }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .confirmationDialog("Clear recent searches?", isPresented: $confirmClear) {
+                        Button("Clear recent searches", role: .destructive) { store.removeRecentSearch() }
+                    }
+            }
+            .padding(.horizontal, MTSpace.screen)
+            VStack(spacing: 0) {
+                ForEach(store.recentSearches, id: \.self) { recent in
+                    HStack(spacing: 0) {
+                        Button {
+                            recentSelection = recent
+                            query = recent
+                            store.recordSearch(recent)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "clock").foregroundStyle(Color.mtInk3)
+                                Text(recent).lineLimit(1).foregroundStyle(Color.mtInk)
+                                Spacer()
+                            }
+                            .padding(.leading, 16)
+                            .frame(minHeight: 50)
+                            .contentShape(Rectangle())
+                        }
+                        Button {
+                            store.removeRecentSearch(recent)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(Color.mtInk3)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Remove \(recent) from recent searches")
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .background(Color.mtSurface, in: RoundedRectangle(cornerRadius: MTRadius.card, style: .continuous))
+            .mtCardShadow(colorScheme)
+            .padding(.horizontal, MTSpace.cardInset)
         }
     }
 
     var body: some View {
+        let input = snapshot
+        let visibleResults = hits(for: input)
+        let searching = isSearching || completedInput != input
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         if !store.recentSearches.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("Recent")
-                                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                                    .foregroundStyle(Color.mtInk2)
-                                    .padding(.horizontal, MTSpace.screen)
-
-                                ForEach(store.recentSearches, id: \.self) { recent in
-                                    Button {
-                                        query = recent
-                                        scheduleSearch(immediate: true)
-                                    } label: {
-                                        HStack(spacing: 12) {
-                                            Image(systemName: "clock")
-                                                .foregroundStyle(Color.mtInk3)
-                                            Text(recent)
-                                                .font(.body)
-                                                .foregroundStyle(Color.mtInk)
-                                            Spacer()
-                                            Image(systemName: "arrow.up.left")
-                                                .font(.caption)
-                                                .foregroundStyle(Color.mtInk3)
-                                        }
-                                        .padding(16)
-                                        .background(Color.mtSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                        .mtCardShadow(colorScheme)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .padding(.horizontal, MTSpace.cardInset)
-                                }
-                            }
-                            .padding(.top, 8)
+                            recent
                         } else {
                             ContentUnavailableView {
                                 Label("Search your shared brain", systemImage: "magnifyingglass")
@@ -88,12 +126,30 @@ struct SearchScreen: View {
                                 .padding(.horizontal, MTSpace.screen)
                         }
 
-                        if isSearching && visibleResults.isEmpty {
+                        if errorMessage != nil && !visibleResults.isEmpty {
+                            HStack {
+                                Label("Showing drafts and saved previews", systemImage: "iphone")
+                                    .foregroundStyle(Color.mtInk2)
+                                Spacer()
+                                Button("Retry") { scheduleSearch(immediate: true) }
+                                    .frame(minHeight: 44)
+                            }
+                            .font(.footnote)
+                            .padding(.horizontal, MTSpace.screen)
+                        }
+
+                        if searching && visibleResults.isEmpty {
                             ProgressView()
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 48)
                         } else if let errorMessage, visibleResults.isEmpty {
-                            ContentUnavailableView("Search failed", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
+                            ContentUnavailableView {
+                                Label("Search failed", systemImage: "exclamationmark.triangle")
+                            } description: {
+                                Text(errorMessage)
+                            } actions: {
+                                Button("Try again") { scheduleSearch(immediate: true) }
+                            }
                                 .padding(.top, 36)
                         } else if hasSearched && visibleResults.isEmpty {
                             ContentUnavailableView.search(text: query)
@@ -104,7 +160,8 @@ struct SearchScreen: View {
                                     SearchResultCard(
                                         item: item,
                                         query: query,
-                                        isBestMatch: index == 0,
+                                        isBestMatch: index == 0 && results.first?.id == item.id,
+                                        isDraft: input.drafts[item.path] != nil,
                                         userName: store.userName
                                     )
                                 }
@@ -123,12 +180,39 @@ struct SearchScreen: View {
             .navigationDestination(for: String.self) { path in
                 NoteEditorScreen(notePath: path)
             }
+            .scrollDismissesKeyboard(.interactively)
             .searchable(text: $query, prompt: "Search notes by meaning or words")
-            .onChange(of: query) { _, _ in
-                scheduleSearch(immediate: false)
+            .task(id: input) {
+                guard !input.query.isEmpty else {
+                    localResults = []
+                    completedInput = nil
+                    return
+                }
+                do {
+                    try await Task.sleep(for: .milliseconds(65))
+                    let matches = try await input.matches()
+                    try Task.checkCancellation()
+                    localResults = matches
+                    completedInput = input
+                } catch { /* Replaced by a newer query or vault snapshot. */ }
+            }
+            .onChange(of: query) { _, value in
+                scheduleSearch(immediate: value == recentSelection)
+                recentSelection = nil
             }
             .onChange(of: store.vaultChange) { _, _ in
                 scheduleSearch(immediate: true)
+            }
+            .onChange(of: store.searchRevision) { _, _ in
+                if active { scheduleSearch(immediate: false) }
+            }
+            .onDisappear {
+                active = false
+                searchTask?.cancel()
+            }
+            .onAppear {
+                active = true
+                if isSearching || lastRevision != store.searchRevision { scheduleSearch(immediate: true) }
             }
             .onSubmit(of: .search) {
                 store.recordSearch(query)
@@ -139,27 +223,29 @@ struct SearchScreen: View {
 
     private func scheduleSearch(immediate: Bool) {
         searchTask?.cancel()
+        lastRevision = store.searchRevision
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         results = []
         warning = nil
         errorMessage = nil
         hasSearched = false
         isSearching = !trimmed.isEmpty
-        guard isSearching else { return }
+        guard isSearching, active else { return }
 
+        let account = store.scope
         searchTask = Task {
             if !immediate {
                 try? await Task.sleep(for: .milliseconds(320))
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, store.scope == account else { return }
             do {
                 let resp = try await store.api.search(query: trimmed, limit: 25)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, store.scope == account else { return }
                 results = resp.results
                 warning = resp.warning
                 hasSearched = true
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, store.scope == account else { return }
                 results = []
                 warning = nil
                 errorMessage = error.localizedDescription
@@ -173,6 +259,7 @@ private struct SearchResultCard: View {
     let item: SearchResultItem
     let query: String
     let isBestMatch: Bool
+    let isDraft: Bool
     let userName: String
     @Environment(\.colorScheme) private var colorScheme
 
@@ -182,7 +269,11 @@ private struct SearchResultCard: View {
         let primary = authors.first ?? .me(name: userName)
 
         VStack(alignment: .leading, spacing: 8) {
-            if isBestMatch {
+            if isDraft {
+                Label("Local draft", systemImage: "doc.badge.clock")
+                    .font(.system(.caption, design: .rounded, weight: .semibold))
+                    .foregroundStyle(Color.mtAmberInk)
+            } else if isBestMatch {
                 Text("Best match")
                     .font(.system(.caption, design: .rounded, weight: .semibold))
                     .foregroundStyle(Color.mtAmberInk)

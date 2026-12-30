@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import AVFoundation
 
 struct MeetingSheet: View {
     @Environment(AppStore.self) private var store
@@ -12,10 +13,13 @@ struct MeetingSheet: View {
 
     private var parakeet: ParakeetModelManager { .shared }
     @State private var startAttempt = 0
-    @State private var isPrivate = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var followsLive = true
     @State private var isSaving = false
     @State private var saveError: String?
     @State private var showDiscardConfirm = false
+    @State private var editing: MeetingSegment?
+    @State private var copyID: UUID?
 
     var body: some View {
         NavigationStack {
@@ -83,7 +87,20 @@ struct MeetingSheet: View {
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
-                    if recorder.phase == .recording || recorder.phase == .paused {
+                    if recorder.phase == .review && !recorder.segments.isEmpty {
+                        Menu {
+                            Button("Copy transcript", systemImage: "doc.on.doc") {
+                                copy(recorder.transcriptText())
+                            }
+                            if recorder.highlightCount > 0 {
+                                Button("Copy highlights", systemImage: "star") {
+                                    copy(recorder.transcriptText(highlightsOnly: true))
+                                }
+                            }
+                        } label: {
+                            Label(copyID == nil ? "Copy" : "Copied", systemImage: copyID == nil ? "doc.on.doc" : "checkmark")
+                        }
+                    } else if recorder.phase == .recording || recorder.phase == .paused {
                         HStack(spacing: 8) {
                             HStack(spacing: 5) {
                                 Circle()
@@ -101,12 +118,29 @@ struct MeetingSheet: View {
             }
             .disabled((recorder.busy && recorder.phase != .idle) || isSaving)
             .interactiveDismissDisabled((recorder.busy && recorder.phase != .idle) || isSaving)
+            .task(id: copyID) {
+                guard copyID != nil else { return }
+                do { try await Task.sleep(for: .seconds(1.4)) } catch { return }
+                copyID = nil
+            }
+            .sheet(item: $editing) { segment in
+                SegmentCorrection(segment: segment) { edited in
+                    recorder.revise(edited)
+                    Haptics.light()
+                }
+            }
             .confirmationDialog("Discard this meeting?", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
                 Button("Discard", role: .destructive) {
                     saveError = nil
                     if recorder.discard() { dismiss() }
                 }
                 Button("Cancel", role: .cancel) {}
+            }
+            .onChange(of: scenePhase) { _, value in
+                guard value == .active, case .permissionDenied = recorder.phase,
+                      AVAudioApplication.shared.recordPermission == .granted else { return }
+                recorder.phase = .idle
+                startAttempt += 1
             }
             .task(id: parakeet.isReady ? startAttempt : nil) {
                 if parakeet.isReady, recorder.phase == .idle {
@@ -127,8 +161,8 @@ struct MeetingSheet: View {
                     .foregroundStyle(Color.mtInk)
 
                 Text(recorder.phase == .paused
-                     ? "Paused · keeps recording when resumed"
-                     : "Live · keeps running in background & Dynamic Island")
+                     ? "Paused · microphone off"
+                     : "Recording continues with the screen locked")
                     .font(.caption)
                     .foregroundStyle(Color.mtInk3)
             }
@@ -197,31 +231,37 @@ struct MeetingSheet: View {
                     .padding(.horizontal, MTSpace.screen)
                     .padding(.bottom, 24)
                 }
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentSize.height - geometry.visibleRect.maxY < 60
+                } action: { _, nearBottom in
+                    if nearBottom { followsLive = true }
+                }
+                .onScrollPhaseChange { _, phase, context in
+                    if phase == .interacting || phase == .decelerating || phase == .idle {
+                        let geometry = context.geometry
+                        followsLive = geometry.contentSize.height - geometry.visibleRect.maxY < 60
+                    }
+                }
+                .onAppear {
+                    followsLive = true
+                    if !recorder.livePartial.isEmpty { proxy.scrollTo("live-partial", anchor: .bottom) }
+                    else if let last = recorder.segments.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                }
                 .onChange(of: recorder.segments.count) { _, _ in
-                    if let last = recorder.segments.last {
+                    if followsLive, let last = recorder.segments.last {
                         withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
                 }
                 .onChange(of: recorder.livePartial) { _, _ in
-                    proxy.scrollTo("live-partial", anchor: .bottom)
+                    if followsLive, !recorder.livePartial.isEmpty { proxy.scrollTo("live-partial", anchor: .bottom) }
                 }
             }
 
             // Live waveform
-            HStack(alignment: .center, spacing: 4) {
-                ForEach(Array(recorder.levels.enumerated()), id: \.offset) { idx, level in
-                    let isCenter = abs(idx - recorder.levels.count / 2) < 6
-                    Capsule()
-                        .fill(recorder.phase == .paused
-                              ? Color.mtInk3.opacity(0.25)
-                              : (isCenter ? Color.mtCTA : Color.mtInk.opacity(0.26)))
-                        .frame(width: 4, height: max(5, level * 36))
-                        .animation(.easeOut(duration: 0.09), value: level)
-                }
-            }
-            .frame(height: 40)
-            .padding(.horizontal, MTSpace.screen)
-            .padding(.bottom, 12)
+            VoiceWaveform(meter: recorder.meter, active: recorder.phase == .recording)
+                .frame(height: 40)
+                .padding(.horizontal, MTSpace.screen)
+                .padding(.bottom, 12)
 
             // Bottom Liquid Glass meeting controls: Highlight + Pause/Resume + End
             HStack(spacing: 12) {
@@ -276,6 +316,16 @@ struct MeetingSheet: View {
         return VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if recorder.recovered {
+                        Button {
+                            Task { await recorder.continueRecoveredMeeting() }
+                        } label: {
+                            Label(recorder.busy ? "Resuming…" : "Continue recording", systemImage: "mic.fill")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.glass)
+                    }
+
                     TextField("Meeting title", text: $rec.title)
                         .font(.system(size: 28, weight: .semibold, design: .rounded))
                         .foregroundStyle(Color.mtInk)
@@ -299,21 +349,21 @@ struct MeetingSheet: View {
 
                         Button {
                             Haptics.light()
-                            withAnimation(.snappy) { isPrivate.toggle() }
+                            withAnimation(.snappy) { recorder.isPrivate.toggle() }
                         } label: {
-                            Label(isPrivate ? "Private" : "meetings/", systemImage: isPrivate ? "lock.fill" : "folder")
+                            Label(recorder.isPrivate ? "Private" : "meetings/", systemImage: recorder.isPrivate ? "lock.fill" : "folder")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(isPrivate ? Color.mtAmberInk : Color.mtInk2)
+                                .foregroundStyle(recorder.isPrivate ? Color.mtAmberInk : Color.mtInk2)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
-                                .background(isPrivate ? Color.mtAmberSoft : Color.mtPill, in: Capsule())
+                                .background(recorder.isPrivate ? Color.mtAmberSoft : Color.mtPill, in: Capsule())
                         }
                         .buttonStyle(.plain)
 
                         Spacer()
                     }
 
-                    Text(isPrivate
+                    Text(recorder.isPrivate
                          ? "Saved in private/ · hidden from agents."
                          : "Saved in meetings/ · your agents can extract decisions and action items.")
                         .font(.footnote)
@@ -325,15 +375,8 @@ struct MeetingSheet: View {
                                 .font(.subheadline)
                                 .foregroundStyle(Color.mtInk3)
                         } else {
-                            ForEach(recorder.segments) { seg in
-                                HStack(alignment: .top, spacing: 8) {
-                                    Text(seg.timestampLabel)
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(seg.isHighlighted ? Color.mtAmberInk : Color.mtInk3)
-                                    Text(seg.text)
-                                        .font(.subheadline)
-                                        .foregroundStyle(Color.mtInk)
-                                }
+                            ForEach(recorder.segments) { segment in
+                                segmentRow(segment)
                             }
                         }
                     }
@@ -376,13 +419,57 @@ struct MeetingSheet: View {
         }
     }
 
+    private func copy(_ text: String) {
+        TranscriptClipboard.write(text, isPrivate: recorder.isPrivate)
+        copyID = UUID()
+    }
+
+    private func segmentRow(_ segment: MeetingSegment) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Button {
+                var updated = segment
+                updated.isHighlighted.toggle()
+                recorder.revise(updated)
+                Haptics.light()
+            } label: {
+                VStack(spacing: 4) {
+                    Text(segment.timestampLabel).font(.caption.monospacedDigit())
+                    Image(systemName: segment.isHighlighted ? "star.fill" : "star")
+                        .font(.caption)
+                }
+                .foregroundStyle(segment.isHighlighted ? Color.mtAmberInk : Color.mtInk3)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(segment.isHighlighted ? "Remove highlight at \(segment.timestampLabel)" : "Highlight at \(segment.timestampLabel)")
+
+            Button {
+                editing = segment
+            } label: {
+                Text(verbatim: segment.text)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.mtInk)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityHint("Edit this part of the transcript")
+            .contextMenu {
+                Button("Edit", systemImage: "pencil") { editing = segment }
+                Button("Copy", systemImage: "doc.on.doc") { copy(segment.text) }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
     private func saveMeeting() async {
+        guard !isSaving, !recorder.busy, recorder.phase == .review else { return }
         isSaving = true
         saveError = nil
         defer { isSaving = false }
 
-        let folder = isPrivate ? "private" : "meetings"
-        let existing = Set(store.notes.map(\.path)).union(store.drafts.keys)
+        let folder = recorder.isPrivate ? "private" : "meetings"
+        let existing = Set(store.notes.map(\.path)).union(store.drafts.keys).union(store.deleting)
         let path = MemtwigAPI.uniquePath(title: recorder.title, folder: folder, existingPaths: existing)
         let markdown = recorder.buildMarkdown()
 
@@ -397,6 +484,57 @@ struct MeetingSheet: View {
             onSavedNote(path)
         } catch {
             saveError = error.localizedDescription
+        }
+    }
+}
+
+private struct SegmentCorrection: View {
+    let segment: MeetingSegment
+    let apply: (MeetingSegment) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String
+    @FocusState private var focused: Bool
+    @State private var showDiscard = false
+
+    init(segment: MeetingSegment, apply: @escaping (MeetingSegment) -> Void) {
+        self.segment = segment
+        self.apply = apply
+        _text = State(initialValue: segment.text)
+    }
+
+    var body: some View {
+        NavigationStack {
+            TextEditor(text: $text)
+                .focused($focused)
+                .font(.body)
+                .foregroundStyle(Color.mtInk)
+                .scrollContentBackground(.hidden)
+                .padding()
+                .background(Color.mtPaper)
+                .navigationTitle("Edit · \(segment.timestampLabel)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") {
+                            if text == segment.text { dismiss() } else { showDiscard = true }
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            var updated = segment
+                            updated.text = text
+                            apply(updated)
+                            dismiss()
+                        }
+                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .confirmationDialog("Discard your changes?", isPresented: $showDiscard, titleVisibility: .visible) {
+                    Button("Discard changes", role: .destructive) { dismiss() }
+                    Button("Keep editing", role: .cancel) {}
+                }
+                .interactiveDismissDisabled(text != segment.text)
+                .onAppear { focused = true }
         }
     }
 }

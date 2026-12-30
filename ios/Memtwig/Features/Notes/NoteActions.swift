@@ -1,4 +1,28 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+enum NoteClipboard {
+    static func copy(_ text: String) {
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true])
+        Haptics.success()
+        UIAccessibility.post(notification: .announcement, argument: "Copied")
+    }
+}
+
+struct CopyNoteLink: View {
+    let path: String
+    let title: String
+
+    var body: some View {
+        if let link = RichNoteDocument.wikilink(path: path, title: title) {
+            Button("Copy wikilink", systemImage: "link") { NoteClipboard.copy(link) }
+        } else {
+            Button("Copy path", systemImage: "doc.on.doc") { NoteClipboard.copy(path) }
+        }
+    }
+}
+
 
 struct NoteAction: Identifiable {
     enum Kind: String {

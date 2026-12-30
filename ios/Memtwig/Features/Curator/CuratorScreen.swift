@@ -8,12 +8,22 @@ struct CuratorScreen: View {
     @State private var isTriggering = false
     @State private var isReverting = false
     @State private var showRevertConfirm = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var revertTarget: CuratorRunItem?
     @State private var selectedNotePath: String?
 
     private var latestRun: CuratorRunItem? { store.curatorRuns.first }
     private var olderRuns: [CuratorRunItem] { Array(store.curatorRuns.dropFirst()) }
-    private var canRevert: Bool {
-        store.curatorRuns.contains { $0.status == "completed" && ($0.revertedBySHA?.isEmpty ?? true) }
+    private var running: Bool {
+        store.activeCuratorJob != nil || latestRun?.status == "running" || latestRun?.status == "queued"
+    }
+    private var busy: Bool { running || isTriggering || isReverting || store.isLoadingCurator }
+    private var lastCommit: CuratorRunItem? {
+        // Match the server’s latest completed run with a commit, even if a newer pass failed.
+        store.curatorRuns.first { $0.status == "completed" && $0.commitSHA?.isEmpty == false }
+    }
+    private static func reverted(_ run: CuratorRunItem) -> Bool {
+        run.status == "reverted" || run.revertedBySHA?.isEmpty == false
     }
 
     var body: some View {
@@ -38,7 +48,9 @@ struct CuratorScreen: View {
                         }
 
                         Text(heroTitle)
-                            .font(.system(size: 28, weight: .semibold, design: .rounded))
+                            .font(.system(.title, design: .rounded, weight: .semibold))
+                            .multilineTextAlignment(.center)
+                            .accessibilityAddTraits(.isHeader)
                             .foregroundStyle(Color.mtInk)
 
                         Text(heroSubtitle)
@@ -51,21 +63,21 @@ struct CuratorScreen: View {
                             Task { await runCurator() }
                         } label: {
                             HStack(spacing: 8) {
-                                if isTriggering || store.activeCuratorJob != nil {
+                                if isTriggering || running {
                                     ProgressView().tint(Color.mtCTAInk)
                                 } else {
                                     Image(systemName: "sparkles")
                                 }
-                                Text(store.activeCuratorJob != nil ? "Running…" : "Run Curator")
+                                Text(isTriggering ? "Starting…" : running ? "Running…" : "Run Curator")
                                     .font(.system(.headline, design: .rounded, weight: .semibold))
                             }
                             .foregroundStyle(Color.mtCTAInk)
-                            .padding(.horizontal, 28)
-                            .frame(height: 48)
+                            .padding(.horizontal, 18)
+                            .frame(minHeight: 48)
                         }
                         .buttonStyle(.glassProminent)
                         .tint(Color.mtCTA)
-                        .disabled(isTriggering || store.activeCuratorJob != nil || store.me?.isReadOnly == true)
+                        .disabled(busy || store.me?.isReadOnly == true)
                         .padding(.top, 4)
                     }
                     .padding(.top, 18)
@@ -90,7 +102,7 @@ struct CuratorScreen: View {
                                 HStack(spacing: 10) {
                                     AuthorAvatar(author: .agent(.curator), size: 28)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(latest.status == "reverted" ? "Reverted pass" : "Latest pass")
+                                        Text(Self.reverted(latest) ? "Reverted pass" : "Latest pass")
                                             .font(.system(.headline, design: .rounded, weight: .semibold))
                                             .foregroundStyle(Color.mtInk)
                                         if let started = latest.startedAt {
@@ -102,7 +114,9 @@ struct CuratorScreen: View {
                                     Spacer()
                                 }
 
-                                if let summary = latest.summaryMD, !summary.isEmpty {
+                                if latest.status == "failed", let error = latest.errorMessage, !error.isEmpty {
+                                    Text(error).font(.footnote).foregroundStyle(Color.mtRemove)
+                                } else if let summary = latest.summaryMD, !summary.isEmpty {
                                     Text(MarkdownStripper.plainPreview(from: summary))
                                         .font(.subheadline)
                                         .foregroundStyle(Color.mtInk2)
@@ -112,7 +126,7 @@ struct CuratorScreen: View {
                                 if let files = latest.filesTouched, !files.isEmpty {
                                     ScrollView(.horizontal, showsIndicators: false) {
                                         HStack(spacing: 8) {
-                                            ForEach(files.prefix(6), id: \.self) { file in
+                                            ForEach(files, id: \.self) { file in
                                                 Button {
                                                     selectedNotePath = file
                                                 } label: {
@@ -123,6 +137,8 @@ struct CuratorScreen: View {
                                                         .padding(.horizontal, 10)
                                                         .padding(.vertical, 6)
                                                         .background(Color.mtAmberSoft, in: Capsule())
+                                                        .frame(minHeight: 44)
+                                                        .contentShape(Rectangle())
                                                 }
                                                 .buttonStyle(.plain)
                                             }
@@ -130,15 +146,17 @@ struct CuratorScreen: View {
                                     }
                                 }
 
-                                if canRevert {
+                                if let target = lastCommit, !Self.reverted(target), store.me?.isReadOnly != true {
                                     HStack {
                                         Spacer()
-                                        Button("Revert") {
+                                        Button(isReverting ? "Reverting…" : target.id == latest.id ? "Revert pass" : "Revert last successful pass") {
+                                            revertTarget = target
                                             showRevertConfirm = true
                                         }
                                         .font(.system(.footnote, design: .rounded, weight: .semibold))
                                         .foregroundStyle(Color.mtRemove)
-                                        .disabled(isReverting)
+                                        .frame(minHeight: 44)
+                                        .disabled(busy)
                                     }
                                 }
                             }
@@ -163,10 +181,10 @@ struct CuratorScreen: View {
                                         AuthorAvatar(author: .agent(.curator), size: 22)
                                         Text(run.startedAt.map { NoteDayGroup.relativeLabel(from: $0) } ?? "Past run")
                                             .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(run.status == "reverted" ? Color.mtInk3 : Color.mtInk)
-                                            .strikethrough(run.status == "reverted")
+                                            .foregroundStyle(Self.reverted(run) ? Color.mtInk3 : Color.mtInk)
+                                            .strikethrough(Self.reverted(run))
                                         Spacer()
-                                        Text(run.status == "reverted" ? "Reverted" : "\(run.notesTouched) notes")
+                                        Text(Self.reverted(run) ? "Reverted" : run.status == "failed" ? "Failed" : run.notesTouched == 1 ? "1 note" : "\(run.notesTouched) notes")
                                             .font(.footnote)
                                             .foregroundStyle(Color.mtInk3)
                                     }
@@ -190,6 +208,17 @@ struct CuratorScreen: View {
             .refreshable {
                 await store.loadCurator()
             }
+            .onChange(of: running) { wasRunning, nowRunning in
+                guard wasRunning, !nowRunning, store.authState == .signedIn else { return }
+                Task { await store.loadNotes() }
+            }
+            .task(id: running && scenePhase == .active) {
+                while running && scenePhase == .active && !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    guard !Task.isCancelled, running, !store.isLoadingCurator else { continue }
+                    await store.loadCurator()
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -201,25 +230,31 @@ struct CuratorScreen: View {
                     .accessibilityLabel("Account")
                 }
             }
-            .confirmationDialog("Revert the latest Curator pass?", isPresented: $showRevertConfirm, titleVisibility: .visible) {
+            .confirmationDialog("Revert the last successful Curator pass?", isPresented: $showRevertConfirm, titleVisibility: .visible) {
                 Button("Revert pass", role: .destructive) {
-                    Task { await revertLatest() }
+                    if let target = revertTarget { Task { await revertLatest(target) } }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This creates a clean git revert commit restoring the previous note state.")
+                if let target = revertTarget {
+                    Text("This will undo changes to \(target.notesTouched) notes from pass \(String((target.commitSHA ?? "").prefix(7))).")
+                }
             }
         }
     }
 
     private var heroIcon: String {
-        if store.activeCuratorJob != nil { return "sparkles" }
+        if running || isTriggering || latestRun == nil { return "sparkles" }
+        if let latestRun, Self.reverted(latestRun) { return "arrow.uturn.backward" }
         if latestRun?.status == "failed" { return "exclamationmark.triangle" }
         return "checkmark"
     }
 
     private var heroTitle: String {
-        if store.activeCuratorJob != nil { return "Tidying up…" }
+        if isReverting { return "Reverting…" }
+        if running || isTriggering { return "Tidying up…" }
+        guard let latest = latestRun else { return store.isLoadingCurator ? "Checking…" : "Curator" }
+        if Self.reverted(latest) { return "Pass reverted" }
         if latestRun?.status == "failed" { return "Last pass failed" }
         return "All tidy"
     }
@@ -232,26 +267,42 @@ struct CuratorScreen: View {
     }
 
     private func runCurator() async {
+        guard !busy, store.me?.isReadOnly != true else { return }
+        let account = store.scope
         isTriggering = true
         defer { isTriggering = false }
         do {
             try await store.api.triggerCuratorRun()
+            guard account == store.scope else { return }
             Haptics.success()
             await store.loadCurator()
+            if account == store.scope, !running { await store.loadNotes() }
         } catch {
+            guard account == store.scope else { return }
             store.curatorError = error.localizedDescription
         }
     }
 
-    private func revertLatest() async {
+    private func revertLatest(_ target: CuratorRunItem) async {
+        guard !busy, store.me?.isReadOnly != true, !Self.reverted(target) else { return }
+        let account = store.scope
         isReverting = true
         defer { isReverting = false }
         do {
+            await store.loadCurator()
+            guard account == store.scope, store.curatorError == nil else { return }
+            guard !running, !store.isLoadingCurator, lastCommit?.id == target.id,
+                  lastCommit?.commitSHA == target.commitSHA, lastCommit?.revertedBySHA?.isEmpty != false else {
+                store.curatorError = "Curator history changed. Check the latest pass before reverting."
+                return
+            }
             try await store.api.revertLatestCuratorRun()
+            guard account == store.scope else { return }
             Haptics.success()
             await store.loadCurator()
-            await store.loadNotes()
+            if account == store.scope { await store.loadNotes() }
         } catch {
+            guard account == store.scope else { return }
             store.curatorError = error.localizedDescription
         }
     }

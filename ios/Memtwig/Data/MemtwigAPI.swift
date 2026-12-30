@@ -64,7 +64,8 @@ actor MemtwigAPI {
     func setBaseURL(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, trimmed != baseURLString else { return }
+        clearCredentials()
         baseURLString = trimmed
         KeychainStore.save(trimmed, for: .baseURL)
     }

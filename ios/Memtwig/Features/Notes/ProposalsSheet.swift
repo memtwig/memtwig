@@ -4,7 +4,18 @@ struct ProposalsSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
+    @State private var query = ""
+
+    private var results: [AgentProposal] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return store.proposals }
+        return store.proposals.filter { item in
+            [item.path, item.kind, item.author, item.reason].contains { $0.localizedStandardContains(term) }
+        }
+    }
+
     var body: some View {
+        let matches = results
         NavigationStack {
             List {
                 if let error = store.proposalsError {
@@ -13,7 +24,7 @@ struct ProposalsSheet: View {
                         Button("Try Again") { Task { await store.loadProposals() } }
                     }
                 }
-                ForEach(store.proposals) { item in
+                ForEach(matches) { item in
                     NavigationLink {
                         ProposalDetail(item: item)
                     } label: {
@@ -32,8 +43,13 @@ struct ProposalsSheet: View {
                         ContentUnavailableView("No Open Proposals", systemImage: "tray",
                                                description: Text("New suggestions from agents will appear here."))
                     }
+                } else if matches.isEmpty && store.proposalsError == nil {
+                    ContentUnavailableView.search(text: query)
                 }
             }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic),
+                        prompt: "Note, agent or reason")
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Proposals")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -70,11 +86,37 @@ private struct ProposalSummary: View {
     }
 }
 
+// Keep original offsets so identical lines in different hunks stay distinct.
+private struct ReviewDiff {
+    let lines: [String]
+    let changed: [Int]
+    let additions: Int
+    let deletions: Int
+    let stale: Bool
+
+    init(_ preview: ProposalPreview) {
+        lines = preview.lines
+        stale = preview.stale
+        var plus = 0, minus = 0
+        changed = preview.lines.indices.filter { index in
+            let line = preview.lines[index]
+            if line.hasPrefix("+") { plus += 1; return true }
+            if line.hasPrefix("-") { minus += 1; return true }
+            return line.hasPrefix("@@")
+        }
+        additions = plus
+        deletions = minus
+    }
+}
+
 private struct ProposalDetail: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let item: AgentProposal
-    @State private var preview: ProposalPreview?
+    @State private var preview: ReviewDiff?
+    @State private var changesOnly = false
+    @State private var loading = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var busy = false
     @State private var failure: String?
 
@@ -88,8 +130,35 @@ private struct ProposalDetail: View {
                               systemImage: "exclamationmark.triangle")
                             .foregroundStyle(Color.mtRemove).padding(.bottom)
                     }
-                    ForEach(preview.lines.indices, id: \.self) { index in
-                        diffLine(preview.lines[index])
+                    if preview.additions + preview.deletions > 0 {
+                        HStack(spacing: 10) {
+                            Text("+\(preview.additions)").foregroundStyle(Color.mtAdd)
+                                .accessibilityLabel("Added lines: \(preview.additions)")
+                            Text("−\(preview.deletions)").foregroundStyle(Color.mtRemove)
+                                .accessibilityLabel("Removed lines: \(preview.deletions)")
+                            Spacer()
+                            if preview.changed.count < preview.lines.count {
+                                Button {
+                                    Haptics.light()
+                                    withAnimation(reduceMotion ? nil : .snappy) { changesOnly.toggle() }
+                                } label: {
+                                    Label(changesOnly ? "Show context" : "Changes only",
+                                          systemImage: changesOnly ? "text.alignleft" : "line.3.horizontal.decrease")
+                                        .frame(minHeight: 44)
+                                }
+                                .foregroundStyle(Color.mtAmberInk)
+                            }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                        .padding(.bottom, 6)
+                    } else if preview.lines.isEmpty {
+                        Text("No text changes to show.").foregroundStyle(Color.mtInk2)
+                    }
+                    if changesOnly {
+                        ForEach(preview.changed, id: \.self) { diffLine(preview.lines[$0]) }
+                    } else {
+                        ForEach(preview.lines.indices, id: \.self) { diffLine(preview.lines[$0]) }
                     }
                 } else if let failure {
                     Text(failure).foregroundStyle(Color.mtRemove)
@@ -107,8 +176,12 @@ private struct ProposalDetail: View {
         .navigationBarBackButtonHidden(busy)
         .interactiveDismissDisabled(busy)
         .safeAreaInset(edge: .bottom) {
-            if let preview {
+            if store.me?.isReadOnly == true {
+                Label("Read-only access", systemImage: "lock")
+                    .font(.subheadline).padding().frame(maxWidth: .infinity).background(.bar)
+            } else if let preview {
                 VStack {
+                    if busy { ProgressView().controlSize(.small) }
                     if let failure {
                         Text(failure).font(.callout).foregroundStyle(Color.mtRemove)
                     }
@@ -137,7 +210,7 @@ private struct ProposalDetail: View {
     }
 
     private func diffLine(_ line: String) -> some View {
-        let color: Color? = line.hasPrefix("+ ") ? .mtAdd : line.hasPrefix("- ") ? .mtRemove : nil
+        let color: Color? = line.hasPrefix("+") ? .mtAdd : line.hasPrefix("-") ? .mtRemove : nil
         return Text(verbatim: line)
             .font(.system(.footnote, design: .monospaced))
             .foregroundStyle(color ?? (line.hasPrefix("@@") ? Color.mtInk2 : Color.mtInk))
@@ -147,10 +220,18 @@ private struct ProposalDetail: View {
     }
 
     private func load() async {
+        guard !loading else { return }
+        let account = store.scope
+        loading = true
         failure = nil
+        defer { loading = false }
         do {
-            preview = try await store.api.previewProposal(item.id)
+            let response = try await store.api.previewProposal(item.id)
+            guard account == store.scope, !Task.isCancelled else { return }
+            changesOnly = false
+            preview = ReviewDiff(response)
         } catch {
+            guard account == store.scope, !Task.isCancelled else { return }
             failure = error.localizedDescription
             if case MemtwigAPIError.serverError(404, _, _) = error {
                 await store.loadProposals()
@@ -159,16 +240,21 @@ private struct ProposalDetail: View {
     }
 
     private func decide(_ decision: ProposalDecision) {
-        guard !busy else { return }
+        guard !busy, !loading, store.me?.isReadOnly != true,
+              let current = preview, decision != .approve || !current.stale else { return }
+        let account = store.scope
         busy = true
         Haptics.medium()
         Task {
             defer { busy = false }
             do {
+                guard account == store.scope else { return }
                 try await store.decide(item, decision)
+                guard account == store.scope else { return }
                 Haptics.success()
                 dismiss()
             } catch {
+                guard account == store.scope else { return }
                 if case MemtwigAPIError.serverError(let status, _, _) = error, status == 409 || status == 404 {
                     preview = nil
                     if status == 409 { await load() }

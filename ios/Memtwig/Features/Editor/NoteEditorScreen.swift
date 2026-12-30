@@ -1,4 +1,20 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+/// Capture a value snapshot. Serialize only if the user actually exports it.
+private struct MarkdownExport: Transferable {
+    let filename: String
+    let document: RichNoteDocument
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: UTType(filenameExtension: "md") ?? .plainText) { item in
+            Data(item.document.toMarkdown().utf8)
+        }
+        .suggestedFileName { $0.filename }
+        ProxyRepresentation(exporting: { $0.document.toMarkdown() })
+    }
+}
+
 
 struct NoteEditorScreen: View {
     @Environment(AppStore.self) private var store
@@ -17,18 +33,23 @@ struct NoteEditorScreen: View {
     @State private var document = RichNoteDocument(title: "", preservedHeaders: [], blocks: [])
     @State private var buffer: NoteBuffer?
     @State private var isLoading = true
-    @State private var confirmReload = false
+    @State private var loadGeneration = 0
     @State private var errorMessage: String?
 
     @State private var showAgentEdits = true
-    @State private var showingCoauthors = false
     @State private var showingLinkPicker = false
     @State private var showDeleteConfirm = false
     @State private var activeBlockID: UUID?
     @State private var linkedNoteToOpen: String?
+    @State private var actionError: String?
+    @State private var showingFind = false
+    @State private var findResult: UUID?
+    @State private var titleID = UUID()
 
     @State private var autosaveTask: Task<Void, Never>?
     @FocusState private var focusedBlock: UUID?
+    @FocusState private var titleFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var coauthors: [Author] {
         var list: [Author] = document.agentsInDocument.map { .agent($0) }
@@ -41,6 +62,7 @@ struct NoteEditorScreen: View {
     }
 
     var body: some View {
+        let coauthors = self.coauthors
         ZStack {
             Color.mtPaper.ignoresSafeArea()
 
@@ -48,25 +70,24 @@ struct NoteEditorScreen: View {
                 ProgressView()
                     .tint(.mtInk2)
             } else if let errorMessage, buffer == nil {
-                ContentUnavailableView {
-                    Label("Couldn't open note", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(errorMessage)
-                } actions: {
-                    Button("Try again") { Task { await load() } }
-                        .buttonStyle(.glassProminent)
-                        .tint(Color.mtCTA)
-                        .foregroundStyle(Color.mtCTAInk)
-                }
+                unavailableNote(errorMessage)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
+                        LazyVStack(alignment: .leading, spacing: 14) {
                             // Borderless Apple Notes–style rounded title
-                            TextField("Title", text: $document.title, axis: .vertical)
+                            TextField("Title", text: $document.title)
+                                .focused($titleFocused)
+                                .submitLabel(.next)
+                                .onSubmit {
+                                    if let first = document.blocks.first { focusedBlock = first.id }
+                                    else { appendBlock(.paragraph) }
+                                }
                                 .font(.system(size: 30, weight: .semibold, design: .rounded))
                                 .foregroundStyle(Color.mtInk)
                                 .onChange(of: document.title) { _, _ in scheduleAutosave() }
+                                .modifier(FindMarker(active: findResult == titleID))
+                                .id(titleID)
 
                             // Calm metadata row + "Agent edits" toggle
                             HStack(spacing: 12) {
@@ -80,18 +101,9 @@ struct NoteEditorScreen: View {
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(Color.mtAmberInk)
                                 }
-                                if buffer?.syncing == true {
-                                    ProgressView().controlSize(.mini)
-                                } else if buffer?.saved == true {
-                                    Label("Saved", systemImage: "checkmark")
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(Color.mtAdd)
-                                        .transition(.opacity)
-                                }
-
                                 Spacer()
 
-                                if !document.agentsInDocument.isEmpty {
+                                if coauthors.count > 1 {
                                     Button {
                                         Haptics.light()
                                         withAnimation(.snappy(duration: 0.2)) {
@@ -115,26 +127,6 @@ struct NoteEditorScreen: View {
                             }
                             .padding(.bottom, 6)
 
-                            if let errorMessage = errorMessage ?? buffer?.message {
-                                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.mtRemove)
-                            }
-
-                            if let buffer, store.drafts[notePath] === buffer {
-                                Label("Local draft", systemImage: "doc")
-                                Button("Retry sync") {
-                                    Task {
-                                        if store.me == nil { await store.reconnect() }
-                                        else { await flushSave() }
-                                    }
-                                }
-                                if buffer.conflict {
-                                    Button("Copy Markdown") { UIPasteboard.general.string = document.toMarkdown() }
-                                    Button("Discard draft and reload", role: .destructive) { confirmReload = true }
-                                }
-                            }
-
                             // Native blocks with lossless inline Markdown
                             ForEach($document.blocks) { $block in
                                 WYSIWYGBlockView(
@@ -151,6 +143,7 @@ struct NoteEditorScreen: View {
                                     onRevert: { revertAgentBlock(id: block.id) },
                                     onOpenLink: { target in openWikilink(target) }
                                 )
+                                .modifier(FindMarker(active: findResult == block.id))
                                 .id(block.id)
                             }
 
@@ -159,21 +152,42 @@ struct NoteEditorScreen: View {
                                 .frame(height: 280)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
-                                    appendBlock(.paragraph)
+                                    if let last = document.blocks.last, last.text.isEmpty, last.kind == .paragraph {
+                                        focusedBlock = last.id
+                                    } else {
+                                        activeBlockID = document.blocks.last?.id
+                                        appendBlock(.paragraph, atEnd: true)
+                                    }
                                 }
                         }
                         .padding(.horizontal, MTSpace.screen)
                         .padding(.top, 12)
                         .padding(.bottom, 60)
                     }
-                    .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: focusedBlock) { _, newID in
-                        guard let id = newID else { return }
-                        Task {
-                            try? await Task.sleep(for: .milliseconds(120))
-                            withAnimation(.snappy(duration: 0.25)) {
-                                proxy.scrollTo(id, anchor: .center)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if showingFind {
+                            NoteFindBar(document: document, titleID: titleID, dismiss: closeFind) { id in
+                                findResult = id
+                                guard let id else { return }
+                                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                                    proxy.scrollTo(id, anchor: .center)
+                                }
                             }
+                        }
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: titleFocused) { _, focused in
+                        if focused { closeFind() }
+                    }
+                    .task(id: focusedBlock) {
+                        guard let id = focusedBlock else { return }
+                        closeFind()
+                        activeBlockID = id
+                        do { try await Task.sleep(for: .milliseconds(120)) }
+                        catch { return }
+                        guard focusedBlock == id else { return }
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                            proxy.scrollTo(id)
                         }
                     }
                 }
@@ -220,35 +234,20 @@ struct NoteEditorScreen: View {
         .animation(.snappy(duration: 0.2), value: isEditing)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Button {
-                    Haptics.light()
-                    showingCoauthors = true
-                } label: {
-                    HStack(spacing: 7) {
-                        AvatarStack(authors: coauthors, size: 22, maxVisible: 3, ringColor: .mtSurface)
-                        if coauthors.count > 1 {
-                            Text(coauthors.prefix(2).map(\.displayName).joined(separator: " + "))
-                                .font(.system(.caption, design: .rounded, weight: .semibold))
-                                .foregroundStyle(Color.mtInk)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                }
-                .buttonStyle(.glass)
-                .popover(isPresented: $showingCoauthors) {
-                    CoauthorsPopover(
-                        notePath: notePath,
-                        detail: detail,
-                        coauthors: coauthors
+                if let buffer {
+                    NoteInfoButton(
+                        buffer: buffer, detail: detail, coauthors: coauthors, localError: errorMessage,
+                        retry: { Task { await flushSave(reconnect: true) } },
+                        copyMarkdown: { NoteClipboard.copy(document.toMarkdown()) },
+                        discard: { discardAndReload(buffer) }
                     )
-                    .presentationCompactAdaptation(.popover)
                 }
             }
 
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if isEditing {
+                if isEditing || titleFocused {
                     Button("Done") {
+                        titleFocused = false
                         focusedBlock = nil
                         Task { await flushSave() }
                     }
@@ -259,6 +258,12 @@ struct NoteEditorScreen: View {
                 }
 
                 Menu {
+                    Button("Find in note", systemImage: "magnifyingglass") {
+                        titleFocused = false
+                        focusedBlock = nil
+                        showingFind = true
+                    }
+                    .keyboardShortcut("f", modifiers: .command)
                     Button {
                         appendBlock(.checklist(checked: false))
                     } label: {
@@ -278,6 +283,21 @@ struct NoteEditorScreen: View {
                         showingConnections = true
                     }
                     Divider()
+                    Menu("Copy & share", systemImage: "square.and.arrow.up") {
+                        CopyNoteLink(path: notePath, title: document.title)
+                        Button("Copy Markdown", systemImage: "doc.on.doc") {
+                            NoteClipboard.copy(document.toMarkdown())
+                        }
+                        let filename = (notePath as NSString).lastPathComponent
+                        ShareLink(
+                            item: MarkdownExport(filename: filename, document: document),
+                            preview: SharePreview(filename)
+                        ) {
+                            Label("Share Markdown", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    Button("Duplicate", systemImage: "plus.square.on.square") { duplicate() }
+                        .disabled(store.me?.isReadOnly == true || linkedNoteToOpen != nil)
                     NoteActions(path: notePath, action: $noteAction)
                     Divider()
                     Button(role: .destructive) {
@@ -291,6 +311,11 @@ struct NoteEditorScreen: View {
                 .disabled(isLoading || buffer == nil)
             }
         }
+        .alert("Notes", isPresented: Binding(
+            get: { actionError != nil }, set: { if !$0 { actionError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(actionError ?? "") }
         .sheet(item: $noteAction) { NoteActionSheet(action: $0) }
         .sheet(isPresented: $showingConnections) {
             RelatedNotesSheet(path: notePath) { linkedNoteToOpen = $0 }
@@ -302,28 +327,23 @@ struct NoteEditorScreen: View {
         }
         .confirmationDialog("Delete this note?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
+                guard store.drafts[notePath] == nil else {
+                    actionError = "Sync or resolve this draft before deleting the note."
+                    return
+                }
                 store.scheduleDeleteNote(path: notePath)
                 dismiss()
             }
             Button("Cancel", role: .cancel) {}
         }
         .task(id: store.vaultChange.id) {
-            if buffer != nil, let moved = store.vaultChange.moved[notePath] {
+            if let moved = store.vaultChange.moved[notePath] {
                 notePath = moved
             }
             await load()
         }
-        .confirmationDialog("Discard local changes?", isPresented: $confirmReload, titleVisibility: .visible) {
-            Button("Discard draft", role: .destructive) {
-                guard let buffer, !buffer.syncing else { return }
-                do {
-                    try store.removeDraft(buffer)
-                    self.buffer = nil
-                    Task { await load() }
-                } catch { errorMessage = error.localizedDescription }
-            }
-        }
         .onDisappear {
+            closeFind()
             autosaveTask?.cancel()
             if let buffer, store.drafts[notePath] === buffer {
                 Task { await store.sync(buffer) }
@@ -347,42 +367,76 @@ struct NoteEditorScreen: View {
 
     // MARK: - Actions
 
+    private func closeFind() {
+        guard showingFind || findResult != nil else { return }
+        showingFind = false
+        findResult = nil
+    }
+
     private func load() async {
+        closeFind()
         let scope = store.scope
+        let path = notePath
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        func current() -> Bool {
+            !Task.isCancelled && generation == loadGeneration && scope == store.scope && path == notePath
+        }
+        autosaveTask?.cancel()
+        activeBlockID = nil
         isLoading = true
         buffer = nil
         detail = nil
         errorMessage = nil
-        defer { if !Task.isCancelled { isLoading = false } }
-        if let local = store.drafts[notePath] {
-            buffer = local
-            document = .parse(markdown: local.draft.content, fallbackTitle: (notePath as NSString).lastPathComponent)
-            return
-        }
+        defer { if current() { isLoading = false } }
+
         do {
-            let loaded = try await store.api.fetchNote(path: notePath)
-            guard scope == store.scope, !Task.isCancelled else { return }
-            detail = loaded
-            buffer = NoteBuffer(NoteDraft(path: notePath, base: loaded.content, content: loaded.content), scope: scope)
-            document = .parse(markdown: loaded.content, fallbackTitle: loaded.displayTitle)
+            var remote: NoteDetail?
+            if store.drafts[path] == nil {
+                do { remote = try await store.api.fetchNote(path: path) }
+                catch { if store.drafts[path] == nil { throw error } }
+            }
+            // A linked editor or a retry can update a draft during fetch/parse.
+            // Revalidate the exact source before installing its editable blocks.
+            while current() {
+                if let local = store.drafts[path] {
+                    let content = local.draft.content
+                    let parsed = await RichNoteDocument.prepare(
+                        markdown: content, fallbackTitle: remote?.displayTitle ?? (path as NSString).lastPathComponent
+                    )
+                    guard current() else { return }
+                    if let latest = store.drafts[path] {
+                        guard latest === local, latest.draft.content == content else { continue }
+                    } else if !local.saved || local.draft.content != content {
+                        remote = try await store.api.fetchNote(path: path)
+                        continue
+                    }
+                    buffer = local
+                    document = parsed
+                    return
+                }
+                guard let remote else { return }
+                let parsed = await RichNoteDocument.prepare(markdown: remote.content, fallbackTitle: remote.displayTitle)
+                guard current() else { return }
+                if store.drafts[path] != nil { continue }
+                detail = remote
+                buffer = NoteBuffer(NoteDraft(path: path, base: remote.content, content: remote.content), scope: scope)
+                document = parsed
+                return
+            }
         } catch {
-            guard scope == store.scope, !Task.isCancelled else { return }
+            guard current() else { return }
             errorMessage = error.localizedDescription
         }
     }
 
     private func scheduleAutosave() {
+        closeFind()
         guard let buffer else { return }
         let content = document.toMarkdown()
         guard content != buffer.draft.content else { return }
         autosaveTask?.cancel()
-        do {
-            try store.stage(buffer, content: content)
-            errorMessage = nil
-        } catch {
-            errorMessage = "Local save failed. " + error.localizedDescription
-            return
-        }
+        guard stageChanges(buffer, content: content) else { return }
         autosaveTask = Task {
             try? await Task.sleep(for: .milliseconds(800))
             guard !Task.isCancelled else { return }
@@ -390,16 +444,40 @@ struct NoteEditorScreen: View {
         }
     }
 
-    private func flushSave() async {
-        guard let buffer else { return }
-        errorMessage = nil
-        await store.sync(buffer)
+    private func discardAndReload(_ draft: NoteBuffer) {
+        guard buffer === draft, store.drafts[notePath] === draft, draft.conflict, !draft.syncing else { return }
+        do {
+            try store.removeDraft(draft)
+            buffer = nil
+            Task { await load() }
+        } catch { actionError = error.localizedDescription }
     }
 
-    private func appendBlock(_ kind: NoteBlock.Kind) {
+    private func stageChanges(_ buffer: NoteBuffer, content: String) -> Bool {
+        do {
+            try store.stage(buffer, content: content)
+            errorMessage = nil
+            return true
+        } catch {
+            // Once staged, the buffer owns its disk error and clears it on a
+            // successful background retry. Keep pre-staging errors separately.
+            errorMessage = store.drafts[notePath] === buffer && buffer.message != nil
+                ? nil : "Local save failed. " + error.localizedDescription
+            return false
+        }
+    }
+
+    private func flushSave(reconnect: Bool = false) async {
+        guard let buffer else { return }
+        if errorMessage != nil, !stageChanges(buffer, content: document.toMarkdown()) { return }
+        if reconnect && store.me == nil { await store.reconnect() }
+        else { await store.sync(buffer) }
+    }
+
+    private func appendBlock(_ kind: NoteBlock.Kind, atEnd: Bool = false) {
         Haptics.light()
         let newBlock = NoteBlock(kind: kind, text: "")
-        if let activeID = activeBlockID ?? focusedBlock,
+        if !atEnd, let activeID = focusedBlock ?? activeBlockID,
            let idx = document.blocks.firstIndex(where: { $0.id == activeID })
         {
             document.blocks.insert(newBlock, at: idx + 1)
@@ -412,7 +490,7 @@ struct NoteEditorScreen: View {
     }
 
     private func cycleActiveBlockStyle() {
-        guard let id = activeBlockID ?? focusedBlock,
+        guard let id = focusedBlock ?? activeBlockID,
               let idx = document.blocks.firstIndex(where: { $0.id == id })
         else { return }
         Haptics.light()
@@ -429,6 +507,11 @@ struct NoteEditorScreen: View {
     /// Instant Apple Notes–style transformations: typing `# `, `- `, `[] `, `> ` converts immediately and strips the symbols.
     private func applyInstantShortcuts(for id: UUID) {
         guard let idx = document.blocks.firstIndex(where: { $0.id == id }) else { return }
+        if focusedBlock == id, let next = document.continueList(at: idx) {
+            activeBlockID = next
+            focusedBlock = next
+            return
+        }
         guard case .paragraph = document.blocks[idx].kind else { return }
         let t = document.blocks[idx].text
         guard ["## ", "# ", "- [ ] ", "[] ", "- ", "> "].contains(t) else { return }
@@ -482,9 +565,59 @@ struct NoteEditorScreen: View {
         )
     }
 
+    private func unavailableNote(_ message: String) -> some View {
+        ScrollView {
+            ContentUnavailableView {
+                Label("Couldn’t open note", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Try again") { Task { await load() } }
+                    .buttonStyle(.glassProminent)
+                    .tint(Color.mtCTA)
+                    .foregroundStyle(Color.mtCTAInk)
+            }
+            if let summary = store.notes.first(where: { $0.path == notePath }),
+               !summary.excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Local preview · Read only", systemImage: "eye")
+                        .font(.caption.weight(.medium)).foregroundStyle(Color.mtInk2)
+                    Text(summary.displayTitle).font(.headline)
+                    Text(summary.cleanPreview).textSelection(.enabled)
+                }
+                .foregroundStyle(Color.mtInk)
+                .padding(MTSpace.cardPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.mtSurface, in: RoundedRectangle(cornerRadius: MTRadius.card))
+                .padding(.horizontal, MTSpace.screen)
+            }
+        }
+    }
+
+    private func duplicate() {
+        guard let buffer, buffer.scope == store.scope, buffer.draft.path == notePath,
+              store.me?.isReadOnly != true, linkedNoteToOpen == nil else { return }
+        let folder = (notePath as NSString).deletingLastPathComponent
+        let stem = ((notePath as NSString).lastPathComponent as NSString).deletingPathExtension
+        let reserved = Set(store.notes.map(\.path)).union(store.drafts.keys).union(store.deleting).union([notePath])
+        let target = MemtwigAPI.uniquePath(title: "copy-" + stem, folder: folder, existingPaths: reserved)
+        guard (target as NSString).deletingLastPathComponent == folder, !reserved.contains(target) else {
+            actionError = "Couldn’t create a copy in this folder."
+            return
+        }
+        do {
+            try store.createNote(path: target, content: document.markdownForCopy())
+            Haptics.success()
+            linkedNoteToOpen = target
+        } catch { actionError = error.localizedDescription }
+    }
+
     private func insertNoteLink(_ note: NoteSummary) {
-        let ref = "[[\(note.path)|\(note.displayTitle)]]"
-        if let id = activeBlockID ?? focusedBlock,
+        guard let ref = RichNoteDocument.wikilink(path: note.path, title: note.displayTitle) else {
+            actionError = "The file name contains a character that can’t be used in a wikilink."
+            return
+        }
+        if let id = focusedBlock ?? activeBlockID,
            let idx = document.blocks.firstIndex(where: { $0.id == id })
         {
             document.blocks[idx].text += " " + ref
@@ -496,14 +629,121 @@ struct NoteEditorScreen: View {
     }
 
     private func openWikilink(_ target: String) {
-        let low = target.lowercased()
-        if let match = store.notes.first(where: {
-            $0.path.lowercased() == low
-                || $0.path.lowercased() == "\(low).md"
-                || $0.displayTitle.lowercased() == low
-        }) {
-            linkedNoteToOpen = match.path
+        let paths = Set(store.notes.map(\.path)).union(store.drafts.keys)
+        let candidates = [target, target + ".md"]
+        if let exact = candidates.first(where: paths.contains) {
+            linkedNoteToOpen = exact
+            return
         }
+        let matches = paths.filter { path in candidates.contains { $0.caseInsensitiveCompare(path) == .orderedSame } }
+        let titles = matches.isEmpty ? store.notes.filter { $0.displayTitle.caseInsensitiveCompare(target) == .orderedSame }.map(\.path) : []
+        let resolved = matches.isEmpty ? titles : Array(matches)
+        if resolved.count == 1 { linkedNoteToOpen = resolved.first }
+        else if resolved.isEmpty { actionError = "No note matches “\(target)”." }
+        else { actionError = "Several notes match “\(target)”. Use the full path in the link." }
+    }
+}
+
+// MARK: - In-note search
+
+private struct FindMarker: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if active {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.mtAmberInk, lineWidth: 2)
+                    .padding(-5)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+private struct NoteFindBar: View {
+    let document: RichNoteDocument
+    let titleID: UUID
+    let dismiss: () -> Void
+    let select: (UUID?) -> Void
+
+    @State private var query = ""
+    @State private var hits: [UUID] = []
+    @State private var index = 0
+    @State private var searching = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 0) {
+            TextField("Find in note", text: $query)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.next)
+                .focused($focused)
+                .onSubmit { move(1) }
+                .padding(.leading, 14)
+                .frame(minWidth: 65)
+            if searching {
+                ProgressView().controlSize(.small)
+            } else if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(hits.isEmpty ? "0" : "\(index + 1)/\(hits.count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Color.mtInk2)
+                    .lineLimit(1)
+                    .accessibilityLabel(hits.isEmpty ? "No matching blocks" : "Block \(index + 1) of \(hits.count)")
+            }
+            Button { move(-1) } label: { icon("chevron.up") }
+                .disabled(hits.isEmpty)
+                .accessibilityLabel("Previous matching block")
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+            Button { move(1) } label: { icon("chevron.down") }
+                .disabled(hits.isEmpty)
+                .accessibilityLabel("Next matching block")
+                .keyboardShortcut("g", modifiers: .command)
+            Button(action: dismiss) { icon("xmark") }
+                .accessibilityLabel("Close find")
+                .keyboardShortcut(.cancelAction)
+        }
+        .buttonStyle(.borderless)
+        .tint(Color.mtInk)
+        .glassEffect(.regular, in: Capsule())
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .onAppear { focused = true }
+        .onChange(of: query) { _, newValue in
+            index = 0
+            hits = []
+            searching = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            select(nil)
+        }
+        .task(id: query) {
+            let term = query
+            guard !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(130))
+                let matches = try await document.matchingBlocks(for: term, titleID: titleID)
+                guard !Task.isCancelled, term == query else { return }
+                index = 0
+                hits = matches
+                searching = false
+                select(matches.first)
+            } catch { /* The query changed or the bar closed. */ }
+        }
+    }
+
+    private func icon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.body.weight(.medium))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private func move(_ step: Int) {
+        guard !hits.isEmpty else { return }
+        index = (index + step + hits.count) % hits.count
+        select(hits[index])
+        Haptics.light()
     }
 }
 
@@ -570,10 +810,11 @@ private struct WYSIWYGBlockView: View {
 
             blockContent
 
-            if !block.links.isEmpty {
+            let links = block.links
+            if !links.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(block.links) { link in
+                        ForEach(links) { link in
                             Button {
                                 Haptics.light()
                                 onOpenLink(link.target)
@@ -638,8 +879,13 @@ private struct WYSIWYGBlockView: View {
                     Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 21))
                         .foregroundStyle(checked ? Color.mtCTA : Color.mtInk3)
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
+                        .padding(-9)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(checked ? "Mark incomplete" : "Mark complete")
                 .padding(.top, 1)
 
                 TextField("To-do", text: $block.text, axis: .vertical)
@@ -708,6 +954,146 @@ private struct WYSIWYGBlockView: View {
     }
 }
 
+// MARK: - Note status
+
+private enum NoteSaveStatus: String, CaseIterable {
+    case saved = "Saved"
+    case draft = "Local draft"
+    case syncing = "Syncing"
+    case conflict = "Conflict"
+    case failed = "Save issue"
+
+    @MainActor
+    init(buffer: NoteBuffer, pending: Bool, localError: String?) {
+        if localError != nil { self = .failed }
+        else if buffer.syncing { self = .syncing }
+        else if buffer.conflict { self = .conflict }
+        else if buffer.message != nil { self = .failed }
+        else { self = pending ? .draft : .saved }
+    }
+
+    var symbol: String {
+        switch self {
+        case .saved: "checkmark.circle"
+        case .draft: "doc.badge.clock"
+        case .syncing: "arrow.triangle.2.circlepath"
+        case .conflict, .failed: "exclamationmark.triangle.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .saved: .mtAdd
+        case .draft, .syncing: .mtInk2
+        case .conflict, .failed: .mtRemove
+        }
+    }
+}
+
+/// Keep observation of draft and network changes out of the editor's scrolling stack.
+private struct NoteInfoButton: View {
+    @Environment(AppStore.self) private var store
+    let buffer: NoteBuffer
+    let detail: NoteDetail?
+    let coauthors: [Author]
+    let localError: String?
+    let retry: () -> Void
+    let copyMarkdown: () -> Void
+    let discard: () -> Void
+
+    @State private var showingInfo = false
+    @State private var confirmReload = false
+
+    var body: some View {
+        let path = buffer.draft.path
+        let pending = store.drafts[path] === buffer
+        let status = NoteSaveStatus(buffer: buffer, pending: pending, localError: localError)
+        Button {
+            Haptics.light()
+            showingInfo = true
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    avatars
+                    statusIcon(status)
+                    // Reserve the widest label at the user's font size. Switching
+                    // states changes only the overlay, never the toolbar width.
+                    ZStack {
+                        ForEach(NoteSaveStatus.allCases, id: \.self) { state in
+                            Text(state.rawValue)
+                        }
+                    }
+                    .hidden()
+                    .overlay(alignment: .leading) {
+                        Text(status.rawValue).foregroundStyle(Color.mtInk)
+                    }
+                    .font(.system(.caption, design: .rounded, weight: .semibold))
+                    .lineLimit(1)
+                }
+                .fixedSize()
+                HStack(spacing: 6) { avatars; statusIcon(status) }.fixedSize()
+                statusIcon(status)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 32)
+        }
+        .buttonStyle(.glass)
+        .accessibilityLabel("Note status and co-authors")
+        .accessibilityValue(Text(status.rawValue))
+        .popover(isPresented: $showingInfo) {
+            ViewThatFits(in: .vertical) {
+                info(status, pending: pending).fixedSize(horizontal: false, vertical: true)
+                ScrollView { info(status, pending: pending) }
+            }
+            .frame(idealWidth: 284)
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private var avatars: some View {
+        AvatarStack(authors: coauthors, size: 22, maxVisible: 3, ringColor: .mtSurface)
+    }
+
+    private func statusIcon(_ status: NoteSaveStatus) -> some View {
+        Image(systemName: status.symbol)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(status.tint)
+            .frame(width: 18, height: 22)
+    }
+
+    private func info(_ status: NoteSaveStatus, pending: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(status.rawValue, systemImage: status.symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(status.tint)
+            if let message = localError ?? buffer.message {
+                Text(message).font(.footnote).foregroundStyle(Color.mtRemove)
+            }
+            if pending || localError != nil {
+                Button("Retry sync", systemImage: "arrow.clockwise", action: retry)
+                    .disabled(buffer.syncing)
+            }
+            if buffer.conflict || localError != nil {
+                Button("Copy Markdown", systemImage: "doc.on.doc", action: copyMarkdown)
+            }
+            if pending && buffer.conflict {
+                Button("Discard draft and reload", role: .destructive) { confirmReload = true }
+                    .disabled(buffer.syncing)
+                    .confirmationDialog("Discard local changes?", isPresented: $confirmReload, titleVisibility: .visible) {
+                        Button("Discard draft", role: .destructive) {
+                            showingInfo = false
+                            discard()
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    }
+            }
+            Divider()
+            CoauthorsPopover(notePath: buffer.draft.path, detail: detail, coauthors: coauthors)
+        }
+        .padding(18)
+    }
+}
+
 // MARK: - Co-authors Popover & Note Link Picker
 
 private struct CoauthorsPopover: View {
@@ -749,8 +1135,6 @@ private struct CoauthorsPopover: View {
                 }
             }
         }
-        .padding(18)
-        .frame(minWidth: 250)
     }
 }
 

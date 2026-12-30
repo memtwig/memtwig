@@ -9,6 +9,90 @@ enum NotesFilter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+// Memoize one source snapshot plus the last visible projection. Swift arrays and sets
+// share storage until mutated, so opening sheets or moving focus is a cheap cache hit.
+private final class VaultListIndex {
+    struct Projection {
+        var pinned: [NoteSummary] = []
+        var groups: [NoteDayGroup: [NoteSummary]] = [:]
+        var isEmpty: Bool { pinned.isEmpty && groups.isEmpty }
+    }
+
+    private struct Entry {
+        let note: NoteSummary
+        let day: NoteDayGroup
+        let agent: Author.Agent?
+    }
+
+    private var source: [NoteSummary] = []
+    private var sorted: [Entry] = []
+    private var day: Date?
+    private var calendar: Calendar?
+    private var filter: NotesFilter?
+    private var folder: String?
+    private var pinned: Set<String> = []
+    private var projection = Projection()
+    private(set) var paths: Set<String> = []
+    private(set) var today: (agents: [Author], count: Int)?
+
+    func visible(_ notes: [NoteSummary], filter: NotesFilter, folder: String?, pinned: Set<String>) -> Projection {
+        let current = Calendar.current
+        let start = current.startOfDay(for: Date())
+        if source != notes || day != start || calendar != current {
+            day = start
+            calendar = current
+            source = notes
+            rebuild()
+            self.filter = nil
+        }
+        if filter == self.filter && folder == self.folder && pinned == self.pinned { return projection }
+        self.filter = filter
+        self.folder = folder
+        self.pinned = pinned
+        var next = Projection()
+        for entry in sorted {
+            let note = entry.note
+            if let folder {
+                if folder == "__root__" {
+                    if !note.folder.isEmpty { continue }
+                } else if note.folder != folder && !note.folder.hasPrefix(folder + "/") { continue }
+            }
+            switch filter {
+            case .mine where entry.agent != nil, .agents where entry.agent == nil, .private where note.inAIContext:
+                continue
+            default: break
+            }
+            if pinned.contains(note.path) { next.pinned.append(note) }
+            else { next.groups[entry.day, default: []].append(note) }
+        }
+        projection = next
+        return next
+    }
+
+    private func rebuild() {
+        var dates: [Substring: NoteDayGroup] = [:]
+        var agents: [Author.Agent] = []
+        var count = 0
+        paths = Set(source.map(\.path))
+        sorted = source.map { note in
+            let key = note.updated.prefix(10)
+            let day = dates[key] ?? note.dayGroup
+            dates[key] = day
+            let agent = AuthorInference.primaryAgent(in: note.excerpt) ?? AuthorInference.primaryAgent(in: note.path)
+            if day == .today, let agent {
+                if !agents.contains(agent) { agents.append(agent) }
+                count += 1
+            }
+            return Entry(note: note, day: day, agent: agent)
+        }
+        sorted.sort {
+            if $0.note.updated != $1.note.updated { return $0.note.updated > $1.note.updated }
+            return $0.note.path < $1.note.path
+        }
+        today = count == 0 ? nil : (agents.map { .agent($0) }, count)
+    }
+}
+
 struct NotesHomeView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
@@ -16,9 +100,9 @@ struct NotesHomeView: View {
     @Binding var showingProfile: Bool
     @Binding var pendingOpenPath: String?
     let meetingRecorder: MeetingRecorder
-    let onNewNote: () -> Void
-    let onVoiceNote: () -> Void
-    let onStartMeeting: () -> Void
+    let onNewNote: (String) -> Void
+    let onVoiceNote: (Bool) -> Void
+    let onStartMeeting: (Bool) -> Void
 
     @State private var selectedFilter: NotesFilter = .all
     @State private var selectedFolder: String? = nil
@@ -28,7 +112,11 @@ struct NotesHomeView: View {
     @State private var showingFolders = false
     @State private var navigationPath = NavigationPath()
     @State private var micMenuExpanded = false
-    @State private var micRipple = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var location: CaptureLocation {
+        CaptureLocation(selection: selectedFolder, privateFilter: selectedFilter == .private)
+    }
 
     private let captureDiameter: CGFloat = 56
 
@@ -42,6 +130,16 @@ struct NotesHomeView: View {
             .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.10), radius: 14, y: 5)
     }
 
+    private func toggleCaptureMenu() {
+        Haptics.light()
+        withAnimation(reduceMotion ? nil : .snappy) { micMenuExpanded.toggle() }
+    }
+
+    private func activateMicrophone() {
+        if micMenuExpanded { toggleCaptureMenu() }
+        else { Haptics.medium(); onVoiceNote(location.isPrivate) }
+    }
+
     private var floatingCaptureButtons: some View {
         GlassEffectContainer(spacing: 12) {
             VStack(alignment: .trailing, spacing: 12) {
@@ -52,7 +150,7 @@ struct NotesHomeView: View {
                             withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
                                 micMenuExpanded = false
                             }
-                            onStartMeeting()
+                            onStartMeeting(location.isPrivate)
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "waveform")
@@ -74,7 +172,7 @@ struct NotesHomeView: View {
                             withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
                                 micMenuExpanded = false
                             }
-                            onVoiceNote()
+                            onVoiceNote(location.isPrivate)
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "mic.fill")
@@ -92,43 +190,20 @@ struct NotesHomeView: View {
                         .transition(.scale(scale: 0.7, anchor: .trailing).combined(with: .opacity))
                     }
 
-                    ZStack {
-                        if micRipple {
-                            Circle()
-                                .stroke(Color.mtAmberInk.opacity(0.65), lineWidth: 2.5)
-                                .frame(width: captureDiameter, height: captureDiameter)
-                                .scaleEffect(micRipple ? 1.65 : 1.0)
-                                .opacity(micRipple ? 0 : 0.9)
-                        }
-
-                        captureIcon(micMenuExpanded ? "xmark" : "mic.fill", size: micMenuExpanded ? 18 : 22)
-                    }
-                    .scaleEffect(micRipple ? 0.90 : 1.0)
-                    .contentShape(Circle())
-                    .onTapGesture {
-                        if micMenuExpanded {
-                            Haptics.light()
-                            withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
-                                micMenuExpanded = false
-                            }
-                        } else {
-                            Haptics.medium()
-                            withAnimation(.easeOut(duration: 0.32)) {
-                                micRipple = true
-                            }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-                                onVoiceNote()
-                                micRipple = false
-                            }
-                        }
-                    }
-                    .onLongPressGesture(minimumDuration: 0.24) {
-                        Haptics.medium()
-                        withAnimation(.spring(response: 0.36, dampingFraction: 0.76)) {
-                            micMenuExpanded.toggle()
-                        }
-                    }
-                    .accessibilityLabel("Voice note")
+                    captureIcon(micMenuExpanded ? "xmark" : "mic.fill", size: micMenuExpanded ? 18 : 22)
+                        .contentShape(Circle())
+                        .gesture(LongPressGesture(minimumDuration: 0.3)
+                            .exclusively(before: TapGesture())
+                            .onEnded { value in
+                                switch value {
+                                case .first: toggleCaptureMenu()
+                                case .second: activateMicrophone()
+                                }
+                            })
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel(micMenuExpanded ? "Close recording menu" : "Voice note")
+                        .accessibilityAction { activateMicrophone() }
+                        .accessibilityAction(named: "Recording options") { toggleCaptureMenu() }
                 }
 
                 Button {
@@ -138,78 +213,40 @@ struct NotesHomeView: View {
                             micMenuExpanded = false
                         }
                     }
-                    onNewNote()
+                    onNewNote(location.folder)
                 } label: {
                     captureIcon("plus", size: 22)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("New note")
+                .accessibilityLabel("New note in \(CaptureLocation.label(location.folder))")
+                .keyboardShortcut("n", modifiers: .command)
             }
         }
         .padding(.trailing, 20)
         .padding(.bottom, 16)
     }
 
-    private var availableFolders: [String] {
-        let fromNotes = Set(store.notes.map(\.folder).filter { !$0.isEmpty })
-        return fromNotes.union(store.folders.filter { !$0.isEmpty }).sorted()
-    }
-
-    private var filteredNotes: [NoteSummary] {
-        store.notes.filter { note in
-            if let folder = selectedFolder {
-                if folder == "__root__" {
-                    if !note.folder.isEmpty { return false }
-                } else if note.folder != folder && !note.folder.hasPrefix(folder + "/") {
-                    return false
-                }
-            }
-            switch selectedFilter {
-            case .all:
-                return true
-            case .mine:
-                return !note.hasAgentAuthor
-            case .agents:
-                return note.hasAgentAuthor
-            case .private:
-                return !note.inAIContext
-            }
-        }
-        .sorted { lhs, rhs in
-            if lhs.updated != rhs.updated { return lhs.updated > rhs.updated }
-            return lhs.path < rhs.path
-        }
-    }
-
-    private var pinnedNotes: [NoteSummary] {
-        filteredNotes.filter { store.pinnedPaths.contains($0.path) }
-    }
-
-    private var unpinnedGroups: [(NoteDayGroup, [NoteSummary])] {
-        let unpinned = filteredNotes.filter { !store.pinnedPaths.contains($0.path) }
-        return NoteDayGroup.allCases.compactMap { group in
-            let items = unpinned.filter { $0.dayGroup == group }
-            return items.isEmpty ? nil : (group, items)
-        }
-    }
-
-    /// Agents that touched notes updated today — powers the calm multiplayer presence strip.
-    private var todayAgentActivity: (agents: [Author], count: Int)? {
-        let todayNotes = store.notes.filter { $0.dayGroup == .today && $0.hasAgentAuthor }
-        guard !todayNotes.isEmpty else { return nil }
-        var seen: [Author.Agent] = []
-        for n in todayNotes {
-            if let a = AuthorInference.primaryAgent(in: n.excerpt) ?? AuthorInference.primaryAgent(in: n.path),
-               !seen.contains(a)
-            {
-                seen.append(a)
-            }
-        }
-        guard !seen.isEmpty else { return nil }
-        return (seen.map { .agent($0) }, todayNotes.count)
-    }
+    @State private var index = VaultListIndex()
+    @State private var calendarRevision = 0
 
     var body: some View {
+        let _ = calendarRevision
+        let visible = index.visible(store.notes, filter: selectedFilter, folder: selectedFolder, pinned: store.pinnedPaths)
+        let listed = index.paths
+        let localPaths = store.drafts.keys.filter { path in
+            guard !listed.contains(path) else { return false }
+            let folder = (path as NSString).deletingLastPathComponent
+            if let selectedFolder {
+                if selectedFolder == "__root__" {
+                    guard folder.isEmpty else { return false }
+                } else if folder != selectedFolder && !folder.hasPrefix(selectedFolder + "/") { return false }
+            }
+            switch selectedFilter {
+            case .all, .mine: return true
+            case .agents: return false
+            case .private: return folder == "private" || folder.hasPrefix("private/")
+            }
+        }.sorted()
         NavigationStack(path: $navigationPath) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: MTSpace.group) {
@@ -236,31 +273,28 @@ struct NotesHomeView: View {
                         .padding(.horizontal, MTSpace.screen)
                     }
                     // Active background meeting return banner
-                    if meetingRecorder.isActiveInBackground {
+                    if meetingRecorder.isActiveInBackground || meetingRecorder.phase == .review {
                         Button {
                             Haptics.light()
-                            onStartMeeting()
+                            onStartMeeting(location.isPrivate)
                         } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: meetingRecorder.phase == .paused ? "pause.circle.fill" : "waveform")
+                                Image(systemName: meetingRecorder.phase == .review ? "doc.text" : meetingRecorder.phase == .paused ? "pause.circle.fill" : "waveform")
                                     .font(.system(size: 16, weight: .bold))
                                     .foregroundStyle(Color.mtCTAInk)
                                     .frame(width: 30, height: 30)
                                     .background(Color.mtCTA, in: Circle())
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(meetingRecorder.title)
+                                    Text(meetingRecorder.isPrivate ? "Private meeting" : meetingRecorder.title)
                                         .font(.system(.subheadline, design: .rounded, weight: .semibold))
                                         .foregroundStyle(Color.mtInk)
                                         .lineLimit(1)
-                                    Text(meetingRecorder.phase == .paused ? "Meeting paused · tap to resume" : "Recording in background")
+                                    Text(meetingRecorder.phase == .review ? "Review and save meeting" : meetingRecorder.phase == .paused ? "Meeting paused" : "Recording in background")
                                         .font(.caption)
                                         .foregroundStyle(Color.mtInk2)
                                 }
                                 Spacer()
-                                Text(meetingRecorder.formattedDuration)
-                                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Color.mtAmberInk)
+                                MeetingElapsedLabel(recorder: meetingRecorder)
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 12)
@@ -276,7 +310,7 @@ struct NotesHomeView: View {
                     }
 
                     // Calm multiplayer presence strip (only shown when agents wrote today)
-                    if let activity = todayAgentActivity, selectedFolder == nil {
+                    if selectedFolder == nil, selectedFilter == .all, let activity = index.today {
                         Button {
                             Haptics.light()
                             withAnimation(.snappy) { selectedFilter = .agents }
@@ -327,9 +361,14 @@ struct NotesHomeView: View {
                     if let message = store.recoveryError {
                         Text(message).foregroundStyle(Color.mtRemove)
                     }
-                    ForEach(store.drafts.keys.sorted(), id: \.self) { path in
+                    ForEach(localPaths, id: \.self) { path in
                         NavigationLink(value: path) {
                             Label("Local draft · " + path, systemImage: "doc.badge.clock")
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(2)
+                                .foregroundStyle(Color.mtInk)
+                                .padding(.horizontal, MTSpace.screen)
+                                .frame(minHeight: 44)
                         }
                     }
                     if store.isLoadingNotes && store.notes.isEmpty {
@@ -348,7 +387,7 @@ struct NotesHomeView: View {
                                 .foregroundStyle(Color.mtCTAInk)
                         }
                         .padding(.top, 36)
-                    } else if filteredNotes.isEmpty {
+                    } else if visible.isEmpty && localPaths.isEmpty {
                         ContentUnavailableView {
                             Label(emptyTitle, systemImage: selectedFilter == .private ? "lock" : "doc.text")
                         } description: {
@@ -356,16 +395,16 @@ struct NotesHomeView: View {
                         }
                         .padding(.top, 36)
                     } else {
-                        if !pinnedNotes.isEmpty {
-                            noteSection(title: "Pinned", items: pinnedNotes)
+                        if !visible.pinned.isEmpty {
+                            noteSection(title: "Pinned", items: visible.pinned)
                         }
-                        ForEach(unpinnedGroups, id: \.0.id) { group, items in
-                            noteSection(title: group.title, items: items)
+                        ForEach(NoteDayGroup.allCases) { group in
+                            if let items = visible.groups[group] { noteSection(title: group.title, items: items) }
                         }
                     }
                 }
                 .padding(.top, 8)
-                .padding(.bottom, 100)
+                .padding(.bottom, 152)
             }
             .background(Color.mtCanvas.ignoresSafeArea())
             .overlay(alignment: .bottomTrailing) {
@@ -410,13 +449,12 @@ struct NotesHomeView: View {
             .sheet(isPresented: $showingProposals) { ProposalsSheet() }
             .sheet(isPresented: $showingHistory) { ActivityHistorySheet() }
             .sheet(isPresented: $showingFolders) {
-                FoldersSheet(
-                    notes: store.notes,
-                    folders: availableFolders,
-                    selectedFolder: $selectedFolder
-                )
+                FoldersSheet(selectedFolder: $selectedFolder)
             }
-            .onChange(of: pendingOpenPath) { _, newPath in
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                calendarRevision &+= 1
+            }
+            .onChange(of: pendingOpenPath, initial: true) { _, newPath in
                 if let path = newPath {
                     pendingOpenPath = nil
                     navigationPath.append(path)
@@ -427,7 +465,7 @@ struct NotesHomeView: View {
 
     @ViewBuilder
     private func noteSection(title: String, items: [NoteSummary]) -> some View {
-        VStack(alignment: .leading, spacing: MTSpace.cardGap) {
+        LazyVStack(alignment: .leading, spacing: MTSpace.cardGap) {
             Text(title)
                 .font(.system(.subheadline, design: .rounded, weight: .semibold))
                 .foregroundStyle(Color.mtInk2)
@@ -442,20 +480,33 @@ struct NotesHomeView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .accessibilityAction(named: store.pinnedPaths.contains(note.path) ? "Unpin" : "Pin") {
+                    store.togglePin(path: note.path)
+                }
                 .contextMenu {
                     Button {
-                        store.togglePin(path: note.path)
+                        withAnimation(reduceMotion ? nil : .snappy) { store.togglePin(path: note.path) }
                     } label: {
                         Label(
                             store.pinnedPaths.contains(note.path) ? "Unpin" : "Pin",
                             systemImage: store.pinnedPaths.contains(note.path) ? "pin.slash" : "pin"
                         )
                     }
+                    CopyNoteLink(path: note.path, title: note.displayTitle)
                     NoteActions(path: note.path, action: $noteAction)
                     Button(role: .destructive) {
                         store.scheduleDeleteNote(path: note.path)
                     } label: {
                         Label("Delete", systemImage: "trash")
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if store.drafts[note.path] != nil {
+                        Image(systemName: "doc.badge.clock")
+                            .font(.caption).foregroundStyle(Color.mtAmberInk)
+                            .padding(6).background(Color.mtSurface, in: Circle())
+                            .padding(4).accessibilityLabel("Local draft")
+                            .allowsHitTesting(false)
                     }
                 }
                 .padding(.horizontal, MTSpace.cardInset)
@@ -490,6 +541,18 @@ struct NotesHomeView: View {
     }
 }
 
+// Keep timer updates out of the parent’s note filtering and sorting.
+private struct MeetingElapsedLabel: View {
+    let recorder: MeetingRecorder
+
+    var body: some View {
+        Text(recorder.formattedDuration)
+            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(Color.mtAmberInk)
+    }
+}
+
 private struct MultiplayerNoteCard: View {
     let note: NoteSummary
     let userName: String
@@ -497,6 +560,7 @@ private struct MultiplayerNoteCard: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let preview = note.cleanPreview
         let authors = note.inferredAuthors(userName: userName)
         let primary = authors.first ?? .me(name: userName)
 
@@ -522,8 +586,8 @@ private struct MultiplayerNoteCard: View {
                 Spacer(minLength: 4)
             }
 
-            if !note.cleanPreview.isEmpty {
-                Text(note.cleanPreview)
+            if !preview.isEmpty {
+                Text(preview)
                     .font(.subheadline)
                     .foregroundStyle(Color.mtInk2)
                     .lineLimit(1)
@@ -563,65 +627,89 @@ private struct FolderTreeNode: Identifiable {
     }
 
     static func build(from folders: [String], notes: [NoteSummary]) -> [FolderTreeNode] {
-        var allPaths = Set(folders.filter { !$0.isEmpty })
-        for n in notes where !n.folder.isEmpty {
-            allPaths.insert(n.folder)
-            var parts = n.folder.split(separator: "/").map(String.init)
-            while parts.count > 1 {
-                parts.removeLast()
-                allPaths.insert(parts.joined(separator: "/"))
+        var children: [String: Set<String>] = [:]
+        var counts: [String: Int] = [:]
+        func register(_ path: String, increment: Int) {
+            var parent = ""
+            for part in path.split(separator: "/") {
+                let key = parent.isEmpty ? String(part) : parent + "/" + String(part)
+                children[parent, default: []].insert(key)
+                counts[key, default: 0] += increment
+                parent = key
             }
         }
+        for folder in folders { register(folder, increment: 0) }
+        for note in notes { register(note.folder, increment: 1) }
 
-        func countFor(_ prefix: String) -> Int {
-            notes.filter { $0.folder == prefix || $0.folder.hasPrefix(prefix + "/") }.count
-        }
-
-        func childrenOf(_ parent: String?) -> [FolderTreeNode] {
-            let direct = allPaths.filter { path in
-                if let parent {
-                    guard path.hasPrefix(parent + "/") else { return false }
-                    let rest = String(path.dropFirst(parent.count + 1))
-                    return !rest.contains("/")
-                } else {
-                    return !path.contains("/")
-                }
-            }.sorted()
-
-            return direct.map { path in
-                let name = path.split(separator: "/").last.map(String.init) ?? path
-                return FolderTreeNode(
+        func nodes(in parent: String) -> [FolderTreeNode] {
+            (children[parent] ?? []).sorted().map { path in
+                FolderTreeNode(
                     id: path,
-                    name: name,
-                    count: countFor(path),
-                    children: childrenOf(path)
+                    name: (path as NSString).lastPathComponent,
+                    count: counts[path, default: 0],
+                    children: nodes(in: path)
                 )
             }
         }
-
-        return childrenOf(nil)
+        return nodes(in: "")
     }
 }
 
 private struct FoldersSheet: View {
     @Environment(AppStore.self) private var store
     @State private var action: NoteAction?
-    let notes: [NoteSummary]
-    let folders: [String]
     @Binding var selectedFolder: String?
     @Environment(\.dismiss) private var dismiss
 
-    private var tree: [FolderTreeNode] {
-        FolderTreeNode.build(from: folders, notes: notes)
+    var body: some View {
+        NavigationStack {
+            // Search text lives below the tree builder. Typing filters folders
+            // without re-counting every note or rebuilding the hierarchy.
+            FolderDirectory(tree: FolderTreeNode.build(from: store.folders, notes: store.notes),
+                            count: store.notes.count,
+                            rootCount: store.notes.lazy.filter { $0.folder.isEmpty }.count,
+                            selectedFolder: $selectedFolder)
+            .sheet(item: $action) { NoteActionSheet(action: $0) }
+            .navigationTitle("Folders")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("New Folder", systemImage: "folder.badge.plus") {
+                        let parent = selectedFolder == "__root__" ? "" : (selectedFolder ?? "")
+                        action = NoteAction(kind: .folder, path: parent)
+                    }
+                    .disabled(store.me?.isReadOnly == true)
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
+}
 
-    private var rootCount: Int {
-        notes.filter { $0.folder.isEmpty }.count
+private struct FolderDirectory: View {
+    let tree: [FolderTreeNode]
+    let count: Int
+    let rootCount: Int
+    @Binding var selectedFolder: String?
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private func matches(in nodes: [FolderTreeNode], term: String) -> [FolderTreeNode] {
+        nodes.flatMap { node in
+            let hit = node.id.localizedStandardContains(term) ? [node] : []
+            return hit + matches(in: node.children, term: term)
+        }
     }
 
     var body: some View {
-        NavigationStack {
-            List {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        List {
+            if term.isEmpty {
                 Section {
                     Button {
                         Haptics.light()
@@ -632,7 +720,7 @@ private struct FoldersSheet: View {
                             Label("All notes", systemImage: "tray.full")
                                 .foregroundStyle(Color.mtInk)
                             Spacer()
-                            Text("\(notes.count)")
+                            Text("\(count)")
                                 .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(Color.mtInk3)
                             if selectedFolder == nil {
@@ -671,26 +759,18 @@ private struct FoldersSheet: View {
                         }
                     }
                 }
-            }
-            .sheet(item: $action) { NoteActionSheet(action: $0) }
-            .navigationTitle("Folders")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("New Folder", systemImage: "folder.badge.plus") {
-                        let parent = selectedFolder == "__root__" ? "" : (selectedFolder ?? "")
-                        action = NoteAction(kind: .folder, path: parent)
-                    }
-                    .disabled(store.me?.isReadOnly == true)
+            } else {
+                let hits = matches(in: tree, term: term)
+                if hits.isEmpty {
+                    ContentUnavailableView.search(text: term).listRowBackground(Color.clear)
                 }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                ForEach(hits) { node in
+                    FolderTreeRow(node: node, selectedFolder: $selectedFolder, dismiss: dismiss, showPath: true)
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .searchable(text: $query, prompt: "Folder name or path")
+        .scrollDismissesKeyboard(.interactively)
     }
 }
 
@@ -698,10 +778,11 @@ private struct FolderTreeRow: View {
     let node: FolderTreeNode
     @Binding var selectedFolder: String?
     let dismiss: DismissAction
+    var showPath = false
     @State private var isExpanded = false
 
     var body: some View {
-        if node.children.isEmpty {
+        if node.children.isEmpty || showPath {
             rowButton
         } else {
             DisclosureGroup(isExpanded: $isExpanded) {
@@ -710,6 +791,9 @@ private struct FolderTreeRow: View {
                 }
             } label: {
                 rowButton
+            }
+            .onAppear {
+                if selectedFolder?.hasPrefix(node.id + "/") == true { isExpanded = true }
             }
         }
     }
@@ -722,7 +806,7 @@ private struct FolderTreeRow: View {
         } label: {
             HStack {
                 Label(
-                    node.name,
+                    showPath ? node.id : node.name,
                     systemImage: node.isPrivate ? "lock.fill" : "folder.fill"
                 )
                 .foregroundStyle(node.isPrivate ? Color.mtAmberInk : Color.mtInk)
@@ -745,59 +829,73 @@ struct CaptureSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
+    let initialFolder: String
     let onCreated: (String) -> Void
 
-    @State private var title = ""
-    @State private var noteBody = ""
-    @State private var folder = "inbox"
-    @State private var isPrivate = false
+    private enum Field { case title, body }
+    @Environment(\.scenePhase) private var capturePhase
+    @State private var input = CaptureDraft()
+    @State private var confirmDiscard = false
+    @State private var saved = false
+    @State private var recoveryScope = ""
+    @State private var recoveryAvailable = false
+    @State private var restored = false
+    @State private var persisted: CaptureDraft?
+    private var isPrivate: Bool { CaptureLocation.isPrivate(input.folder) }
     @State private var isSaving = false
     @State private var errorMessage: String?
-    @FocusState private var titleFocused: Bool
+    @FocusState private var field: Field?
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    TextField("Title", text: $title, axis: .vertical)
+                    TextField("Title", text: $input.title)
                         .font(.system(size: 28, weight: .semibold, design: .rounded))
                         .foregroundStyle(Color.mtInk)
-                        .focused($titleFocused)
+                        .focused($field, equals: .title)
+                        .submitLabel(.next)
+                        .onSubmit { field = .body }
 
                     HStack(spacing: 10) {
                         Menu {
                             Button {
                                 Haptics.light()
-                                folder = "inbox"
-                                isPrivate = false
+                                input.folder = "inbox"
                             } label: {
-                                Label("inbox", systemImage: folder == "inbox" ? "checkmark" : "tray")
+                                Label("inbox", systemImage: input.folder == "inbox" ? "checkmark" : "tray")
                             }
 
                             Button {
                                 Haptics.light()
-                                folder = "private"
-                                isPrivate = true
+                                input.folder = "private"
                             } label: {
-                                Label("private", systemImage: isPrivate ? "checkmark" : "lock.fill")
+                                Label("private", systemImage: input.folder == "private" ? "checkmark" : "lock.fill")
                             }
 
-                            if !availableFolders.isEmpty {
+                            Button {
+                                Haptics.light()
+                                input.folder = ""
+                            } label: {
+                                Label("Vault root", systemImage: input.folder.isEmpty ? "checkmark" : "doc.text")
+                            }
+
+                            let folders = availableFolders
+                            if !folders.isEmpty {
                                 Divider()
-                                ForEach(availableFolders, id: \.self) { dir in
+                                ForEach(folders, id: \.self) { dir in
                                     Button {
                                         Haptics.light()
-                                        folder = dir
-                                        isPrivate = (dir == "private" || dir.hasPrefix("private/"))
+                                        input.folder = dir
                                     } label: {
-                                        Label(dir, systemImage: folder == dir ? "checkmark" : "folder")
+                                        Label(dir, systemImage: input.folder == dir ? "checkmark" : "folder")
                                     }
                                 }
                             }
                         } label: {
                             HStack(spacing: 5) {
-                                Image(systemName: isPrivate ? "lock.fill" : (folder == "inbox" ? "tray" : "folder"))
-                                Text(isPrivate ? "Private" : folder)
+                                Image(systemName: isPrivate ? "lock.fill" : (input.folder == "inbox" ? "tray" : "folder"))
+                                Text(CaptureLocation.label(input.folder)).lineLimit(1).truncationMode(.middle)
                                 Image(systemName: "chevron.up.chevron.down")
                                     .font(.system(size: 9, weight: .semibold))
                                     .opacity(0.7)
@@ -813,11 +911,21 @@ struct CaptureSheet: View {
                         Spacer()
                     }
 
-                    TextField("Start writing…", text: $noteBody, axis: .vertical)
+                    if restored {
+                        Label(isPrivate ? "Private draft restored" : "Draft restored · shared with agents when saved",
+                              systemImage: isPrivate ? "lock" : "doc.badge.clock")
+                            .font(.footnote)
+                            .foregroundStyle(Color.mtInk2)
+                    }
+
+                    TextField("Start writing…", text: $input.noteBody, axis: .vertical)
+                        .focused($field, equals: .body)
                         .font(.body)
                         .foregroundStyle(Color.mtInk)
                         .lineSpacing(4)
                         .frame(minHeight: 220, alignment: .topLeading)
+                        .contentShape(Rectangle())
+                        .onTapGesture { field = .body }
 
                     if let errorMessage {
                         Text(errorMessage)
@@ -831,11 +939,14 @@ struct CaptureSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") {
+                        if input.hasText { confirmDiscard = true }
+                        else { clearRecovery(); dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
-                        Task { await create() }
+                        create()
                     } label: {
                         if isSaving {
                             ProgressView()
@@ -847,12 +958,79 @@ struct CaptureSheet: View {
                     }
                     .buttonStyle(.glassProminent)
                     .tint(Color.mtCTA)
-                    .disabled(isSaving || (title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && noteBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(isSaving || saved || !input.hasText || recoveryScope != store.scope)
                 }
             }
-            .onAppear { titleFocused = true }
+            .onAppear {
+                guard recoveryScope.isEmpty else { return }
+                recoveryScope = store.scope
+                input.folder = initialFolder
+                do {
+                    let url = try recoveryURL()
+                    if let recovered = try CaptureDraft.read(url) {
+                        input = recovered
+                        persisted = input
+                        restored = input.hasText
+                    }
+                    recoveryAvailable = true
+                } catch { errorMessage = "Couldn’t restore your draft. " + error.localizedDescription }
+                field = input.hasText ? .body : .title
+            }
+            .task(id: input) {
+                guard recoveryAvailable else { return }
+                do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
+                persistCapture()
+            }
+            .onChange(of: capturePhase) { _, next in
+                if next != .active { persistCapture() }
+            }
+            .onDisappear { persistCapture() }
+            .interactiveDismissDisabled(!saved && input.hasText && persisted != input)
+            .confirmationDialog("Leave this note?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                if recoveryAvailable {
+                    Button("Keep draft") {
+                        persistCapture()
+                        if persisted == input { dismiss() }
+                    }
+                }
+                Button("Discard", role: .destructive) {
+                    saved = true
+                    clearRecovery()
+                    dismiss()
+                }
+                Button("Keep writing", role: .cancel) {}
+            }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func recoveryURL() throws -> URL {
+        guard store.scope == recoveryScope else { throw DraftError.noAccount }
+        return try LocalFiles.directory(recoveryScope).appending(path: "capture.json")
+    }
+
+    private func persistCapture() {
+        guard !saved, recoveryAvailable, store.scope == recoveryScope else { return }
+        guard input.hasText else { clearRecovery(); return }
+        guard input != persisted else { return }
+        do {
+            try CaptureDraft.replace(persisted, with: input, at: recoveryURL())
+            persisted = input
+            errorMessage = nil
+        } catch CocoaError.fileWriteFileExists {
+            errorMessage = "Another window changed this draft. Save your note before closing."
+        } catch { errorMessage = "Couldn’t save draft. " + error.localizedDescription }
+    }
+
+    private func clearRecovery() {
+        guard recoveryAvailable, let last = persisted, store.scope == recoveryScope else { return }
+        do {
+            try CaptureDraft.replace(last, with: nil, at: recoveryURL())
+            persisted = nil
+        } catch CocoaError.fileWriteFileExists {
+            // Another window owns the current draft. Leave its copy untouched.
+        } catch { store.recoveryError = error.localizedDescription }
     }
 
     private var availableFolders: [String] {
@@ -869,28 +1047,35 @@ struct CaptureSheet: View {
         return dirs.sorted()
     }
 
-    private func create() async {
+    private func create() {
+        guard !saved, !isSaving, input.hasText, store.scope == recoveryScope else { return }
+        guard store.me?.isReadOnly != true else {
+            errorMessage = "This account is read-only. You can keep a draft on this device."
+            return
+        }
         isSaving = true
         errorMessage = nil
         defer { isSaving = false }
 
-        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTitle = input.title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveTitle = cleanTitle.isEmpty
-            ? String(noteBody.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
+            ? String((input.noteBody.trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: \.isNewline).first ?? "").prefix(48))
             : cleanTitle
-        let existing = Set(store.notes.map(\.path)).union(store.drafts.keys)
-        let targetFolder = isPrivate ? "private" : folder
+        let existing = Set(store.notes.map(\.path)).union(store.drafts.keys).union(store.deleting)
+        let targetFolder = input.folder
         let path = MemtwigAPI.uniquePath(title: effectiveTitle, folder: targetFolder, existingPaths: existing)
 
         let today = ISO8601DateFormatter.dayString()
         let frontmatter = "---\nstatus: active\nupdated: \(today)\n---\n\n"
-        let bodyText = noteBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bodyText = input.noteBody.trimmingCharacters(in: .whitespacesAndNewlines)
         let markdown = bodyText.isEmpty
             ? "\(frontmatter)# \(effectiveTitle)\n"
             : "\(frontmatter)# \(effectiveTitle)\n\n\(bodyText)\n"
 
         do {
             try store.createNote(path: path, content: markdown)
+            saved = true
+            clearRecovery()
             Haptics.success()
             dismiss()
             onCreated(path)

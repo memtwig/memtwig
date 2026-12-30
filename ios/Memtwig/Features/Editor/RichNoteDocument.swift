@@ -42,7 +42,7 @@ struct NoteBlock: Identifiable, Equatable, Sendable {
 }
 
 struct NoteLinkRef: Identifiable, Equatable, Sendable {
-    let id = UUID()
+    let id: Int
     let target: String
     let label: String
 }
@@ -57,6 +57,22 @@ struct RichNoteDocument: Equatable, Sendable {
     var titleEnding = ""
     var implicitTitle: String?
 
+    /// Keep a full path even when another note has the same display title.
+    static func wikilink(path: String, title: String) -> String? {
+        guard !path.isEmpty, !path.contains(where: { $0 == "|" || $0 == "]" || $0.isNewline }),
+              path == path.trimmingCharacters(in: .whitespaces) else { return nil }
+        let label = title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        if label.isEmpty || label == path || label.contains("]") { return "[[\(path)]]" }
+        return "[[\(path)|\(label)]]"
+    }
+
+    /// Keep the original file and metadata intact. Only rename an explicit H1.
+    func markdownForCopy() -> String {
+        var copy = self
+        if title != implicitTitle { copy.title = title + " (copy)" }
+        return copy.toMarkdown()
+    }
+
     var agentsInDocument: [Author.Agent] {
         var seen: [Author.Agent] = []
         for b in blocks {
@@ -65,6 +81,28 @@ struct RichNoteDocument: Equatable, Sendable {
             }
         }
         return seen
+    }
+
+    /// One hit per editor block, ordered like the rendered document. Never
+    /// search hidden YAML or mutate Markdown to mark the current result.
+    @concurrent func matchingBlocks(for query: String, titleID: UUID) async throws -> [UUID] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return [] }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+        func matches(_ text: String) -> Bool {
+            guard let range = text.range(of: term, options: options) else { return false }
+            return !range.isEmpty
+        }
+        var hits = matches(title) ? [titleID] : []
+        for block in blocks {
+            try Task.checkCancellation()
+            if matches(block.text) { hits.append(block.id) }
+        }
+        return hits
+    }
+
+    @concurrent static func prepare(markdown: String, fallbackTitle: String) async -> RichNoteDocument {
+        parse(markdown: markdown, fallbackTitle: fallbackTitle)
     }
 
     // Keep source delimiters separate from editable text. Inline syntax is editable
@@ -145,7 +183,7 @@ struct RichNoteDocument: Equatable, Sendable {
                 if let last = block.text.last, last.isNewline {
                     block.after = String(block.text.removeLast()) + block.after
                 }
-            } else if let range = block.text.range(of: #"^\[\d{4}-\d{2}-\d{2}\s*[·•-]\s*[^\]]+\]\s*"#, options: .regularExpression),
+            } else if block.text.first == "[", let range = block.text.range(of: #"^\[\d{4}-\d{2}-\d{2}\s*[·•-]\s*[^\]]+\]\s*"#, options: .regularExpression),
                       let tag = AuthorInference.extractTag(from: String(block.text[range])) {
                 block.tag = String(block.text[range])
                 block.text.removeSubrange(range)
@@ -191,23 +229,44 @@ struct RichNoteDocument: Equatable, Sendable {
         return result
     }
 
-    static func links(in working: String) -> [NoteLinkRef] {
-        var links: [NoteLinkRef] = []
-        if let re = try? NSRegularExpression(pattern: #"\[\[([^\]]+)\]\]"#) {
-            let matches = re.matches(in: working, range: NSRange(working.startIndex..., in: working))
-            for m in matches {
-                if let r = Range(m.range(at: 1), in: working) {
-                    let inner = String(working[r])
-                    let parts = inner.split(separator: "|", maxSplits: 1).map(String.init)
-                    if parts.count == 2 {
-                        links.append(NoteLinkRef(target: parts[0].trimmingCharacters(in: .whitespaces), label: parts[1].trimmingCharacters(in: .whitespaces)))
-                    } else {
-                        let clean = inner.trimmingCharacters(in: .whitespaces)
-                        links.append(NoteLinkRef(target: clean, label: clean))
-                    }
-                }
-            }
+    /// Return continues the current list. Return again on a blank item exits it.
+    mutating func continueList(at index: Int) -> UUID? {
+        guard blocks.indices.contains(index), blocks[index].text.last?.isNewline == true else { return nil }
+        let kind: NoteBlock.Kind
+        switch blocks[index].kind {
+        case .bullet: kind = .bullet
+        case .checklist: kind = .checklist(checked: false)
+        default: return nil
         }
-        return links
+        let text = String(blocks[index].text.dropLast())
+        guard !text.contains(where: \.isNewline) else { return nil }
+        blocks[index].text = text
+        if text.isEmpty {
+            blocks[index].kind = .paragraph
+            return blocks[index].id
+        }
+        var next = NoteBlock(kind: kind, text: "")
+        let current = blocks[index]
+        next.before = String(current.before.reversed().prefix(while: { !$0.isNewline }).reversed())
+        next.originalKind = kind
+        next.marker = (current.marker?.first == "*" ? "*" : "-") + (kind == .bullet ? " " : " [ ] ")
+        next.after = current.after
+        blocks[index].after = current.after.hasPrefix("\r\n") ? "\r\n" : "\n"
+        blocks.insert(next, at: index + 1)
+        return next.id
+    }
+
+    private static let linkPattern = try? NSRegularExpression(pattern: #"\[\[([^\]]+)\]\]"#)
+
+    static func links(in working: String) -> [NoteLinkRef] {
+        guard working.contains("[["), let linkPattern else { return [] }
+        return linkPattern.matches(in: working, range: NSRange(working.startIndex..., in: working)).compactMap { match in
+            guard let r = Range(match.range(at: 1), in: working) else { return nil }
+            let parts = working[r].split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+            let target = parts[0].trimmingCharacters(in: .whitespaces)
+            guard !target.isEmpty else { return nil }
+            let label = parts.last?.trimmingCharacters(in: .whitespaces) ?? ""
+            return NoteLinkRef(id: match.range.location, target: target, label: label.isEmpty ? target : label)
+        }
     }
 }

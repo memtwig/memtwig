@@ -6,6 +6,9 @@ import Observation
 @Observable
 final class AppStore {
     let api = MemtwigAPI()
+    // AVAudioSession is shared across windows. Keep a single recorder per account.
+    private(set) var meetingRecorder = MeetingRecorder()
+    private var bootstrapped = false
 
     enum AuthState: Equatable {
         case checking
@@ -31,6 +34,8 @@ final class AppStore {
     private var proposalsRequest = UUID()
 
     // Episodes
+    private var episodesRequest = UUID()
+    private var curatorRequest = UUID()
     var episodeScope = "default"
     var episodeScopes: [String] = ["default"]
     var episodeSpans: [EpisodeSpan] = []
@@ -52,7 +57,7 @@ final class AppStore {
     var undoToasts: [UndoToast] = []
     private var undoActions: [UUID: () -> Void] = [:]
     private var commits: [UUID: Task<Void, Never>] = [:]
-    private var deleting: Set<String> = []
+    private(set) var deleting: Set<String> = []
     private let network = NWPathMonitor()
     private(set) var scope = ""
     var drafts: [String: NoteBuffer] = [:]
@@ -88,6 +93,8 @@ final class AppStore {
     }
 
     func bootstrap() async {
+        guard !bootstrapped else { return }
+        bootstrapped = true
         baseURL = await api.currentBaseURL
         guard await api.hasStoredCredentials else {
             authState = .signedOut
@@ -106,6 +113,7 @@ final class AppStore {
     private var sessionID = UUID()
     func reconnect(bootstrap: Bool = false) async {
         ParakeetModelManager.shared.resumePending()
+        let currentSession = sessionID
         guard bootstrap || authState == .signedIn, await api.hasStoredCredentials else { return }
         if reconnecting {
             retryRequested = true
@@ -117,10 +125,20 @@ final class AppStore {
             retryRequested = false
             do {
                 try await completeLogin()
+                // Foreground and network events often arrive together. Only replay
+                // the refresh if this attempt couldn't hydrate the current account.
+                guard sessionID == currentSession else { return }
+                if me != nil, notesError == nil, episodesError == nil,
+                   curatorError == nil, proposalsError == nil {
+                    if retryRequested { retryDrafts() }
+                    return
+                }
             } catch MemtwigAPIError.unauthorized {
+                guard currentSession == sessionID else { return }
                 await signOut()
             } catch {
-                if authState != .signedOut { authState = .signedIn }
+                guard currentSession == sessionID else { return }
+                if authState != .signedOut { authState = scope.isEmpty ? .signedOut : .signedIn }
             }
         } while retryRequested && authState == .signedIn
     }
@@ -161,6 +179,10 @@ final class AppStore {
     }
 
     private func resetSession() {
+        pendingNotesRefresh?.cancel()
+        pendingNotesRefresh = nil
+        meetingRecorder.suspend()
+        meetingRecorder = MeetingRecorder()
         commits.values.forEach { $0.cancel() }
         commits = [:]
         undoActions = [:]
@@ -173,6 +195,19 @@ final class AppStore {
         scope = ""
         vaultChange = VaultChange()
         me = nil
+        notesRequest = UUID()
+        episodesRequest = UUID()
+        curatorRequest = UUID()
+        notesError = nil
+        episodesError = nil
+        curatorError = nil
+        isLoadingNotes = false
+        isLoadingCurator = false
+        isLoadingEpisodes = false
+        episodeScope = "default"
+        episodeScopes = ["default"]
+        episodeTotal = 0
+        episodePendingCount = 0
         notes = []
         folders = []
         proposalsRequest = UUID()
@@ -239,6 +274,8 @@ final class AppStore {
         var moved: [String: String] = [:]
     }
     var vaultChange = VaultChange()
+    // Refresh search after a write without invalidating active note editors.
+    private(set) var searchRevision = UUID()
     private var notesRequest = UUID()
 
     func moveNote(from: String, to: String) async throws {
@@ -261,7 +298,41 @@ final class AppStore {
         await loadNotes()
     }
 
+    // Bridge the interval between a successful PUT and the next list response.
+    func publishSavedNote(_ detail: NoteDetail) {
+        guard !deleting.contains(detail.path) else { return }
+        notesRequest = UUID()
+        isLoadingNotes = false
+        searchRevision = UUID()
+        let folder = (detail.path as NSString).deletingLastPathComponent
+        let summary = NoteSummary(path: detail.path, title: detail.title, status: detail.status,
+                                  updated: detail.updated, folder: folder, sizeBytes: detail.sizeBytes,
+                                  excerpt: String(detail.content.prefix(420)), inAIContext: detail.inAIContext)
+        if let index = notes.firstIndex(where: { $0.path == detail.path }) {
+            notes[index] = summary
+        } else {
+            notes.insert(summary, at: 0)
+        }
+    }
+
+    @ObservationIgnored private var pendingNotesRefresh: Task<Void, Never>?
+
+    // Saved summaries are already visible. Reconcile the list once after a
+    // batch of offline drafts instead of fetching the vault for every PUT.
+    func scheduleNotesRefresh() {
+        pendingNotesRefresh?.cancel()
+        pendingNotesRefresh = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.pendingNotesRefresh = nil
+            await self.loadNotes()
+        }
+    }
+
     func loadNotes() async {
+        pendingNotesRefresh?.cancel()
+        pendingNotesRefresh = nil
         let request = UUID()
         notesRequest = request
         let account = scope
@@ -270,43 +341,57 @@ final class AppStore {
         defer { if request == notesRequest { isLoadingNotes = false } }
         do {
             let resp = try await api.listNotes()
-            guard request == notesRequest, account == scope else { return }
-            notes = resp.notes.filter { !deleting.contains($0.path) }
-            folders = resp.folders
+            guard request == notesRequest, account == scope, !Task.isCancelled else { return }
+            let visible = deleting.isEmpty ? resp.notes : resp.notes.filter { !deleting.contains($0.path) }
+            if notes != visible { notes = visible }
+            if folders != resp.folders { folders = resp.folders }
         } catch {
-            guard request == notesRequest, account == scope else { return }
+            guard request == notesRequest, account == scope, !Task.isCancelled else { return }
             handlePossibleAuthError(error)
             notesError = error.localizedDescription
         }
     }
 
     func loadEpisodes(scope: String? = nil) async {
-        if let scope { episodeScope = scope }
+        let request = UUID()
+        episodesRequest = request
+        if let scope, scope != episodeScope {
+            episodeScope = scope
+            episodeSpans = []
+            episodeTotal = 0
+            episodePendingCount = 0
+        }
         isLoadingEpisodes = true
         episodesError = nil
-        defer { isLoadingEpisodes = false }
+        defer { if episodesRequest == request { isLoadingEpisodes = false } }
         do {
             let resp = try await api.fetchEpisodes(scope: episodeScope)
+            guard episodesRequest == request, !Task.isCancelled else { return }
             episodeScope = resp.scope
             episodeScopes = resp.scopes.isEmpty ? ["default"] : resp.scopes
             episodeSpans = resp.spans
             episodeTotal = resp.total
             episodePendingCount = resp.pendingCount ?? 0
         } catch {
+            guard episodesRequest == request, !Task.isCancelled else { return }
             handlePossibleAuthError(error)
             episodesError = error.localizedDescription
         }
     }
 
     func loadCurator() async {
+        let request = UUID()
+        curatorRequest = request
         isLoadingCurator = true
         curatorError = nil
-        defer { isLoadingCurator = false }
+        defer { if curatorRequest == request { isLoadingCurator = false } }
         do {
             let resp = try await api.fetchCuratorRuns()
+            guard curatorRequest == request, !Task.isCancelled else { return }
             curatorRuns = resp.runs
             activeCuratorJob = resp.activeJob
         } catch {
+            guard curatorRequest == request, !Task.isCancelled else { return }
             handlePossibleAuthError(error)
             curatorError = error.localizedDescription
         }
@@ -335,6 +420,13 @@ final class AppStore {
         UserDefaults.standard.set(recentSearches, forKey: Self.recentSearchKey + scope)
     }
 
+    func removeRecentSearch(_ query: String? = nil) {
+        guard !scope.isEmpty else { return }
+        if let query { recentSearches.removeAll { $0 == query } }
+        else { recentSearches.removeAll() }
+        UserDefaults.standard.set(recentSearches, forKey: Self.recentSearchKey + scope)
+    }
+
     /// Reversible delete: removes optimistically, waits 5s with Undo toast before hitting DELETE /api/v1/note.
     func scheduleDeleteNote(path: String) {
         guard let idx = notes.firstIndex(where: { $0.path == path }) else { return }
@@ -342,6 +434,7 @@ final class AppStore {
             recoveryError = "Sync or resolve the draft before deleting this note."
             return
         }
+        let account = scope
         deleting.insert(path)
         let removed = notes.remove(at: idx)
         Haptics.medium()
@@ -358,10 +451,23 @@ final class AppStore {
             onCommit: { [weak self] in
                 guard let self else { return }
                 do {
+                    guard self.scope == account else { return }
                     try await self.api.deleteNote(path: path)
+                    guard self.scope == account else { return }
                     self.deleting.remove(path)
+                    self.searchRevision = UUID()
+                    if self.pinnedPaths.remove(path) != nil {
+                        UserDefaults.standard.set(Array(self.pinnedPaths), forKey: Self.pinnedKey + account)
+                    }
+                    // Invalidate any listing taken before DELETE completed.
+                    await self.loadNotes()
                 } catch {
+                    guard self.scope == account else { return }
                     self.deleting.remove(path)
+                    if !self.notes.contains(where: { $0.path == path }) {
+                        self.notes.insert(removed, at: min(idx, self.notes.count))
+                    }
+                    self.recoveryError = "Couldn’t delete this note. " + error.localizedDescription
                     self.handlePossibleAuthError(error)
                     await self.loadNotes()
                 }
@@ -397,7 +503,8 @@ final class AppStore {
 
     private func handlePossibleAuthError(_ error: Error) {
         if case MemtwigAPIError.unauthorized = error {
-            Task { await signOut() }
+            let session = sessionID
+            Task { if session == sessionID { await signOut() } }
         }
     }
 }

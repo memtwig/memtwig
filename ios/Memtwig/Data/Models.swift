@@ -147,12 +147,12 @@ enum NoteDayGroup: Int, CaseIterable, Identifiable {
     }
 
     static func parseDay(_ raw: String) -> Date? {
-        let prefix = String(raw.prefix(10))
-        let df = DateFormatter()
-        df.calendar = Calendar(identifier: .gregorian)
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.dateFormat = "yyyy-MM-dd"
-        return df.date(from: prefix)
+        let day = raw.prefix(10)
+        let fields = day.split(separator: "-", omittingEmptySubsequences: false)
+        guard fields.count == 3, fields[0].count == 4, fields[1].count == 2, fields[2].count == 2,
+              let y = Int(fields[0]), let m = Int(fields[1]), let d = Int(fields[2]) else { return nil }
+        let components = DateComponents(calendar: Calendar(identifier: .gregorian), year: y, month: m, day: d)
+        return components.isValidDate ? components.date : nil
     }
 
     static func from(dateString: String) -> NoteDayGroup {
@@ -160,7 +160,7 @@ enum NoteDayGroup: Int, CaseIterable, Identifiable {
         let cal = Calendar.current
         if cal.isDateInToday(date) { return .today }
         if cal.isDateInYesterday(date) { return .yesterday }
-        if let weekAgo = cal.date(byAdding: .day, value: -7, to: Date()), date >= weekAgo {
+        if cal.isDate(date, equalTo: Date(), toGranularity: .weekOfYear) {
             return .thisWeek
         }
         return .earlier
@@ -171,10 +171,8 @@ enum NoteDayGroup: Int, CaseIterable, Identifiable {
         let cal = Calendar.current
         if cal.isDateInToday(date) { return "Today" }
         if cal.isDateInYesterday(date) { return "Yesterday" }
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US")
-        df.dateFormat = cal.isDate(date, equalTo: Date(), toGranularity: .year) ? "MMM d" : "MMM d, yyyy"
-        return df.string(from: date)
+        let style = Date.FormatStyle(calendar: cal).month(.abbreviated).day().locale(Locale(identifier: "en_US"))
+        return date.formatted(cal.isDate(date, equalTo: Date(), toGranularity: .year) ? style : style.year())
     }
 }
 
@@ -385,10 +383,11 @@ enum MarkdownStripper {
 }
 
 enum AuthorInference {
+    private static let agentTags = try? NSRegularExpression(pattern: #"\[\d{4}-\d{2}-\d{2}\s*[·•-]\s*([^\]]+)\]"#)
+    private static let datedSource = try? NSRegularExpression(pattern: #"\[(\d{4}-\d{2}-\d{2})\s*[·•-]\s*([^\]]+)\]\s*"#)
     /// Extracts ANY `[YYYY-MM-DD · source]` tags anywhere in a line, returning the most recent agent/date and clean human prose.
     static func extractTag(from line: String) -> (date: String, source: String, agent: Author.Agent, cleanLine: String)? {
-        let pattern = #"\[(\d{4}-\d{2}-\d{2})\s*[·•-]\s*([^\]]+)\]\s*"#
-        guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
+        guard line.contains("["), let re = datedSource else { return nil }
         let matches = re.matches(in: line, range: NSRange(line.startIndex..., in: line))
         guard !matches.isEmpty else { return nil }
 
@@ -426,8 +425,7 @@ enum AuthorInference {
     }
 
     static func primaryAgent(in text: String) -> Author.Agent? {
-        let pattern = #"\[\d{4}-\d{2}-\d{2}\s*[·•-]\s*([^\]]+)\]"#
-        if let re = try? NSRegularExpression(pattern: pattern) {
+        if text.contains("["), let re = agentTags {
             let matches = re.matches(in: text, range: NSRange(text.startIndex..., in: text))
             for m in matches.reversed() {
                 if let r = Range(m.range(at: 1), in: text),
@@ -441,8 +439,7 @@ enum AuthorInference {
     }
 
     static func allAgents(in text: String) -> [Author.Agent] {
-        let pattern = #"\[\d{4}-\d{2}-\d{2}\s*[·•-]\s*([^\]]+)\]"#
-        guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
+        guard text.contains("["), let re = agentTags else { return [] }
         let matches = re.matches(in: text, range: NSRange(text.startIndex..., in: text))
         var seen: [Author.Agent] = []
         for m in matches.reversed() {

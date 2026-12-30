@@ -5,6 +5,9 @@ struct OnboardingView: View {
     @State private var page = 0
     @Environment(\.colorScheme) private var colorScheme
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    private var compact: Bool { verticalSizeClass == .compact }
     private let slides: [OnboardingSlide] = [
         OnboardingSlide(
             title: "Your notes & AI agents.\nOne shared brain.",
@@ -34,55 +37,66 @@ struct OnboardingView: View {
                 .buttonStyle(.glass)
             }
             .padding(.horizontal, MTSpace.screen)
-            .padding(.top, 12)
+            .padding(.top, compact ? 4 : 12)
 
             TabView(selection: $page) {
                 ForEach(Array(slides.enumerated()), id: \.offset) { idx, slide in
-                    VStack(spacing: 28) {
-                        Spacer(minLength: 12)
-
-                        illustration(for: idx)
-                            .frame(height: 270)
-                            .padding(.horizontal, 24)
-
-                        VStack(spacing: 12) {
-                            Text(slide.title)
-                                .font(.system(size: 30, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Color.mtInk)
+                    GeometryReader { proxy in
+                        ScrollView {
+                            VStack(spacing: compact ? 12 : 22) {
+                                if !compact {
+                                    let scale = min(1, max(0.52, proxy.size.height / 530), proxy.size.width / 340)
+                                    illustration(for: idx)
+                                        .dynamicTypeSize(...DynamicTypeSize.large)
+                                        .scaleEffect(scale)
+                                        .frame(height: 270 * scale)
+                                        .padding(.horizontal, 24)
+                                        .accessibilityHidden(true)
+                                }
+                                VStack(spacing: 12) {
+                                    Text(slide.title)
+                                        .font(.system(.title, design: .rounded, weight: .semibold))
+                                        .foregroundStyle(Color.mtInk)
+                                        .accessibilityAddTraits(.isHeader)
+                                    Text(slide.subtitle)
+                                        .font(.body)
+                                        .foregroundStyle(Color.mtInk2)
+                                        .lineSpacing(3)
+                                }
                                 .multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true)
-
-                            Text(slide.subtitle)
-                                .font(.body)
-                                .foregroundStyle(Color.mtInk2)
-                                .multilineTextAlignment(.center)
-                                .lineSpacing(3)
-                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 28)
+                            }
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                         }
-                        .padding(.horizontal, 28)
-
-                        Spacer(minLength: 16)
+                        .scrollBounceBehavior(.basedOnSize)
                     }
                     .tag(idx)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
 
-            // Elongated Gen Z page indicator + primary CTA
-            VStack(spacing: 22) {
+            VStack(spacing: compact ? 8 : 22) {
                 HStack(spacing: 7) {
                     ForEach(0 ..< slides.count, id: \.self) { idx in
                         Capsule()
                             .fill(idx == page ? Color.mtInk : Color.mtInk.opacity(0.18))
                             .frame(width: idx == page ? 24 : 7, height: 7)
-                            .animation(.snappy(duration: 0.25), value: page)
+                            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: page)
                     }
+                }
+
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Page \(page + 1) of \(slides.count)")
+                .accessibilityAdjustableAction { direction in
+                    page = min(slides.count - 1, max(0, page + (direction == .increment ? 1 : -1)))
                 }
 
                 Button {
                     Haptics.medium()
                     if page < slides.count - 1 {
-                        withAnimation(.snappy) { page += 1 }
+                        withAnimation(reduceMotion ? nil : .snappy) { page += 1 }
                     } else {
                         onComplete()
                     }
@@ -91,13 +105,13 @@ struct OnboardingView: View {
                         .font(.system(.headline, design: .rounded, weight: .semibold))
                         .foregroundStyle(Color.mtCTAInk)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 52)
+                        .frame(minHeight: 48)
                 }
                 .buttonStyle(.glassProminent)
                 .tint(Color.mtCTA)
                 .padding(.horizontal, MTSpace.screen)
             }
-            .padding(.bottom, 28)
+            .padding(.bottom, compact ? 6 : 20)
         }
         .background(Color.mtCanvas.ignoresSafeArea())
     }

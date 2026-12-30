@@ -5,8 +5,7 @@ import SwiftUI
 import UIKit
 
 /// Manages one-time download & local CoreML loading for Memtwig's offline voice engine.
-/// iOS grants limited background time. FluidAudio manages .partial files and
-/// ETag/Range requests, so restart the same download after suspension or relaunch.
+/// The same verified, versioned pack serves dictation and meetings.
 @MainActor
 @Observable
 final class ParakeetModelManager {
@@ -20,6 +19,7 @@ final class ParakeetModelManager {
     }
 
     private(set) var status: Status = .notDownloaded
+    private(set) var openingLocalPack = FluidSpeechPack.installed
     private(set) var loadedModels: AsrModels?
     private var loadTask: Task<AsrModels, Error>?
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
@@ -29,11 +29,10 @@ final class ParakeetModelManager {
     }
 
     var isCachedOnDisk: Bool {
-        let dir = AsrModels.defaultCacheDirectory(for: .v3)
-        return AsrModels.modelsExist(at: dir, version: .v3)
+        FluidSpeechPack.installed
     }
 
-    private let pendingKey = "memtwig.parakeet.v3.pending"
+    private let pendingKey = "memtwig.fluidSpeechPro.pending"
     private var attempt: UUID?
     private init() {}
 
@@ -60,6 +59,7 @@ final class ParakeetModelManager {
         UserDefaults.standard.set(true, forKey: pendingKey)
         defer { attempt = nil }
         let cached = isCachedOnDisk
+        openingLocalPack = cached
         if !cached {
             Haptics.medium()
         }
@@ -70,18 +70,19 @@ final class ParakeetModelManager {
         )
 
         let task = Task<AsrModels, Error> {
-            let models = try await AsrModels.downloadAndLoad(version: .v3) { [weak self] progress in
-                let fraction = max(0.02, min(0.99, progress.fractionCompleted))
-                let stage: String = fraction < 0.55
-                    ? "Downloading offline voice…"
-                    : "Finishing setup…"
-                Task { @MainActor [weak self] in
-                    guard self?.attempt == id else { return }
-                    self?.status = .downloading(progress: fraction, stage: stage)
+            try await FluidSpeechPack.prepare { [weak self] fraction in
+                await MainActor.run {
+                    guard let self, self.attempt == id else { return }
+                    if self.openingLocalPack, !FluidSpeechPack.installed {
+                        self.openingLocalPack = false
+                    }
+                    self.status = .downloading(
+                        progress: max(self.openingLocalPack ? 0.65 : 0.03, fraction * 0.96),
+                        stage: fraction >= 0.999 ? "Loading Fluid Speech Pro…" :
+                            (self.openingLocalPack ? "Checking voice files…" : "Downloading Fluid Speech Pro…"))
                 }
             }
-            guard isCachedOnDisk else { throw CocoaError(.fileReadCorruptFile) }
-            return models
+            return try await AsrModels.load(from: FluidSpeechPack.directory, version: .fluidParakeetPro)
         }
         loadTask = task
 
@@ -92,12 +93,20 @@ final class ParakeetModelManager {
             loadTask = nil
             status = .ready
             endBackgroundAssertion()
-            Haptics.success()
+            if !cached { Haptics.success() }
             return models
         } catch {
             loadTask = nil
             endBackgroundAssertion()
-            status = .failed("Voice setup paused. We’ll retry when you return. Tap to retry now.")
+            openingLocalPack = false
+            let failure = error as NSError
+            if failure.domain == NSCocoaErrorDomain && failure.code == CocoaError.fileWriteOutOfSpace.rawValue {
+                status = .failed("Free up storage, then try again. Downloaded files are kept.")
+            } else if let network = error as? URLError, network.code == .notConnectedToInternet {
+                status = .failed("You’re offline. Reconnect to resume the download.")
+            } else {
+                status = .failed("Voice setup paused. Try again to continue from your saved files.")
+            }
             throw error
         }
     }
@@ -136,10 +145,15 @@ struct ParakeetDownloadCard: View {
         return false
     }
 
+    private var buttonTitle: String {
+        if case .failed = manager.status { return "Try again" }
+        return manager.isCachedOnDisk ? "Continue" : "Download · 652 MB"
+    }
+
     private var subtitleText: String {
         switch manager.status {
         case .notDownloaded:
-            return "A one-time setup so your voice notes stay fast, accurate, and 100% private on this iPhone."
+            return "One download (652 MB) for notes and meetings. Transcription runs on this device in 25 languages."
         case let .downloading(_, stage):
             return "\(stage)\niOS may pause setup in the background. We’ll resume when you return."
         case .ready:
@@ -150,8 +164,34 @@ struct ParakeetDownloadCard: View {
     }
 
     var body: some View {
-        VStack(spacing: 26) {
-            Spacer()
+        Group {
+            if manager.openingLocalPack {
+                ProgressView("Opening offline voice…")
+                    .controlSize(.regular)
+                    .tint(Color.mtInk2)
+            } else {
+                setupScroll
+            }
+        }
+        .task {
+            if manager.openingLocalPack && !manager.isReady && !isBusy {
+                _ = try? await manager.ensureLoaded()
+            }
+        }
+    }
+
+    private var setupScroll: some View {
+        ScrollView {
+            setupContent
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+        }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private var setupContent: some View {
+        VStack(spacing: 18) {
 
             ZStack {
                 Circle()
@@ -209,7 +249,7 @@ struct ParakeetDownloadCard: View {
             }
 
             VStack(spacing: 8) {
-                Text("Private Voice")
+                Text("Fluid Speech Pro")
                     .font(.system(.title2, design: .rounded, weight: .bold))
                     .foregroundStyle(Color.mtInk)
 
@@ -227,7 +267,7 @@ struct ParakeetDownloadCard: View {
                         _ = try? await manager.ensureLoaded()
                     }
                 } label: {
-                    Text(manager.isCachedOnDisk ? "Continue" : "Set Up Voice")
+                    Text(buttonTitle)
                         .font(.system(.headline, design: .rounded, weight: .semibold))
                         .foregroundStyle(Color.mtSurface)
                         .padding(.horizontal, 30)
@@ -237,13 +277,11 @@ struct ParakeetDownloadCard: View {
                 .buttonStyle(.plain)
             }
 
-            Spacer()
+            Link("FluidVoice · Parakeet TDT v3 · Moondream Ultra · CC BY 4.0",
+                 destination: URL(string: "https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-coreml")!)
+                .font(.caption2).foregroundStyle(Color.mtInk2)
+                .multilineTextAlignment(.center)
         }
         .padding(.horizontal, 28)
-        .task {
-            if manager.isCachedOnDisk && !manager.isReady {
-                _ = try? await manager.ensureLoaded()
-            }
-        }
     }
 }

@@ -16,6 +16,11 @@ struct MemtwigApp: App {
                     if value == .active { Task { await store.reconnect() } }
                 }
                 .onOpenURL { url in
+                    if url.scheme == "memtwig", url.host == "capture",
+                       let destination = CaptureDestination(rawValue: url.lastPathComponent) {
+                        CaptureRouter.shared.pending = destination
+                        return
+                    }
                     if url.scheme == "memtwig", url.host == "meeting" {
                         CaptureRouter.shared.pending = .meeting
                         return
@@ -76,11 +81,15 @@ enum AppTab: Hashable {
 
 struct MainTabView: View {
     @Environment(AppStore.self) private var store
-    @State private var meetingRecorder = MeetingRecorder()
+    @Environment(\.scenePhase) private var phase
+    @State private var recorderScope: String?
+    private var meetingRecorder: MeetingRecorder { store.meetingRecorder }
 
     @State private var selectedTab: AppTab = .notes
     @State private var showingProfile = false
     @State private var showingCapture = false
+    @State private var captureFolder = "inbox"
+    @State private var privateVoice = false
     @State private var showingVoiceNote = false
     @State private var showingMeeting = false
     @State private var showingAddEpisode = false
@@ -93,9 +102,9 @@ struct MainTabView: View {
                     showingProfile: $showingProfile,
                     pendingOpenPath: $pendingCreatedNotePath,
                     meetingRecorder: meetingRecorder,
-                    onNewNote: { showingCapture = true },
-                    onVoiceNote: { showingVoiceNote = true },
-                    onStartMeeting: { showingMeeting = true }
+                    onNewNote: openNote,
+                    onVoiceNote: openVoice,
+                    onStartMeeting: openMeeting
                 )
             }
             Tab("Episodes", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90", value: AppTab.episodes) {
@@ -112,49 +121,84 @@ struct MainTabView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .sheet(isPresented: $showingProfile) {
+        .sheet(isPresented: $showingProfile, onDismiss: openCapture) {
             AccountSheetView()
         }
-        .sheet(isPresented: $showingCapture) {
-            CaptureSheet { createdPath in
+        .sheet(isPresented: $showingCapture, onDismiss: openCapture) {
+            CaptureSheet(initialFolder: captureFolder) { createdPath in
                 selectedTab = .notes
                 pendingCreatedNotePath = createdPath
             }
         }
-        .sheet(isPresented: $showingVoiceNote) {
-            VoiceNoteSheet { createdPath in
+        .sheet(isPresented: $showingVoiceNote, onDismiss: openCapture) {
+            VoiceNoteSheet(initiallyPrivate: privateVoice) { createdPath in
                 selectedTab = .notes
                 pendingCreatedNotePath = createdPath
             }
         }
-        .sheet(isPresented: $showingMeeting) {
+        .sheet(isPresented: $showingMeeting, onDismiss: openCapture) {
             MeetingSheet(recorder: meetingRecorder) { createdPath in
                 selectedTab = .notes
                 pendingCreatedNotePath = createdPath
             }
         }
-        .sheet(isPresented: $showingAddEpisode) {
+        .sheet(isPresented: $showingAddEpisode, onDismiss: openCapture) {
             AddEpisodeSheet(scope: store.episodeScope)
         }
         .onAppear {
+            recorderScope = store.scope
             let recovered = meetingRecorder.restore(scope: store.scope)
             if CaptureRouter.shared.pending != nil { openCapture() }
             else if recovered { showingMeeting = true }
         }
-        .onDisappear { meetingRecorder.suspend() }
+        .onChange(of: phase) { _, phase in
+            if phase == .background { meetingRecorder.saveRecovery() }
+            if phase == .active { openCapture() }
+        }
+        .onDisappear {
+            if recorderScope == store.scope { meetingRecorder.saveRecovery() }
+        }
         .onChange(of: CaptureRouter.shared.pending) { _, _ in openCapture() }
     }
 
     private func openCapture() {
-        guard let destination = CaptureRouter.shared.pending else { return }
+        guard store.authState == .signedIn, recorderScope == store.scope,
+              let destination = CaptureRouter.shared.pending else { return }
+        // Never stack two capture sheets or let dictation take over a meeting.
+        if (destination == .meeting && showingMeeting) || (destination == .voice && showingVoiceNote)
+            || (destination == .note && showingCapture) {
+            CaptureRouter.shared.pending = nil
+            return
+        }
+        guard !showingCapture, !showingVoiceNote, !showingMeeting,
+              !showingProfile, !showingAddEpisode else { return }
         CaptureRouter.shared.pending = nil
         selectedTab = .notes
         switch destination {
-        case .note: showingCapture = true
-        case .voice:
-            if meetingRecorder.isActiveInBackground { showingMeeting = true }
-            else { showingVoiceNote = true }
-        case .meeting: showingMeeting = true
+        case .note: openNote("inbox")
+        case .voice: openVoice(false)
+        case .meeting: openMeeting(false)
         }
+    }
+
+    private func openNote(_ folder: String) {
+        captureFolder = folder
+        showingCapture = true
+    }
+
+    private func openVoice(_ isPrivate: Bool) {
+        if meetingRecorder.isActiveInBackground { showingMeeting = true }
+        else {
+            privateVoice = isPrivate
+            showingVoiceNote = true
+        }
+    }
+
+    private func openMeeting(_ isPrivate: Bool) {
+        // Never relabel a running meeting or one awaiting review.
+        if meetingRecorder.phase == .idle, !meetingRecorder.busy {
+            meetingRecorder.isPrivate = isPrivate
+        }
+        showingMeeting = true
     }
 }

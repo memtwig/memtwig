@@ -8,6 +8,8 @@ struct MeetingActivityAttributes: ActivityAttributes {
         var timerStart: Date
         var highlightCount: Int
         var lastSnippet: String
+        var currentTitle: String? = nil
+        var wouldRemoveHighlight: Bool? = nil
     }
 
     var title: String

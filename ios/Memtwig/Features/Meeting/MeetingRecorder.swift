@@ -3,6 +3,7 @@ import ActivityKit
 import FluidAudio
 import Foundation
 import Observation
+import UIKit
 
 struct MeetingSegment: Identifiable, Equatable, Sendable, Codable {
     var id = UUID()
@@ -13,6 +14,7 @@ struct MeetingSegment: Identifiable, Equatable, Sendable, Codable {
     var timestampLabel: String {
         let m = elapsedSeconds / 60
         let s = elapsedSeconds % 60
+        if m >= 60 { return String(format: "%d:%02d:%02d", m / 60, m % 60, s) }
         return String(format: "%02d:%02d", m, s)
     }
 }
@@ -31,17 +33,28 @@ final class MeetingRecorder {
     }
 
     var phase: Phase = .idle
-    var title: String = MeetingRecorder.defaultTitle() { didSet { checkpoint() } }
+    private var titleUpdate: Task<Void, Never>?
+    var title: String = MeetingRecorder.defaultTitle() {
+        didSet {
+            checkpoint()
+            titleUpdate?.cancel()
+            guard liveActivityID != nil else { return }
+            titleUpdate = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                self?.updateLiveActivity()
+            }
+        }
+    }
     var segments: [MeetingSegment] = []
     private(set) var liveTranscript = LiveTranscript()
     var livePartial: String { liveTranscript.text }
     var elapsedSeconds = 0
-    var levels: [CGFloat] = Array(repeating: 0.14, count: 28)
+    let meter = VoiceLevelMeter()
     var errorMessage: String?
 
     private var sessionActive = false
     private var audioEngine: AVAudioEngine?
-    private var asrManager: SlidingWindowAsrManager?
+    private var asrManager: FluidSpeechSession?
     private var updatesTask: Task<Void, Never>?
     private var timerTask: Task<Void, Never>?
     private var segmentRollTask: Task<Void, Never>?
@@ -53,13 +66,34 @@ final class MeetingRecorder {
     private var recoveryURL: URL?
     private var observers: [NSObjectProtocol] = []
     private var suspended = false
+    private var interruptionObserver: NSObjectProtocol?
+    private var captureID: UUID?
+    private var interruptedID: UUID?
+    private var pendingPause: Task<Void, Never>?
+    private var startedAt: TimeInterval?
+    private var priorDuration: TimeInterval = 0
+    private var lastCheckpointSeconds = 0
+    private var finalizationID: UIBackgroundTaskIdentifier = .invalid
+    private(set) var recovered = false
+    var isPrivate = false { didSet { checkpoint() } }
+
+    // ActivityKit can outlive a terminated recorder. Only sweep sessions once
+    // per launch, never on a second scene appearance or a return from Settings.
+    private static let retireOrphans: Void = {
+        let staleIDs = Set(Activity<MeetingActivityAttributes>.activities.map(\.id))
+        Task.detached {
+            for activity in Activity<MeetingActivityAttributes>.activities where staleIDs.contains(activity.id) {
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
+        }
+    }()
     private var highlighted = false
     private var input: AsyncStream<Input>.Continuation?
     private var consumer: Task<Void, Never>?
 
     // Each tap buffer is copied once and transferred exclusively to the consumer.
     private enum Input: @unchecked Sendable {
-        case audio(AVAudioPCMBuffer)
+        case audio(AVAudioPCMBuffer, TimeInterval)
         case boundary(Int, Bool)
     }
 
@@ -67,9 +101,11 @@ final class MeetingRecorder {
         let title: String
         let elapsed: Int
         let segments: [MeetingSegment]
+        var isPrivate: Bool?
     }
 
     func restore(scope: String) -> Bool {
+        _ = Self.retireOrphans
         suspended = false
         guard recoveryURL == nil, !scope.isEmpty else { return false }
         do {
@@ -78,7 +114,10 @@ final class MeetingRecorder {
                 let draft = try JSONDecoder().decode(Recovery.self, from: Data(contentsOf: url))
                 title = draft.title
                 elapsedSeconds = draft.elapsed
+                priorDuration = TimeInterval(draft.elapsed)
                 segments = draft.segments
+                isPrivate = draft.isPrivate ?? false
+                recovered = true
                 phase = .review
                 errorMessage = "Recovered an unsaved meeting. Review it before saving."
             }
@@ -90,6 +129,16 @@ final class MeetingRecorder {
         }
     }
 
+    func saveRecovery() {
+        refreshDuration()
+        checkpoint()
+    }
+
+    private func refreshDuration() {
+        guard let startedAt else { return }
+        elapsedSeconds = Int(priorDuration + max(0, ProcessInfo.processInfo.systemUptime - startedAt))
+    }
+
     private func checkpoint() {
         guard phase == .recording || phase == .paused || phase == .review, let recoveryURL else { return }
         var snapshot = segments
@@ -97,14 +146,15 @@ final class MeetingRecorder {
             snapshot.append(.init(elapsedSeconds: currentSegmentStartSeconds, text: livePartial, isHighlighted: highlighted))
         }
         do {
-            let draft = Recovery(title: title, elapsed: elapsedSeconds, segments: snapshot)
-            try JSONEncoder().encode(draft).write(to: recoveryURL, options: .atomic)
+            let draft = Recovery(title: title, elapsed: elapsedSeconds, segments: snapshot, isPrivate: isPrivate)
+            try JSONEncoder().encode(draft).write(to: recoveryURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch { errorMessage = "Meeting recovery failed. " + error.localizedDescription }
     }
 
     func suspend() {
         suspended = true
-        if phase == .recording { endMeeting() }
+        clearInterruption()
+        if isActiveInBackground { endMeeting() }
         else { endLiveActivity() }
     }
 
@@ -143,6 +193,7 @@ final class MeetingRecorder {
         defer { busy = false }
         title = Self.defaultTitle()
         lastActivitySyncSeconds = 0
+        lastCheckpointSeconds = 0
         guard await Self.requestMicAuthorization() else {
             phase = .permissionDenied("Enable Microphone access in Settings to record meetings.")
             return
@@ -151,10 +202,26 @@ final class MeetingRecorder {
         if phase == .recording { startLiveActivity() }
     }
 
+    func continueRecoveredMeeting() async {
+        guard !busy, recovered, phase == .review, !suspended else { return }
+        busy = true
+        defer { busy = false }
+        guard await Self.requestMicAuthorization() else {
+            errorMessage = "Enable Microphone access in Settings to continue."
+            return
+        }
+        await startAudioAndRecognition()
+        if phase == .recording {
+            recovered = false
+            startLiveActivity()
+        }
+    }
+
     func pause() { _ = stop(review: false) }
 
     func resume() async {
-        guard phase == .paused, !busy else { return }
+        guard phase == .paused, !busy, !suspended else { return }
+        clearInterruption()
         busy = true
         defer { busy = false }
         await startAudioAndRecognition()
@@ -175,14 +242,48 @@ final class MeetingRecorder {
         updateLiveActivity()
     }
 
+    // A correction is applied by stable ID, never by a recycled list position.
+    // Review edits must survive both hiding the sheet and a cold launch.
+    func revise(_ segment: MeetingSegment) {
+        guard phase == .review, !busy,
+              let index = segments.firstIndex(where: { $0.id == segment.id }) else { return }
+        let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        segments[index].text = text
+        segments[index].isHighlighted = segment.isHighlighted
+        checkpoint()
+    }
+
+    func transcriptText(highlightsOnly: Bool = false) -> String {
+        segments.compactMap { segment in
+            if highlightsOnly && !segment.isHighlighted { return nil }
+            return "[\(segment.timestampLabel)] \(segment.text)"
+        }.joined(separator: "\n")
+    }
+
     func endMeeting() { _ = stop(review: true) }
 
-    private func stop(review: Bool) -> Task<Void, Never>? {
+    private func endFinalization() {
+        guard finalizationID != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(finalizationID)
+        finalizationID = .invalid
+    }
+
+    private func stop(review: Bool, interrupted: Bool = false) -> Task<Void, Never>? {
         guard !busy, isActiveInBackground else { return nil }
         busy = true
+        if !interrupted { clearInterruption() }
+        // Once the audio session stops iOS may suspend us mid-ASR drain.
+        finalizationID = UIApplication.shared.beginBackgroundTask(withName: "Finish meeting transcript") { [weak self] in
+            Task { @MainActor in
+                self?.checkpoint()
+                self?.endFinalization()
+            }
+        }
         stopCapture()
         checkpoint()
         return Task {
+            defer { endFinalization() }
             await consumer?.value
             consumer = nil
             phase = review || suspended ? .review : .paused
@@ -203,7 +304,11 @@ final class MeetingRecorder {
                 return false
             }
         }
+        clearInterruption()
         phase = .idle
+        isPrivate = false
+        recovered = false
+        priorDuration = 0
         segments = []
         liveTranscript = LiveTranscript()
         elapsedSeconds = 0
@@ -216,9 +321,11 @@ final class MeetingRecorder {
             ? Self.defaultTitle()
             : title.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        let day = ISO8601DateFormatter.dayString()
         var lines: [String] = [
+            "---", "status: active", "updated: \(day)", "---", "",
             "# \(cleanTitle)",
-            "Date: \(ISO8601DateFormatter.dayString())",
+            "Date: \(day)",
             "Duration: \(formattedDuration)",
             "",
         ]
@@ -251,6 +358,7 @@ final class MeetingRecorder {
     private func startAudioAndRecognition() async {
         errorMessage = nil
         do {
+            guard !suspended else { throw CancellationError() }
             let models = try await ParakeetModelManager.shared.ensureLoaded()
             try Task.checkCancellation()
             let manager = try await makeManager(models)
@@ -267,22 +375,27 @@ final class MeetingRecorder {
 
             let engine = AVAudioEngine()
             let format = engine.inputNode.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0 else {
+            guard format.sampleRate > 0, format.channelCount > 0, format.commonFormat == .pcmFormatFloat32, !format.isInterleaved else {
                 throw NSError(domain: "Meeting", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone input available."])
             }
             let (stream, continuation) = AsyncStream<Input>.makeStream()
             input = continuation
             audioEngine = engine
-            Self.installParakeetTap(on: engine, input: continuation) { [weak self] rms in
-                Task { @MainActor in self?.pushLevel(rms) }
+            let id = UUID()
+            captureID = id
+            Self.installParakeetTap(on: engine, input: continuation) { [meter] rms in
+                meter.feed(rms)
             }
 
             engine.prepare()
             try engine.start()
 
-            consumer = Task { await consume(stream, models: models) }
+            consumer = Task.detached(priority: .userInitiated) { [self] in
+                await consume(stream, initial: manager, models: models)
+            }
+            startedAt = ProcessInfo.processInfo.systemUptime
             phase = .recording
-            observeAudio()
+            observeAudio(id: id)
             checkpoint()
             Haptics.light()
 
@@ -290,8 +403,11 @@ final class MeetingRecorder {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1))
                     guard !Task.isCancelled, let self else { break }
-                    self.elapsedSeconds += 1
-                    if self.elapsedSeconds.isMultiple(of: 5) { self.checkpoint() }
+                    self.refreshDuration()
+                    if self.elapsedSeconds - self.lastCheckpointSeconds >= 3 {
+                        self.lastCheckpointSeconds = self.elapsedSeconds
+                        self.checkpoint()
+                    }
                     if self.elapsedSeconds - self.lastActivitySyncSeconds >= 10 {
                         self.lastActivitySyncSeconds = self.elapsedSeconds
                         self.updateLiveActivity()
@@ -310,56 +426,65 @@ final class MeetingRecorder {
         } catch {
             stopCapture()
             updatesTask?.cancel()
-            await asrManager?.cleanup()
+            await asrManager?.cancel()
             asrManager = nil
-            errorMessage = "Couldn’t start transcription. " + error.localizedDescription
+            if !(error is CancellationError) { errorMessage = "Couldn’t start transcription. " + error.localizedDescription }
         }
     }
 
-    private func makeManager(_ models: AsrModels) async throws -> SlidingWindowAsrManager {
-        let manager = SlidingWindowAsrManager(config: .liveCapture)
+    private func makeManager(_ models: AsrModels) async throws -> FluidSpeechSession {
+        let manager = FluidSpeechSession()
         do {
-            try await manager.loadModels(models)
-            try await manager.startStreaming(source: .microphone)
+            try await manager.start(models: models)
         } catch {
-            await manager.cleanup()
+            await manager.cancel()
             throw error
         }
         return manager
     }
 
-    private func attach(_ manager: SlidingWindowAsrManager, at start: Int) async {
+    private func attach(_ manager: FluidSpeechSession, at start: Int) async {
         asrManager = manager
         currentSegmentStartSeconds = start
         let updates = await manager.transcriptionUpdates
         updatesTask = Task { [weak self] in
-            for await update in updates {
+            for await _ in updates {
+                let snapshot = await manager.snapshot()
                 guard !Task.isCancelled, let self else { return }
-                self.liveTranscript = LiveTranscript(update)
+                if !snapshot.text.isEmpty { self.liveTranscript = snapshot }
             }
         }
     }
 
     // Boundaries share the PCM queue. While finish drains the old recognizer,
     // the tap keeps buffering audio for the next one.
-    private func consume(_ stream: AsyncStream<Input>, models: AsrModels) async {
+    private nonisolated func consume(_ stream: AsyncStream<Input>, initial: FluidSpeechSession, models: AsrModels) async {
+        var current = initial
         for await event in stream {
             switch event {
-            case .audio(let buffer):
-                await asrManager?.streamAudio(buffer)
+            case .audio(let buffer, let capturedAt):
+                await current.streamAudio(buffer, capturedAt: capturedAt)
             case let .boundary(start, mark):
-                do {
-                    let next = try await makeManager(models)
-                    highlighted = mark
-                    await finishSegment()
-                    await attach(next, at: start)
-                } catch {
-                    errorMessage = "Transcription paused. " + error.localizedDescription
-                    pause()
+                if let next = await rollSegment(models, at: start, marked: mark) {
+                    current = next
                 }
             }
         }
         await finishSegment()
+    }
+
+    private func rollSegment(_ models: AsrModels, at start: Int, marked: Bool) async -> FluidSpeechSession? {
+        do {
+            let next = try await makeManager(models)
+            highlighted = marked
+            await finishSegment()
+            await attach(next, at: start)
+            return next
+        } catch {
+            errorMessage = "Transcription paused. " + error.localizedDescription
+            pause()
+            return nil
+        }
     }
 
     private func finishSegment() async {
@@ -378,28 +503,73 @@ final class MeetingRecorder {
         asrManager = nil
         checkpoint()
         updateLiveActivity()
-        await manager.cleanup()
+        await manager.cancel()
     }
 
-    private func observeAudio() {
+    private func clearInterruption() {
+        if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
+        interruptionObserver = nil
+        interruptedID = nil
+        pendingPause = nil
+    }
+
+    private func observeAudio(id: UUID) {
         let center = NotificationCenter.default
-        observers = [AVAudioSession.interruptionNotification, AVAudioSession.routeChangeNotification].map { name in
-            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-                let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-                guard type == AVAudioSession.InterruptionType.began.rawValue ||
-                        reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue ||
-                        reason == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue else { return }
+        // This observer must survive teardown of the interrupted engine, or the
+        // matching .ended event is lost when the engine stops.
+        interruptionObserver = center.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            Task { @MainActor in
+                guard let self else { return }
+                if type == AVAudioSession.InterruptionType.began.rawValue {
+                    guard self.captureID == id, !self.busy else { return }
+                    self.errorMessage = "Microphone interrupted. Waiting for audio to return."
+                    self.interruptedID = id
+                    self.pendingPause = self.stop(review: false, interrupted: true)
+                } else if type == AVAudioSession.InterruptionType.ended.rawValue {
+                    guard self.interruptedID == id else { return }
+                    await self.pendingPause?.value
+                    guard self.interruptedID == id, self.phase == .paused, !self.suspended else { return }
+                    self.clearInterruption()
+                    if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
+                        await self.resume()
+                    } else {
+                        self.errorMessage = "Audio interrupted. Tap Resume when ready."
+                    }
+                }
+            }
+        }
+        let names = [AVAudioSession.routeChangeNotification, Notification.Name.AVAudioEngineConfigurationChange,
+                     AVAudioSession.mediaServicesWereResetNotification]
+        observers = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
-                    guard let self, self.phase == .recording else { return }
-                    self.errorMessage = "Audio interrupted or device changed. Check your microphone and resume."
-                    self.pause()
+                    // Ignore output-only changes and allow interruption notifications to win.
+                    try? await Task.sleep(for: .milliseconds(300))
+                    guard let self, self.captureID == id, !self.busy, let engine = self.audioEngine else { return }
+                    let reset = name == AVAudioSession.mediaServicesWereResetNotification
+                    guard reset || !engine.isRunning || !AVAudioSession.sharedInstance().isInputAvailable else { return }
+                    self.errorMessage = "Audio input changed. Tap Resume to reconnect."
+                    await self.stop(review: false)?.value
+                    // Media services reset requires explicit user action.
+                    if !reset, !self.suspended, AVAudioSession.sharedInstance().isInputAvailable {
+                        await self.resume()
+                    }
                 }
             }
         }
     }
 
     private func stopCapture() {
+        captureID = nil
+        if let startedAt {
+            priorDuration += max(0, ProcessInfo.processInfo.systemUptime - startedAt)
+            elapsedSeconds = Int(priorDuration)
+            self.startedAt = nil
+        }
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
         timerTask?.cancel()
@@ -413,16 +583,7 @@ final class MeetingRecorder {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             sessionActive = false
         }
-        levels = Array(repeating: 0.14, count: 28)
-    }
-
-    private func pushLevel(_ rms: CGFloat) {
-        let safeRms = max(Float(rms), 1e-6)
-        let db = 20.0 * log10f(safeRms)
-        let normalized = CGFloat((db + 52.0) / 40.0)
-        let clamped = min(1.0, max(0.10, normalized))
-        levels.removeFirst()
-        levels.append(clamped)
+        meter.reset()
     }
 
     private nonisolated static func installParakeetTap(
@@ -435,6 +596,7 @@ final class MeetingRecorder {
         let outFormat = inputNode.outputFormat(forBus: 0)
         let format: AVAudioFormat? = (outFormat.sampleRate > 0 && outFormat.channelCount > 0) ? outFormat : nil
         inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
+            guard buffer.frameLength > 0 else { return }
             if let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) {
                 copy.frameLength = buffer.frameLength
                 if let src = buffer.floatChannelData, let dst = copy.floatChannelData {
@@ -444,7 +606,7 @@ final class MeetingRecorder {
                         dst[ch].update(from: src[ch], count: frames)
                     }
                 }
-                input.yield(.audio(copy))
+                input.yield(.audio(copy, ProcessInfo.processInfo.systemUptime))
             }
             guard let channelData = buffer.floatChannelData?[0] else { return }
             let count = Int(buffer.frameLength)
@@ -475,15 +637,17 @@ final class MeetingRecorder {
             elapsedSeconds: elapsedSeconds,
             timerStart: Date().addingTimeInterval(TimeInterval(-elapsedSeconds)),
             highlightCount: highlightCount,
-            lastSnippet: currentSnippet()
+            lastSnippet: isPrivate ? "" : currentSnippet(),
+            currentTitle: isPrivate ? "Private meeting" : String(title.prefix(96)),
+            wouldRemoveHighlight: !(phase == .recording && !livePartial.isEmpty) && segments.last?.isHighlighted == true
         )
     }
 
     private func startLiveActivity() {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         endLiveActivity()
-        let attrs = MeetingActivityAttributes(title: title, session: UUID().uuidString)
-        let content = ActivityContent(state: makeActivityState(), staleDate: nil)
+        let attrs = MeetingActivityAttributes(title: "Meeting", session: UUID().uuidString)
+        let content = ActivityContent(state: makeActivityState(), staleDate: Date().addingTimeInterval(180))
         if let created = try? Activity.request(attributes: attrs, content: content, pushType: nil) {
             let id = created.id
             liveActivityID = id
@@ -529,7 +693,7 @@ final class MeetingRecorder {
 
     private nonisolated static func applyActivityUpdate(id: String, state: MeetingActivityAttributes.ContentState) async {
         guard let activity = Activity<MeetingActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
-        await activity.update(ActivityContent(state: state, staleDate: nil))
+        await activity.update(ActivityContent(state: state, staleDate: state.isPaused ? nil : Date().addingTimeInterval(180)))
     }
 
     private nonisolated static func applyActivityEnd(id: String, state: MeetingActivityAttributes.ContentState) async {
