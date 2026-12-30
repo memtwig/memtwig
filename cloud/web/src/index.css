@@ -8,7 +8,7 @@
   --font-sans: "Google Sans Flex Variable", "Google Sans Flex", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "Google Sans Flex Variable", "Google Sans Flex", ui-sans-serif, system-ui, sans-serif;
 
-  /* Memtwig v2 radii (Tokens.swift MTRadius): airy cards, 12 px controls. */
+  /* Orbit Atlas radii (Tokens.swift MTRadius): airy cards, 12 px controls. */
   --radius-xs: 6px;
   --radius-sm: 8px;
   --radius-md: 10px;
@@ -64,7 +64,7 @@
   --color-prose: var(--prose);
 }
 
-/* ---------- Memtwig v2 tokens (mirrors ios/Memtwig/DesignSystem/Tokens.swift) ---------- */
+/* ---------- Orbit Atlas tokens (mirrors the iOS DesignSystem/Tokens.swift) ---------- */
 :root {
   color-scheme: light;
   /* Warm paper canvas (mtCanvas) and the soft paper frame around the workspace. */

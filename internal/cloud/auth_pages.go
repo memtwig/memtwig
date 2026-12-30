@@ -9,7 +9,7 @@ package cloud
 // so app.memtwig.com and /login read as twins: on the left an inset warm-paper
 // ambient card (.glow-panel, 28px radius on desktop, a compact rounded banner on
 // mobile) lit by slow sunlit amber orbs behind a frosted hairline, holding the brand
-// lockup, the 3D Memtwig mascot with its mini-bots (/auth-mascot.webp, or the
+// lockup, the 3D mascot with its mini-bots (/auth-mascot.webp, or the
 // handshake scene /auth-connect.webp on OAuth consent), an editorial headline and
 // three refined pill tags; on the right a crisp white 24px card with a warm hairline,
 // #1B2636 navy primary actions, #E8A962/#8F5212 amber accents and sage/terracotta
@@ -127,7 +127,7 @@ a{color:inherit}
   width:34px;height:34px;border-radius:10px;background:#1b2636;color:#f6f3ec;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 4px 12px -4px rgba(27,38,54,.45);
 }
-.brand-tile .monogram{width:21px;height:21px}
+.brand-tile .monogram{width:27px;height:27px}
 .brand-name{font-size:17px;font-weight:600;letter-spacing:-.02em;color:var(--fg)}
 .brand-tag{
   padding:2px 8px;border-radius:999px;border:1px solid rgba(143,82,18,.14);background:rgba(255,255,255,.66);
@@ -158,7 +158,7 @@ a{color:inherit}
   font-size:13px;font-weight:500;color:var(--fg);
 }
 .lp-mark{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:22px;height:22px;border-radius:7px;background:#1b2636;color:#f6f3ec}
-.lp-mark .monogram{width:14px;height:14px}
+.lp-mark .monogram{width:18px;height:18px}
 .lp-knot{display:flex;color:var(--brand)}
 .lp-knot svg{width:14px;height:14px}
 .lp-client{display:flex;flex-shrink:0}
@@ -293,9 +293,9 @@ code{
 }
 </style>`
 
-// memtwigMonogram is the bare "m" monogram with the amber dot (same geometry as
-// cloud/web BrandMark), drawn in currentColor so it sits on the navy brand tile.
-const memtwigMonogram = `<svg class="monogram" viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M13 46V27C13 21.5 17.2 17.5 22.5 17.5C27.8 17.5 32 21.5 32 27V46" stroke="currentColor" stroke-width="5.2" stroke-linecap="round"/><path d="M32 27C32 21.5 36.2 17.5 41.5 17.5C46.8 17.5 51 21.5 51 27V35.5" stroke="currentColor" stroke-width="5.2" stroke-linecap="round"/><circle cx="51" cy="45" r="4.4" fill="#E8A962"/></svg>`
+// atlasMonogram is the bare Atlas mark, small-size optical variant (same geometry as
+// orbit-brand/suite-marks/atlas-g/atlas-small-on-dark.svg), for the navy brand tile.
+const atlasMonogram = `<svg class="monogram" viewBox="0 0 256 256" fill="#F4F3EF" aria-hidden="true"><path d="M56.20 197.60A100 100 0 1 1 199.80 197.60A82 82 0 1 0 56.20 197.60ZM82.05 208.12A68 68 0 1 1 173.95 208.12A51 51 0 1 0 82.05 208.12Z"/><circle cx="128" cy="186" r="37"/></svg>`
 
 // Pill glyphs (Markdown amber, MCP lavender, private vault / revoke sage).
 const (
@@ -316,14 +316,14 @@ const (
 // leaving .panel-body open. Callers append their visual + pitch, then authShellMain.
 const authShellStart = `<div class="shell">
 <div class="aside-wrap">
-<aside class="glow-panel" aria-label="Memtwig Cloud">
+<aside class="glow-panel" aria-label="Orbit Atlas Cloud">
   <div class="amb amb-c" aria-hidden="true"></div>
   <div class="amb amb-a" aria-hidden="true"></div>
   <div class="amb amb-b" aria-hidden="true"></div>
   <div class="amb amb-d" aria-hidden="true"></div>
   <header class="panel-top">
-    <span class="brand-tile">` + memtwigMonogram + `</span>
-    <span class="brand-name">memtwig</span>
+    <span class="brand-tile">` + atlasMonogram + `</span>
+    <span class="brand-name">Orbit Atlas</span>
     <span class="brand-tag">Cloud</span>
   </header>
   <div class="panel-body">`
@@ -354,9 +354,9 @@ const authPageHeader = authShellStart + authPanelGeneric + authShellMain
 
 const authPageFooter = `
 <footer class="foot">
-  <a href="https://memtwig.com/cloud">memtwig.com</a>
+  <a href="https://getorbit.dev/atlas">getorbit.dev/atlas</a>
   <span class="foot-dot" aria-hidden="true"></span>
-  <a href="https://memtwig.com/privacy">Privacy</a>
+  <a href="https://getorbit.dev/privacy">Privacy</a>
 </footer>
 </div>
 </div>

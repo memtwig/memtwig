@@ -44,7 +44,7 @@ export function App() {
         <div className="grid h-full place-items-center px-6 text-center">
           <div className="space-y-3">
             <BrandMark className="mx-auto size-8" />
-            <p className="text-sm text-muted-foreground">Can't reach Memtwig Cloud.</p>
+            <p className="text-sm text-muted-foreground">Can't reach Orbit Atlas.</p>
             <Button
               variant="outline"
               onClick={() => {

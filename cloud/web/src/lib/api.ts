@@ -1,4 +1,4 @@
-// Typed client for the Memtwig Cloud panel API (contract: OpenBot/Shared/memtwig/cloud-panel-api-contract.md).
+// Typed client for the Orbit Atlas panel API (contract: OpenBot/Shared/memtwig/cloud-panel-api-contract.md).
 // Same-origin only: the session cookie travels automatically and the browser sets Origin on mutations.
 
 export type User = {
@@ -449,7 +449,7 @@ export function errorMessage(err: unknown): string {
   const code = err instanceof ApiError ? err.code : "unknown";
   switch (code) {
     case "network_error":
-      return "Can't reach Memtwig Cloud. Check your connection and try again.";
+      return "Can't reach Orbit Atlas. Check your connection and try again.";
     case "invalid_email":
       return "Enter a valid email address.";
     case "rate_limited":
@@ -469,7 +469,7 @@ export function errorMessage(err: unknown): string {
     case "mail_delivery_failed":
       return "We couldn't send the email. Try again in a moment.";
     case "invite_required":
-      return "Memtwig Cloud is invite-only right now. Enter your beta invite code to create an account.";
+      return "Orbit Atlas is invite-only right now. Enter your beta invite code to create an account.";
     case "invalid_invite":
       return "That invite code isn't valid or has already been used.";
     case "beta_capacity_reached":
@@ -501,7 +501,7 @@ export function errorMessage(err: unknown): string {
     case "already_reverted":
       return "This change was already undone.";
     case "commit_not_reversible":
-      return "Only Memtwig changes (curator, remember, imports, bootstrap) can be undone here.";
+      return "Only Orbit Atlas changes (curator, remember, imports, bootstrap) can be undone here.";
     case "commit_not_found":
       return "That change no longer exists in your history.";
     case "paste_too_large":

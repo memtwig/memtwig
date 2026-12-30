@@ -62,7 +62,7 @@ var stubBillingTmpl = template.Must(template.New("stub-billing").Parse(`<!doctyp
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Simulated billing - Memtwig Cloud staging</title>
+<title>Simulated billing - Orbit Atlas staging</title>
 ` + authPageStyle + `
 </head>
 <body>

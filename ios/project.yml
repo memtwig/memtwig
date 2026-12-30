@@ -20,7 +20,7 @@ settings:
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: "1,2"
     ITSAppUsesNonExemptEncryption: "NO"
-    INFOPLIST_KEY_CFBundleDisplayName: "Memtwig"
+    INFOPLIST_KEY_CFBundleDisplayName: "Orbit Atlas"
   configs:
     Debug:
       DEVELOPMENT_TEAM: ""

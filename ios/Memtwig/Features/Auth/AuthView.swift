@@ -34,7 +34,7 @@ struct AuthView: View {
                             MemtwigMarkView(size: 64)
                                 .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.12), radius: 14, y: 6)
 
-                            Text(step == .enterEmail ? "Sign in to Memtwig" : sentEmail == nil ? "Use a sign-in link" : "Check your inbox")
+                            Text(step == .enterEmail ? "Sign in to Orbit Atlas" : sentEmail == nil ? "Use a sign-in link" : "Check your inbox")
                                 .font(.system(.title, design: .rounded, weight: .semibold))
                                 .accessibilityAddTraits(.isHeader)
                                 .foregroundStyle(Color.mtInk)

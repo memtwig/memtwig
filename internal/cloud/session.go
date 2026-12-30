@@ -24,7 +24,7 @@ const (
 	SignupModeOpen       = "open"
 	SignupModeInviteOnly = "invite_only"
 
-	InviteRequiredMessage = "Memtwig Cloud is currently in closed beta. An invite code is required to sign up."
+	InviteRequiredMessage = "Orbit Atlas is currently in closed beta. An invite code is required to sign up."
 	InvalidInviteMessage  = "This invite code is invalid, expired, or has already been used."
 )
 
@@ -551,7 +551,7 @@ func loginErrorMessage(code string) string {
 	case "mailer_not_configured":
 		return "Sign-in by email is not available right now."
 	case "origin_not_allowed":
-		return "This form must be sent from the Memtwig sign-in page."
+		return "This form must be sent from the Orbit Atlas sign-in page."
 	default:
 		return "Something went wrong. Try again in a few minutes."
 	}
@@ -563,7 +563,7 @@ var loginPageTmpl = template.Must(template.New("login").Parse(`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 ` + authPageIcons + `
-<title>Sign in — Memtwig Cloud</title>
+<title>Sign in — Orbit Atlas</title>
 ` + authPageStyle + `
 </head>
 <body>
@@ -625,7 +625,7 @@ var magicLinkConfirmTmpl = template.Must(template.New("ml-confirm").Parse(`<!doc
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 ` + authPageIcons + `
-<title>Sign in — Memtwig Cloud</title>
+<title>Sign in — Orbit Atlas</title>
 ` + authPageStyle + `
 </head>
 <body>
@@ -633,11 +633,11 @@ var magicLinkConfirmTmpl = template.Must(template.New("ml-confirm").Parse(`<!doc
   <section class="box">
     ` + iconKey + `
     <h1>Finish signing in</h1>
-    <p class="lead">Confirm below to open your Memtwig Cloud workspace with this one-time link.</p>
+    <p class="lead">Confirm below to open your Orbit Atlas workspace with this one-time link.</p>
     <form method="POST" action="/api/v1/auth/magic-link/verify">
       <input type="hidden" name="token" value="{{.Token}}">
       <input type="hidden" name="redirect" value="{{.Redirect}}">
-      <button type="submit" class="primary">Continue to Memtwig</button>
+      <button type="submit" class="primary">Continue to Orbit Atlas</button>
     </form>
     <p class="note">Links expire quickly and only work once.</p>
   </section>

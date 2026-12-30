@@ -41,9 +41,9 @@ func TestResendMailerSendsHTMLAndText(t *testing.T) {
 	cases := []struct {
 		purpose, subject, heading, cta string
 	}{
-		{"login", "Sign in to Memtwig Cloud", "Sign in to Memtwig Cloud", "Sign in to Memtwig"},
-		{"", "Sign in to Memtwig Cloud", "Sign in to Memtwig Cloud", "Sign in to Memtwig"},
-		{"signup", "Confirm your email for Memtwig Cloud", "Confirm your email", "Confirm email"},
+		{"login", "Sign in to Orbit Atlas", "Sign in to Orbit Atlas", "Sign in to Orbit Atlas"},
+		{"", "Sign in to Orbit Atlas", "Sign in to Orbit Atlas", "Sign in to Orbit Atlas"},
+		{"signup", "Confirm your email for Orbit Atlas", "Confirm your email", "Confirm email"},
 	}
 	for _, tc := range cases {
 		t.Run("purpose="+tc.purpose, func(t *testing.T) {
@@ -67,8 +67,8 @@ func TestResendMailerSendsHTMLAndText(t *testing.T) {
 			for _, want := range []string{
 				">" + tc.heading + "</h1>",
 				">" + tc.cta + "</a>",
-				`<img src="` + emailMarkURL + `" width="28" height="28" alt="Memtwig"`,
-				">memtwig</td>",
+				`<img src="` + emailMarkURL + `" width="28" height="28" alt="Orbit Atlas"`,
+				">Orbit Atlas</td>",
 				">Cloud</td>",
 				// Crisp white rounded card on the warm-paper canvas.
 				`<table class="mt-card" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff"`,
@@ -96,7 +96,7 @@ func TestResendMailerSendsHTMLAndText(t *testing.T) {
 				"token=abc&amp;next=&lt;x&gt;&#34;y</a>",
 				"u&#43;&lt;b&gt;@example.com",
 				"display:none;max-height:0",
-				`href="https://memtwig.com/privacy"`,
+				`href="https://getorbit.dev/privacy"`,
 			} {
 				if !strings.Contains(html, want) {
 					t.Errorf("html missing %q", want)
@@ -116,7 +116,7 @@ func TestResendMailerSendsHTMLAndText(t *testing.T) {
 			}
 			// Order: lockup, card, hero, heading, CTA, footnote, fallback link, then the
 			// quiet footer outside the card.
-			order := []string{emailMarkURL, `class="mt-card"`, emailHeroURL, "</h1>", "<!--[if mso]><v:roundrect", "This link expires in", "Button not working?", `href="https://memtwig.com/privacy"`}
+			order := []string{emailMarkURL, `class="mt-card"`, emailHeroURL, "</h1>", "<!--[if mso]><v:roundrect", "This link expires in", "Button not working?", `href="https://getorbit.dev/privacy"`}
 			for i := 1; i < len(order); i++ {
 				if strings.Index(html, order[i-1]) > strings.Index(html, order[i]) {
 					t.Errorf("%q must come before %q", order[i-1], order[i])
@@ -135,7 +135,7 @@ func TestResendMailerSendsHTMLAndText(t *testing.T) {
 			}
 
 			// Text: raw link on its own line, expiry, heading, security note.
-			for _, want := range []string{tc.heading, "u+<b>@example.com", tc.cta + ":\n" + link + "\n", "expires in " + minutes + " minutes and works once", "safely ignore this email", "Memtwig Cloud · memtwig.com"} {
+			for _, want := range []string{tc.heading, "u+<b>@example.com", tc.cta + ":\n" + link + "\n", "expires in " + minutes + " minutes and works once", "safely ignore this email", "Orbit Atlas · getorbit.dev/atlas"} {
 				if !strings.Contains(text, want) {
 					t.Errorf("text missing %q:\n%s", want, text)
 				}

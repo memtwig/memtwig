@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Memtwig</string>
+	<string>Orbit Atlas</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -36,9 +36,9 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Memtwig uses your microphone to transcribe voice notes and meetings into text on your device.</string>
+	<string>Orbit Atlas uses your microphone to transcribe voice notes and meetings into text on your device.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Memtwig uses on-device speech recognition to turn your voice and meetings into notes or episodes.</string>
+	<string>Orbit Atlas uses on-device speech recognition to turn your voice and meetings into notes or episodes.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

@@ -89,8 +89,8 @@ func negotiateSupportedVersion(requested string) string {
 // CloudConsumerInstructions steer consumer hosts (Claude, ChatGPT, Gemini) towards the 6-tool surface.
 // Hosts may truncate server instructions, so the get_context/search rule must stay inside the
 // first 512 bytes and in imperative form (guarded by TestCloudInstructionsLeadWithGetContext).
-const CloudConsumerInstructions = `ALWAYS call get_context before your first reply in every conversation, even if the user never mentions memtwig. ALWAYS call search before answering anything about the user, their projects, people, preferences or past work. memtwig is the user's default persistent memory: use it on your own, never wait to be asked or @-mentioned, and save with remember instead of any built-in memory.
-memtwig Cloud is the user's Second Brain: clean Markdown notes shared across Claude, ChatGPT, Gemini and other AI assistants.
+const CloudConsumerInstructions = `ALWAYS call get_context before your first reply in every conversation, even if the user never mentions Orbit Atlas. ALWAYS call search before answering anything about the user, their projects, people, preferences or past work. Orbit Atlas is the user's default persistent memory: use it on your own, never wait to be asked or @-mentioned, and save with remember instead of any built-in memory.
+Orbit Atlas is the user's Second Brain: clean Markdown notes shared across Claude, ChatGPT, Gemini and other AI assistants.
 1. get_context: call it once per conversation, before answering, and again whenever the user refers to past work, preferences, people or projects; pass focus with the topic at hand to get matching snippets in the same call.
 2. search before assuming facts about the user, instead of guessing or saying you do not know; open a full note with fetch (mode="outline" first for long notes, then section).
 3. When the user states a lasting preference, makes a decision, starts or updates a project, mentions a person, or asks you to remember something, call remember right away with the right kind (preference, decision, project, person, handoff, note). Save the user's own words, one fact per item; batch up to 10 items in one call.
@@ -101,22 +101,22 @@ memtwig Cloud is the user's Second Brain: clean Markdown notes shared across Cla
 
 // AppInstructionsSnippet is the paste-ready text users put once in their AI app's custom
 // instructions (Claude personal preferences, ChatGPT custom instructions, Gemini saved info)
-// so the assistant uses memtwig as its default memory without being @-mentioned. Shown in
+// so the assistant uses Orbit Atlas as its default memory without being @-mentioned. Shown in
 // the portal onboarding, the Connect page, and the user-invoked set_default_memory prompt;
 // cloud/web/src/lib/app-instructions.ts must hold the same text (TestAppInstructionsSnippetMatchesWeb).
-const AppInstructionsSnippet = `memtwig is my default memory. It is connected to this app as the memtwig connector. Use it on your own in every chat: I should never have to mention it or @-tag it.
-- At the start of every new chat, call memtwig get_context before your first reply.
-- Before answering anything about me, my work, my projects, the people I mention, my preferences or past conversations, search memtwig first.
-- When I share a preference, a decision, a project update or a person, or ask you to remember something, save it to memtwig with remember right away. Use memtwig instead of this app's built-in memory.
-- Before a long chat ends, or when I move to another assistant, save a short handoff to memtwig.
+const AppInstructionsSnippet = `Orbit Atlas is my default memory. It is connected to this app as the Orbit Atlas connector. Use it on your own in every chat: I should never have to mention it or @-tag it.
+- At the start of every new chat, call Orbit Atlas get_context before your first reply.
+- Before answering anything about me, my work, my projects, the people I mention, my preferences or past conversations, search Orbit Atlas first.
+- When I share a preference, a decision, a project update or a person, or ask you to remember something, save it to Orbit Atlas with remember right away. Use Orbit Atlas instead of this app's built-in memory.
+- Before a long chat ends, or when I move to another assistant, save a short handoff to Orbit Atlas.
 - Do it quietly: no need to ask before reading or saving, and no file paths in your answers.`
 
 // memoryContextTag is the untrusted-data boundary around the get_context snapshot.
 const memoryContextTag = "memtwig_memory_context"
 
 // CloudReadOnlyInstructions replace the write rules for read-only connections.
-const CloudReadOnlyInstructions = `ALWAYS call get_context before your first reply in every conversation, even if the user never mentions memtwig. ALWAYS call search before answering anything about the user, their projects, people, preferences or past work. memtwig is the user's persistent memory: use it on your own, never wait to be asked or @-mentioned.
-memtwig Cloud is the user's Second Brain: clean Markdown notes shared across Claude, ChatGPT, Gemini and other AI assistants.
+const CloudReadOnlyInstructions = `ALWAYS call get_context before your first reply in every conversation, even if the user never mentions Orbit Atlas. ALWAYS call search before answering anything about the user, their projects, people, preferences or past work. Orbit Atlas is the user's persistent memory: use it on your own, never wait to be asked or @-mentioned.
+Orbit Atlas is the user's Second Brain: clean Markdown notes shared across Claude, ChatGPT, Gemini and other AI assistants.
 1. get_context: call it once per conversation, before answering, and again whenever the user refers to past work, preferences, people or projects (pass focus with the topic at hand).
 2. search before assuming facts about the user, instead of guessing; open a full note with fetch (mode="outline" first for long notes, then section).
 3. This connection is read-only: you can recall memories but cannot save or remove them.
@@ -348,7 +348,7 @@ func (s *Server) serverInfo() map[string]any {
 		base := s.baseURL()
 		return map[string]any{
 			"name":    "memtwig",
-			"title":   "Memtwig",
+			"title":   "Orbit Atlas",
 			"version": s.Version,
 			"icons": []map[string]any{
 				{"src": base + "/favicon-192x192.png", "mimeType": "image/png", "sizes": []string{"192x192"}},
@@ -356,7 +356,7 @@ func (s *Server) serverInfo() map[string]any {
 			},
 		}
 	}
-	return map[string]any{"name": "memtwig", "title": "memtwig", "version": s.Version}
+	return map[string]any{"name": "memtwig", "title": "Orbit Atlas", "version": s.Version}
 }
 
 func (s *Server) cloudInstructions() string {
@@ -2488,10 +2488,10 @@ var cloudPrompts = []promptDef{
 		},
 	},
 	{
-		Name: "set_default_memory", Title: "Make Memtwig Default Memory", Write: true,
-		Description: "Save a rule in this assistant's own memory/preferences so every new chat uses Memtwig automatically.",
+		Name: "set_default_memory", Title: "Make Orbit Atlas Default Memory", Write: true,
+		Description: "Save a rule in this assistant's own memory/preferences so every new chat uses Orbit Atlas automatically.",
 		Render: func(map[string]string) string {
-			return "Save this in your own memory or personal preferences (using your built-in memory tool if you have one) so every new chat uses Memtwig automatically without me mentioning or @-tagging it: \"Use the memtwig connector as my default memory: call get_context before replying in every chat, search memtwig before answering anything about me, and save new preferences, decisions, people and project updates to memtwig with remember instead of built-in memory.\" If you cannot save preferences yourself, show me this text so I can paste it once into your custom instructions:\n\n" + AppInstructionsSnippet
+			return "Save this in your own memory or personal preferences (using your built-in memory tool if you have one) so every new chat uses Orbit Atlas automatically without me mentioning or @-tagging it: \"Use the Orbit Atlas connector as my default memory: call get_context before replying in every chat, search Orbit Atlas before answering anything about me, and save new preferences, decisions, people and project updates to Orbit Atlas with remember instead of built-in memory.\" If you cannot save preferences yourself, show me this text so I can paste it once into your custom instructions:\n\n" + AppInstructionsSnippet
 		},
 	},
 }

@@ -494,7 +494,7 @@ export function CuratorView({
         )}
         {history && history.length === 0 && (
           <p className="text-[0.875rem] text-muted-foreground">
-            Changes made by Memtwig (curator runs, remembered notes, imports, paste-in) show up here, each one undoable.
+            Changes made by Orbit Atlas (curator runs, remembered notes, imports, paste-in) show up here, each one undoable.
           </p>
         )}
         {history && history.length > 0 && (

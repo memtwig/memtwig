@@ -352,7 +352,7 @@ export function App() {
             path: selectedNote.path,
             kind: "update",
             content: draftContent,
-            reason: draftReason.trim() || "Edited in Memtwig Studio",
+            reason: draftReason.trim() || "Edited in Orbit Atlas Studio",
           }),
         });
         if (res.ok) {
@@ -516,12 +516,11 @@ export function App() {
         <div className="space-y-6">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <svg viewBox="0 0 64 64" fill="none" aria-hidden="true" className="h-6 w-6 shrink-0">
-                <path d="M13 46V27C13 21.5 17.2 17.5 22.5 17.5C27.8 17.5 32 21.5 32 27V46" stroke="#F6F3EC" strokeWidth="5.2" strokeLinecap="round" />
-                <path d="M32 27C32 21.5 36.2 17.5 41.5 17.5C46.8 17.5 51 21.5 51 27V35.5" stroke="#F6F3EC" strokeWidth="5.2" strokeLinecap="round" />
-                <circle cx="51" cy="45" r="4.4" fill="#E8A962" />
+              <svg viewBox="0 0 256 256" fill="#F4F3EF" aria-hidden="true" className="h-6 w-6 shrink-0">
+                <path d="M56.20 197.60A100 100 0 1 1 199.80 197.60A82 82 0 1 0 56.20 197.60ZM82.05 208.12A68 68 0 1 1 173.95 208.12A51 51 0 1 0 82.05 208.12Z" />
+                <circle cx="128" cy="186" r="37" />
               </svg>
-              <span className="text-sm font-medium tracking-tight text-foreground">memtwig</span>
+              <span className="text-sm font-medium tracking-tight text-foreground">Orbit Atlas</span>
             </div>
             <span className="text-[11px] text-muted-foreground">local</span>
           </div>

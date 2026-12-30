@@ -1,4 +1,4 @@
-// Tiny, dependency-free tokenizer for the handful of languages memtwig shows:
+// Tiny, dependency-free tokenizer for the handful of languages Orbit Atlas shows:
 // shell, json, toml, yaml, diff and plain-text agent prompts. Output is a list of
 // lines, each a list of [text, tokenClass] pairs; the classes map to `.tok-*` CSS.
 

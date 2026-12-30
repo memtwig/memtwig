@@ -113,7 +113,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void | Promise<void> 
       {/* Inset warm ambient card: brand, the 3D mascot with its mini-bots, calm positioning copy */}
       <div className="shrink-0 px-3 pt-3 sm:px-4 sm:pt-4 lg:h-full lg:p-[18px]">
         <section
-          aria-label="Memtwig Cloud"
+          aria-label="Orbit Atlas"
           className="signin-glow relative flex flex-col overflow-hidden rounded-[22px] px-4 pt-3.5 pb-3 sm:px-5 sm:pt-4 sm:pb-3.5 lg:h-full lg:rounded-[28px] lg:px-10 lg:pt-[30px] lg:pb-10"
         >
           <div aria-hidden="true" className="signin-amb signin-amb-c" />
@@ -123,12 +123,9 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void | Promise<void> 
 
           <header className="relative flex items-center gap-2.5">
             <span className="flex size-[34px] items-center justify-center rounded-[10px] bg-[#1b2636] shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_4px_12px_-4px_rgb(27_38_54/0.45)] dark:bg-[#222a39] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.08),0_0_0_1px_rgb(243_239_231/0.08)]">
-              <BrandMark className="size-[21px] text-[#F6F3EC] dark:text-[#F6F3EC]" />
+              <BrandMark className="size-[21px] text-[#F4F3EF] dark:text-[#F4F3EF]" />
             </span>
-            <span className="text-[17px] font-semibold tracking-[-0.02em] text-foreground">memtwig</span>
-            <span className="rounded-full border border-[rgb(143_82_18/0.14)] bg-white/65 px-2 py-0.5 text-[11px] font-medium tracking-wide text-brand uppercase dark:border-white/10 dark:bg-white/5">
-              Cloud
-            </span>
+            <span className="text-[17px] font-semibold tracking-[-0.02em] text-foreground">Orbit Atlas</span>
           </header>
 
           <div className="relative flex flex-1 flex-col items-center justify-center text-center">
@@ -294,11 +291,11 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void | Promise<void> 
         </div>
 
         <footer className="mt-6 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs text-faint">
-          <a href="https://memtwig.com/cloud" className="rounded-sm hover:text-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-            memtwig.com
+          <a href="https://getorbit.dev/atlas" className="rounded-sm hover:text-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+            getorbit.dev
           </a>
           <span aria-hidden="true" className="size-1 rounded-full bg-faint/50" />
-          <a href="https://memtwig.com/privacy" className="rounded-sm hover:text-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+          <a href="https://getorbit.dev/privacy" className="rounded-sm hover:text-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
             Privacy
           </a>
         </footer>
@@ -323,7 +320,7 @@ function ProblemLine({ problem }: { problem: NonNullable<Problem> }) {
         {problem.code === "beta_capacity_reached" && (
           <>
             {" "}
-            <a href="https://memtwig.com/cloud#waitlist" className="text-foreground underline underline-offset-4">
+            <a href="https://getorbit.dev/atlas" className="text-foreground underline underline-offset-4">
               Join the waitlist
             </a>
           </>

@@ -336,8 +336,8 @@ export function OnboardingView({
           {/* Mobile compact header inside the radiant card */}
           <div className="relative z-10 flex items-center justify-between lg:hidden">
             <div className="flex items-center gap-2">
-              <BrandMark className="size-6 text-[#F6F3EC] dark:text-[#F6F3EC]" />
-              <span className="text-[0.9375rem] font-medium tracking-tight text-white">Memtwig</span>
+              <BrandMark className="size-6 text-[#F4F3EF] dark:text-[#F4F3EF]" />
+              <span className="text-[0.9375rem] font-medium tracking-tight text-white">Orbit Atlas</span>
             </div>
             <div className="flex items-center gap-1">
               <Button
@@ -398,8 +398,8 @@ export function OnboardingView({
           {/* Desktop radiant showcase + centered brand + 3 vertical step cards (faithful to ref 2) */}
           <div className="relative z-10 mx-auto hidden w-full max-w-[332px] flex-col items-center text-center lg:flex">
             <div className="flex items-center gap-2.5">
-              <BrandMark className="size-6 text-[#F6F3EC] dark:text-[#F6F3EC]" />
-              <span className="text-[1rem] font-medium tracking-tight text-white">Memtwig</span>
+              <BrandMark className="size-6 text-[#F4F3EF] dark:text-[#F4F3EF]" />
+              <span className="text-[1rem] font-medium tracking-tight text-white">Orbit Atlas</span>
             </div>
 
             <h2 className="mt-5 text-[2rem] leading-[1.15] font-medium tracking-[-0.025em] text-white">
@@ -924,7 +924,7 @@ export function OnboardingView({
                         onChange={(e) => setIncludeDefaultRule(e.target.checked)}
                         className="size-3.5 rounded accent-foreground"
                       />
-                      <span>Also ask {activeClientName} to make Memtwig my default memory</span>
+                      <span>Also ask {activeClientName} to make Orbit Atlas my default memory</span>
                     </label>
                   )}
                 </div>
@@ -1006,8 +1006,8 @@ function MagicPromptCard({ prompt, copied, onCopy }: { prompt: string; copied: b
       </div>
       <p className="text-[0.8125rem] leading-relaxed text-foreground">&ldquo;{prompt}&rdquo;</p>
       <p className="text-xs text-muted-foreground">
-        Paste it into Claude, ChatGPT or Gemini once Memtwig is connected. In Claude, set Read-only tools and Save to
-        Memory to &lsquo;Always allow&rsquo; under Customize → Connectors → Memtwig so memory works silently.
+        Paste it into Claude, ChatGPT or Gemini once Orbit Atlas is connected. In Claude, set Read-only tools and Save to
+        Memory to &lsquo;Always allow&rsquo; under Customize → Connectors → Orbit Atlas so memory works silently.
       </p>
     </div>
   );

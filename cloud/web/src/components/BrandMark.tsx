@@ -1,12 +1,11 @@
 import { cn } from "@/lib/utils";
 
-/** Memtwig Dawn Horizon mark: bare "m" monogram + amber dot, no tile (matches brand-kit mark-light/mark-dark). */
+/** Orbit Atlas mark, small-size cut (orbit-brand suite-marks/atlas-g/atlas-small), no tile. */
 export function BrandMark({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 64 64" fill="none" aria-hidden="true" className={cn("size-6 shrink-0 text-[#1B2636] dark:text-[#F6F3EC]", className)}>
-      <path d="M13 46V27C13 21.5 17.2 17.5 22.5 17.5C27.8 17.5 32 21.5 32 27V46" stroke="currentColor" strokeWidth="5.2" strokeLinecap="round" />
-      <path d="M32 27C32 21.5 36.2 17.5 41.5 17.5C46.8 17.5 51 21.5 51 27V35.5" stroke="currentColor" strokeWidth="5.2" strokeLinecap="round" />
-      <circle cx="51" cy="45" r="4.4" className="fill-[#E8A962]" />
+    <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" className={cn("size-6 shrink-0 text-[#121314] dark:text-[#F4F3EF]", className)}>
+      <path d="M56.20 197.60A100 100 0 1 1 199.80 197.60A82 82 0 1 0 56.20 197.60ZM82.05 208.12A68 68 0 1 1 173.95 208.12A51 51 0 1 0 82.05 208.12Z" />
+      <circle cx="128" cy="186" r="37" />
     </svg>
   );
 }

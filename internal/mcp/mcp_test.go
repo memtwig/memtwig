@@ -366,8 +366,8 @@ func TestMCPProfilesAndProtocolNegotiation(t *testing.T) {
 			t.Fatalf("cloud profile instructions missing %q: %s", required, rCloud.Result.Instructions)
 		}
 	}
-	if rCloud.Result.ServerInfo.Title != "Memtwig" {
-		t.Fatalf("cloud profile serverInfo.title = %q, want %q", rCloud.Result.ServerInfo.Title, "Memtwig")
+	if rCloud.Result.ServerInfo.Title != "Orbit Atlas" {
+		t.Fatalf("cloud profile serverInfo.title = %q, want %q", rCloud.Result.ServerInfo.Title, "Orbit Atlas")
 	}
 	if len(rCloud.Result.ServerInfo.Icons) != 2 {
 		t.Fatalf("cloud profile serverInfo.icons count = %d, want 2: %+v", len(rCloud.Result.ServerInfo.Icons), rCloud.Result.ServerInfo.Icons)

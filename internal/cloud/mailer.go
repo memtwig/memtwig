@@ -16,7 +16,7 @@ import (
 
 const (
 	defaultResendEndpoint = "https://api.resend.com/emails"
-	defaultMailFrom       = "Memtwig <noreply@mail.memtwig.com>"
+	defaultMailFrom       = "Orbit Atlas <noreply@mail.memtwig.com>"
 )
 
 // Mailer delivers transactional authentication emails (magic links for bootstrap/recovery).

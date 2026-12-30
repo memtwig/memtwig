@@ -69,14 +69,14 @@ export function AppRail({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Memtwig notes"
+                aria-label="Orbit Atlas notes"
                 onClick={() => onSection("notes")}
                 className="mb-1 size-10 rounded-[14px] bg-[#1b2636] shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_4px_12px_-4px_rgb(27_38_54/0.45)] hover:bg-[#243246] dark:bg-[#222a39] dark:hover:bg-[#2a3445]"
               >
-                <BrandMark className="size-[24px] text-[#F6F3EC] dark:text-[#F6F3EC]" />
+                <BrandMark className="size-[24px] text-[#F4F3EF] dark:text-[#F4F3EF]" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="right">Memtwig Cloud</TooltipContent>
+            <TooltipContent side="right">Orbit Atlas</TooltipContent>
           </Tooltip>
 
           {navItems.map((item) => {

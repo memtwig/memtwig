@@ -39,9 +39,9 @@ func (m *OutboxMailer) SendMagicLink(_ context.Context, email, linkURL, purpose 
 		now = m.Now
 	}
 	ts := now().UTC()
-	subject := "Sign in to Memtwig Cloud"
+	subject := "Sign in to Orbit Atlas"
 	if purpose == "signup" {
-		subject = "Confirm your email for Memtwig Cloud"
+		subject = "Confirm your email for Orbit Atlas"
 	}
 	name := fmt.Sprintf("%s-%s.txt", ts.Format("20060102T150405.000000000Z"), randomID("mail"))
 	path := filepath.Join(m.Dir, name)

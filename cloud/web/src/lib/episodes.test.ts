@@ -108,7 +108,7 @@ describe("episode errors", () => {
       "Your workspace is read-only. Notes can be read and exported, not changed.",
     );
     expect(episodeError(new ApiError(0, "network_error"))).toBe(
-      "Can't reach Memtwig Cloud. Check your connection and try again.",
+      "Can't reach Orbit Atlas. Check your connection and try again.",
     );
     expect(episodeError(new Error("boom"))).toBe("Something went wrong. Try again.");
   });

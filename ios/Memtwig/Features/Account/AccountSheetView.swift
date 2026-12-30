@@ -165,7 +165,7 @@ struct AccountSheetView: View {
             }
             .disabled(signingOut)
             .interactiveDismissDisabled(signingOut)
-            .confirmationDialog("Sign out of Memtwig?", isPresented: $showLogoutConfirm, titleVisibility: .visible) {
+            .confirmationDialog("Sign out of Orbit Atlas?", isPresented: $showLogoutConfirm, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) {
                     guard !signingOut else { return }
                     signingOut = true

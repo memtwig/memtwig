@@ -39,7 +39,7 @@ private struct CaptureActions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !small {
-                Label("Memtwig", systemImage: "leaf.fill")
+                Label("Orbit Atlas", systemImage: "circle.circle.fill")
                     .font(.system(.subheadline, design: .rounded, weight: .bold))
                     .padding(.leading, 5)
             }

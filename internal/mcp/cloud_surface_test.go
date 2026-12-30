@@ -923,7 +923,7 @@ func TestAppInstructionsSnippetMatchesWeb(t *testing.T) {
 	if got := rest[:end]; got != AppInstructionsSnippet {
 		t.Fatalf("web paste-ready text drifted from AppInstructionsSnippet:\nweb: %q\ngo:  %q", got, AppInstructionsSnippet)
 	}
-	for _, want := range []string{"default memory", "get_context", "search memtwig", "remember", "instead of this app's built-in memory", "never have to mention it or @-tag it"} {
+	for _, want := range []string{"default memory", "get_context", "search Orbit Atlas", "remember", "instead of this app's built-in memory", "never have to mention it or @-tag it"} {
 		if !strings.Contains(AppInstructionsSnippet, want) {
 			t.Fatalf("paste-ready text missing %q", want)
 		}

@@ -10,18 +10,18 @@ import (
 
 // Transactional magic-link email (sign-in / signup confirmation).
 //
-// Visual language follows the Memtwig warm-paper identity (Tokens.swift, cloud/web
+// Visual language follows the warm-paper identity (Tokens.swift, cloud/web
 // SignIn, auth_pages.go): a crisp white rounded card sitting on the #f6f3ec
 // warm-paper canvas, kept calm and airy:
-//   - a quiet brand lockup (navy twig mark + "memtwig" wordmark + amber "Cloud")
+//   - a quiet brand lockup (navy Atlas mark + "Orbit Atlas" wordmark + amber "Cloud")
 //     on the paper above the card;
 //   - the card is topped by a warm sunlit ambient hero (/email-hero.png): the 3D
-//     Memtwig mascot and its companion mini-bot, melting into pure #ffffff at the
+//     mascot and its companion mini-bot, melting into pure #ffffff at the
 //     bottom edge so hero and card body join with zero seam;
 //   - a calm heading, one sentence naming the recipient, a #1b2636 navy CTA, a
 //     two-line expiry/ignore note and the plain fallback link, without pills,
 //     eyebrows or boxed strips;
-//   - a quiet memtwig.com and Privacy footer on the paper below the card.
+//   - a quiet getorbit.dev/atlas and Privacy footer on the paper below the card.
 //
 // Rendering rules, chosen for real inbox compatibility (Apple Mail, Gmail web/app,
 // Outlook desktop/web, Mailbox.org, Fastmail):
@@ -97,20 +97,20 @@ func renderMagicLinkEmail(email, linkURL, purpose string) (magicLinkEmail, error
 		NotMsoOpen:  template.HTML(notMsoOpen),
 		NotMsoClose: template.HTML(notMsoClose),
 	}
-	subject := "Sign in to Memtwig Cloud"
+	subject := "Sign in to Orbit Atlas"
 	if purpose == "signup" {
-		subject = "Confirm your email for Memtwig Cloud"
+		subject = "Confirm your email for Orbit Atlas"
 		d.Heading = "Confirm your email"
-		d.Preheader = fmt.Sprintf("One click to finish setting up Memtwig Cloud. The link expires in %d minutes.", minutes)
+		d.Preheader = fmt.Sprintf("One click to finish setting up Orbit Atlas. The link expires in %d minutes.", minutes)
 		d.LeadPre = "Confirm "
-		d.LeadPost = " to finish setting up your Memtwig Cloud account."
+		d.LeadPost = " to finish setting up your Orbit Atlas account."
 		d.CTA = "Confirm email"
 	} else {
-		d.Heading = "Sign in to Memtwig Cloud"
+		d.Heading = "Sign in to Orbit Atlas"
 		d.Preheader = fmt.Sprintf("Your one-time sign-in link. It expires in %d minutes.", minutes)
 		d.LeadPre = "Use the button below to sign in as "
 		d.LeadPost = "."
-		d.CTA = "Sign in to Memtwig"
+		d.CTA = "Sign in to Orbit Atlas"
 	}
 
 	var vml bytes.Buffer
@@ -131,7 +131,7 @@ func renderMagicLinkEmail(email, linkURL, purpose string) (magicLinkEmail, error
 	text.WriteString(linkURL + "\n\n")
 	fmt.Fprintf(&text, "This link expires in %d minutes and works once.\n", minutes)
 	text.WriteString("Didn't request it? You can safely ignore this email.\n\n")
-	text.WriteString("Memtwig Cloud · memtwig.com\n")
+	text.WriteString("Orbit Atlas · getorbit.dev/atlas\n")
 
 	return magicLinkEmail{Subject: subject, HTML: buf.String(), Text: text.String()}, nil
 }
@@ -181,8 +181,8 @@ a.mt-link:hover{color:#1b2636 !important}
 <td align="center" style="padding:0 0 22px;">
 <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto;">
 <tr>
-<td width="28" height="28" bgcolor="#1b2636" valign="middle" style="width:28px;height:28px;background-color:#1b2636;border-radius:8px;font-size:0;line-height:0;"><img src="{{.MarkURL}}" width="28" height="28" alt="Memtwig" style="display:block;border:0;border-radius:8px;width:28px;height:28px;outline:none;text-decoration:none;" /></td>
-<td class="mt-brand" valign="middle" style="padding-left:10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:17px;line-height:28px;font-weight:600;letter-spacing:-0.02em;color:#1b2636;white-space:nowrap;">memtwig</td>
+<td width="28" height="28" bgcolor="#1b2636" valign="middle" style="width:28px;height:28px;background-color:#1b2636;border-radius:8px;font-size:0;line-height:0;"><img src="{{.MarkURL}}" width="28" height="28" alt="Orbit Atlas" style="display:block;border:0;border-radius:8px;width:28px;height:28px;outline:none;text-decoration:none;" /></td>
+<td class="mt-brand" valign="middle" style="padding-left:10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:17px;line-height:28px;font-weight:600;letter-spacing:-0.02em;color:#1b2636;white-space:nowrap;">Orbit Atlas</td>
 <td class="mt-amber" valign="middle" style="padding-left:7px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:17px;line-height:28px;font-weight:400;letter-spacing:-0.02em;color:#8f5212;white-space:nowrap;">Cloud</td>
 </tr>
 </table>
@@ -232,7 +232,7 @@ a.mt-link:hover{color:#1b2636 !important}
 
 <tr>
 <td class="mt-foot" align="center" style="padding:24px 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#6b7788;">
-<a class="mt-link" href="https://memtwig.com" target="_blank" rel="noopener" style="color:#6b7788;text-decoration:none;">memtwig.com</a><span style="color:#c9c1b2;">&nbsp;&nbsp;&middot;&nbsp;&nbsp;</span><a class="mt-link" href="https://memtwig.com/privacy" target="_blank" rel="noopener" style="color:#6b7788;text-decoration:none;">Privacy</a>
+<a class="mt-link" href="https://getorbit.dev/atlas" target="_blank" rel="noopener" style="color:#6b7788;text-decoration:none;">getorbit.dev/atlas</a><span style="color:#c9c1b2;">&nbsp;&nbsp;&middot;&nbsp;&nbsp;</span><a class="mt-link" href="https://getorbit.dev/privacy" target="_blank" rel="noopener" style="color:#6b7788;text-decoration:none;">Privacy</a>
 </td>
 </tr>
 

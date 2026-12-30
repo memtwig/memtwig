@@ -62,7 +62,7 @@
   }
 }
 
-/* Code & prompt blocks: JetBrains Mono only inside code, tokens on the memtwig palette */
+/* Code & prompt blocks: JetBrains Mono only inside code, tokens on the Orbit Atlas palette */
 .code-surface {
   font-family: var(--font-mono);
   font-variant-ligatures: none;

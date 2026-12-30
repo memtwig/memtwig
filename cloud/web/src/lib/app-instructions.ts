@@ -1,11 +1,11 @@
 // Paste-ready text users add once to their AI app's custom instructions so the assistant
-// uses memtwig as its default memory without @-mentions. Must match AppInstructionsSnippet in
+// uses Orbit Atlas as its default memory without @-mentions. Must match AppInstructionsSnippet in
 // internal/mcp/cloud_surface.go (enforced by TestAppInstructionsSnippetMatchesWeb).
-export const APP_INSTRUCTIONS = `memtwig is my default memory. It is connected to this app as the memtwig connector. Use it on your own in every chat: I should never have to mention it or @-tag it.
-- At the start of every new chat, call memtwig get_context before your first reply.
-- Before answering anything about me, my work, my projects, the people I mention, my preferences or past conversations, search memtwig first.
-- When I share a preference, a decision, a project update or a person, or ask you to remember something, save it to memtwig with remember right away. Use memtwig instead of this app's built-in memory.
-- Before a long chat ends, or when I move to another assistant, save a short handoff to memtwig.
+export const APP_INSTRUCTIONS = `Orbit Atlas is my default memory. It is connected to this app as the Orbit Atlas connector. Use it on your own in every chat: I should never have to mention it or @-tag it.
+- At the start of every new chat, call Orbit Atlas get_context before your first reply.
+- Before answering anything about me, my work, my projects, the people I mention, my preferences or past conversations, search Orbit Atlas first.
+- When I share a preference, a decision, a project update or a person, or ask you to remember something, save it to Orbit Atlas with remember right away. Use Orbit Atlas instead of this app's built-in memory.
+- Before a long chat ends, or when I move to another assistant, save a short handoff to Orbit Atlas.
 - Do it quietly: no need to ask before reading or saving, and no file paths in your answers.`;
 
 // First-person chat message users can paste directly into Claude, ChatGPT or Gemini
@@ -13,12 +13,12 @@ export const APP_INSTRUCTIONS = `memtwig is my default memory. It is connected t
 // Because it comes from the user (not a tool result), frontier models accept it without
 // triggering prompt-injection refusals.
 export const CHAT_DEFAULT_MEMORY_PROMPT =
-  "Please save this in your own memory or preferences so every new chat uses Memtwig automatically: use the Memtwig connector as my default memory — call get_context at the start of every chat, search Memtwig before answering about me, and save new preferences, decisions, people and project updates to Memtwig with remember instead of built-in memory.";
+  "Please save this in your own memory or preferences so every new chat uses Orbit Atlas automatically: use the Orbit Atlas connector as my default memory — call get_context at the start of every chat, search Orbit Atlas before answering about me, and save new preferences, decisions, people and project updates to Orbit Atlas with remember instead of built-in memory.";
 
 // Optional user-voiced suffix appended to the Step 3 live-memory test prompt.
 export const DEFAULT_MEMORY_TEST_SUFFIX = {
-  en: " Also save in your own memory or preferences to use Memtwig as my default memory in every new chat.",
-  it: " Salva anche nella tua memoria o preferenze di usare Memtwig come mia memoria predefinita in ogni nuova chat.",
+  en: " Also save in your own memory or preferences to use Orbit Atlas as my default memory in every new chat.",
+  it: " Salva anche nella tua memoria o preferenze di usare Orbit Atlas come mia memoria predefinita in ogni nuova chat.",
 } as const;
 
 // Settings pages for "Copy & open settings". Only documented or checked URLs:

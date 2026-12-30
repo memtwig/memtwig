@@ -6,15 +6,15 @@ import (
 	"strconv"
 )
 
-// emailMarkPNG is the Memtwig twig mark rasterised from site/public/favicon.svg at
-// 64x64 (2x for the 28px slot in transactional emails). Email clients strip SVG,
+// emailMarkPNG is the Atlas mark (orbit-brand/suite-marks/atlas-g/atlas-small-on-dark.svg)
+// on the navy brand tile, rasterised at 64x64 (2x for the 28px slot in transactional emails). Email clients strip SVG,
 // so the mark ships as a PNG served from a stable public URL.
 //
 //go:embed assets/email-mark.png
 var emailMarkPNG []byte
 
 // emailHeroPNG is the 1040x460 (2x of 520x230) ambient hero that tops the white
-// email card: the 3D Memtwig mascot and its companion mini-bot floating in a warm
+// email card: the 3D mascot and its companion mini-bot floating in a warm
 // sunlit glow, with amber light pooling in the top corners. The artwork melts
 // vertically into pure #FFFFFF and its bottom 40 rows are exactly #FFFFFF, so the
 // hero and the white card body join with zero seam. Encoded as plain sRGB PNG
@@ -31,9 +31,9 @@ const (
 
 // Absolute URLs embedded in outgoing emails. The ?v=4 cache-buster ensures mail
 // image proxies (Gmail, Apple Mail) fetch the current mascot hero rather than
-// serving a cached copy of earlier artwork.
+// serving a cached copy of earlier artwork; the mark carries ?v=2 for the same reason.
 const (
-	emailMarkURL = "https://app.memtwig.com" + emailMarkPath
+	emailMarkURL = "https://app.memtwig.com" + emailMarkPath + "?v=2"
 	emailHeroURL = "https://app.memtwig.com" + emailHeroPath + "?v=4"
 )
 
@@ -47,7 +47,7 @@ func (s *CloudServer) handleEmailHero(w http.ResponseWriter, r *http.Request) {
 	serveEmailPNG(w, r, emailHeroPNG)
 }
 
-// authMascotWebP is the 3D Memtwig mascot with its orbiting mini-bots, shown inside
+// authMascotWebP is the 3D mascot with its orbiting mini-bots, shown inside
 // the ambient card of /login, the magic-link pages and staging billing (800x800).
 // authConnectWebP is the mascot handshake scene shown on OAuth consent (1000x764).
 // Both renders have their warm-paper backdrop normalised to pure #FFFFFF with a

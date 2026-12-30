@@ -760,7 +760,7 @@ export function GraphView({ notes, onOpenNote }: { notes: PortalNote[]; onOpenNo
                   <circle r={SPHERE_R} fill={`url(#${id("sphere")})`} />
                   <ellipse cx={-7} cy={-9} rx={8} ry={5} fill="#ffffff" fillOpacity={0.45} transform="rotate(-28 -7 -9)" />
                   <text y={-TICK_R - 15} textAnchor="middle" className="fill-foreground" style={{ fontSize: 13, fontWeight: 500, letterSpacing: "-0.01em" }}>
-                    Memtwig Vault
+                    Atlas Vault
                   </text>
                   <text y={TICK_R + 23} textAnchor="middle" className="tabular fill-muted-foreground" style={{ fontSize: 11 }}>
                     {totalShared} of {notes.length} shared
